@@ -1,52 +1,73 @@
-import { useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import Markdown from 'react-markdown'
 import remarkGfm from 'remark-gfm'
 import { answerInteraction, interruptExecution, steerExecution } from '@/lib/api'
 import { collapseEvents } from '@/lib/collapse'
 import { useEventStream } from '@/lib/use-event-stream'
-import type { Interaction } from '@/types'
+import type { Interaction, Money, Risk } from '@/types'
+import { ApprovalCard } from './ApprovalCard'
 import { Button } from './ui/button'
 import { Card, CardLabel } from './ui/card'
 import { ToolActivity } from './ui/tool-activity'
 
-// "Conversar com o agente" (#274): UMA linha do tempo por execução — feed ao vivo (mensagens +
-// tool-calls) + cartão de APROVAÇÃO inline (pendências do gate, #265/#267) + caixa de steer +
-// interromper. Substitui a tabela de interações crua + o feed separado: tudo no mesmo lugar, na ordem.
+// parseAction mora no ApprovalCard agora; re-exporto p/ compat com quem importa daqui.
+export { parseAction } from './ApprovalCard'
 
-// palavras que o backend trata como "aprovar" (o resto = recusar; o texto vira o motivo).
-const _APPROVE = new Set(['allow', 'aprovar', 'approve', 'sim', 'yes', 'ok'])
-
-// o prompt de uma aprovação é o canonical_action: "<tool>\n<json dos args>". Separa p/ exibir bonito.
-export function parseAction(prompt: string): { tool: string; args: string } {
-  const nl = prompt.indexOf('\n')
-  if (nl === -1) return { tool: prompt, args: '' }
-  const tool = prompt.slice(0, nl)
-  const raw = prompt.slice(nl + 1)
-  try {
-    return { tool, args: JSON.stringify(JSON.parse(raw), null, 2) }
-  } catch {
-    return { tool, args: raw }
-  }
+// pílula de ações COLAPSÁVEL: clica → lista os nomes das tools do burst (args não existem no feed
+// resumido; só em aprovações via parseAction). Mantém o ToolActivity como o estado fechado.
+function ToolBurst({ tools }: { tools: string[] }) {
+  const [open, setOpen] = useState(false)
+  return (
+    <div className="self-center">
+      <button onClick={() => setOpen((o) => !o)} className="cursor-pointer">
+        <ToolActivity tools={tools} />
+      </button>
+      {open && (
+        <ul className="mt-1 rounded-lg border border-border bg-background/60 p-2 font-mono text-[11px] text-muted">
+          {tools.map((t, i) => (
+            <li key={i} className="py-0.5">
+              · {t}
+            </li>
+          ))}
+        </ul>
+      )}
+    </div>
+  )
 }
 
+// "Conversar com o agente" (#274): UMA linha do tempo por execução — feed ao vivo (mensagens +
+// tool-calls) + cartão de APROVAÇÃO inline (pendências do gate, #265/#267) + caixa de steer +
+// interromper. Recibo por-run (tokens/$ de ExecutionDetail.cost) no rodapé — não há recibo por
+// mensagem no backend; não inventamos.
 export function Timeline({
   id,
   interactions,
   live,
+  cost,
+  risk,
   onChange,
 }: {
   id: number
   interactions: Interaction[]
   live: boolean
+  cost?: Money
+  risk?: Risk
   onChange: () => void
 }) {
   const events = useEventStream(id)
   const items = collapseEvents(events, true)
-  const pending = interactions.filter((i) => i.status === 'pending')
   const [steer, setSteer] = useState('')
   const [reason, setReason] = useState<Record<number, string>>({})
   const [busy, setBusy] = useState<number | null>(null)
   const [sending, setSending] = useState(false)
+
+  // gruda no fim enquanto o usuário não rolou pra cima; se rolou, oferece o chip "novas mensagens".
+  const scrollRef = useRef<HTMLDivElement>(null)
+  const [stuck, setStuck] = useState(true)
+  useEffect(() => {
+    const el = scrollRef.current
+    if (el && stuck) el.scrollTop = el.scrollHeight
+  }, [items.length, interactions.length, stuck])
 
   async function decide(i: Interaction, answer: string) {
     if (!answer.trim()) return
@@ -93,6 +114,11 @@ export function Timeline({
             <span className="text-muted">· sessão parada</span>
           )}
         </CardLabel>
+        {cost && (
+          <span className="font-mono text-[11px] text-muted" data-testid="timeline-cost">
+            {cost.tokens.toLocaleString()} tok{cost.cost_usd > 0 && ` · $${cost.cost_usd.toFixed(3)}`}
+          </span>
+        )}
         {live && (
           <Button variant="outline" size="sm" data-testid="timeline-interrupt" onClick={() => void stop()}>
             ⛔ interromper
@@ -100,88 +126,71 @@ export function Timeline({
         )}
       </div>
 
-      <div className="mt-2 flex max-h-[60vh] flex-col gap-2 overflow-y-auto">
-        {items.length === 0 && pending.length === 0 && (
+      <div
+        ref={scrollRef}
+        onScroll={(e) => {
+          const el = e.currentTarget
+          setStuck(el.scrollHeight - el.scrollTop - el.clientHeight < 40)
+        }}
+        className="relative mt-2 flex max-h-[60vh] flex-col gap-2 overflow-y-auto"
+      >
+        {items.length === 0 && interactions.length === 0 && (
           <p className="text-muted">sem eventos ainda…</p>
         )}
         {items.map((it, idx) =>
           it.type === 'tools' ? (
-            <ToolActivity key={idx} tools={it.tools} />
+            <ToolBurst key={idx} tools={it.tools} />
           ) : it.kind === 'user' ? (
             <div key={idx} className="self-end rounded-lg bg-accent/15 px-3 py-1.5 text-sm">
               <span className="text-accent">você:</span> {it.text}
             </div>
           ) : (
-            <div key={idx} className="md rounded-lg border border-border bg-background/40 p-3 text-sm">
-              <Markdown remarkPlugins={[remarkGfm]}>{it.text}</Markdown>
+            <div key={idx} className="flex flex-col gap-0.5">
+              <span className="px-1 text-[11px] text-muted">agente</span>
+              <div className="md rounded-lg border border-border bg-background/40 p-3 text-sm">
+                <Markdown remarkPlugins={[remarkGfm]}>{it.text}</Markdown>
+              </div>
             </div>
           ),
         )}
 
-        {pending.map((i) => {
-          const isApproval =
-            i.kind === 'approval' || i.options.some((o) => _APPROVE.has(o.toLowerCase()))
-          const { tool, args } = parseAction(i.prompt)
-          if (!isApproval && i.options.length === 0) {
-            return (
-              <div key={i.id} data-testid={`interaction-${i.id}`} className="rounded-lg border border-accent/60 bg-accent/5 p-3 text-sm">
-                <p className="mb-2">{i.prompt}</p>
-                <div className="flex gap-2">
-                  <input
-                    value={reason[i.id] ?? ''}
-                    onChange={(e) => setReason((r) => ({ ...r, [i.id]: e.target.value }))}
-                    onKeyDown={(e) => {
-                      if (e.key === 'Enter') void decide(i, reason[i.id] ?? '')
-                    }}
-                    placeholder="sua resposta…"
-                    className="min-w-48 flex-1 rounded-lg border border-border bg-background px-2.5 py-1.5 text-sm outline-none focus:border-accent"
-                  />
-                  <Button size="sm" variant="default" disabled={busy === i.id} onClick={() => void decide(i, reason[i.id] ?? '')}>
-                    responder
-                  </Button>
-                </div>
-              </div>
-            )
-          }
-          return (
-            <div key={i.id} data-testid={`approval-${i.id}`} className="rounded-lg border border-accent/60 bg-accent/5 p-3 text-sm">
-              <div className="mb-1 flex items-center gap-2">
-                <span className="rounded bg-accent/20 px-1.5 py-0.5 text-xs font-bold text-accent">
-                  ⏳ aprovação
-                </span>
-                <span className="font-mono text-xs font-bold">{tool}</span>
-              </div>
-              {args && (
-                <pre className="mb-2 max-h-40 overflow-auto rounded border border-border bg-background/60 p-2 text-xs">
-                  {args}
-                </pre>
-              )}
-              <div className="flex flex-wrap items-center gap-2">
-                {(i.options.length ? i.options : ['allow', 'deny']).map((opt) => {
-                  const approve = _APPROVE.has(opt.toLowerCase())
-                  return (
-                    <Button
-                      key={opt}
-                      size="sm"
-                      variant={approve ? 'default' : 'outline'}
-                      disabled={busy === i.id}
-                      onClick={() => void decide(i, approve ? opt : reason[i.id]?.trim() || opt)}
-                    >
-                      {approve ? '✓ aprovar' : '✕ recusar'}
-                    </Button>
-                  )
-                })}
-                <input
-                  value={reason[i.id] ?? ''}
-                  onChange={(e) => setReason((r) => ({ ...r, [i.id]: e.target.value }))}
-                  placeholder="motivo da recusa (opcional)…"
-                  className="min-w-48 flex-1 rounded-lg border border-border bg-background px-2.5 py-1.5 text-xs outline-none focus:border-accent"
-                />
-              </div>
-            </div>
-          )
-        })}
+        {interactions.map((i) => (
+          <ApprovalCard
+            key={i.id}
+            interaction={i}
+            risk={risk}
+            busy={busy === i.id}
+            reason={reason[i.id] ?? ''}
+            onReason={(v) => setReason((r) => ({ ...r, [i.id]: v }))}
+            onDecide={(ans) => void decide(i, ans)}
+          />
+        ))}
+
+        {live && items.length > 0 && (
+          <div className="flex gap-1 self-start px-3 py-2" data-testid="typing">
+            {[0, 1, 2].map((k) => (
+              <span
+                key={k}
+                className="h-1.5 w-1.5 animate-pulse rounded-full bg-muted"
+                style={{ animationDelay: `${k * 150}ms` }}
+              />
+            ))}
+          </div>
+        )}
       </div>
+
+      {!stuck && (
+        <button
+          onClick={() => {
+            setStuck(true)
+            const el = scrollRef.current
+            if (el) el.scrollTop = el.scrollHeight
+          }}
+          className="mx-auto mt-2 rounded-full border border-border bg-surface px-3 py-1 text-xs shadow-xl"
+        >
+          ↓ novas mensagens
+        </button>
+      )}
 
       <div className="mt-2 flex items-center gap-2 border-t border-border pt-2">
         <input

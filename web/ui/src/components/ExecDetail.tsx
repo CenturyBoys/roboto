@@ -272,6 +272,8 @@ export function ExecDetail({
         id={id}
         interactions={data.interactions}
         live={data.live}
+        cost={data.cost}
+        risk={data.risk}
         onChange={() => void load()}
       />
 
