@@ -43,6 +43,16 @@ def test_epicentro_nao_dispara() -> None:
     assert is_epic("fix: corrigir epicentro do bug", "nada aqui") is False
 
 
+def test_filha_de_epico_nao_eh_epico() -> None:
+    # esqueleto de sub-issue: cita "Parte do épico #N" + "Esqueleto do breakdown" → dispararia
+    # épico-word + breakdown-hint (2 sinais), mas é FILHA, não épico (sem duplo nível).
+    body = (
+        "## Pontos a cobrir\n- Implementar o quórum 80%\n\nDepende de #286\n\n"
+        "> Esqueleto do breakdown — refinar a fundo (DoR).\n\nParte do épico #73."
+    )
+    assert is_epic("Implementar o quórum 80% e redução de chave", body) is False
+
+
 # --- parse do breakdown ---
 
 
