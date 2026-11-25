@@ -277,10 +277,15 @@ async def test_pr_diff_endpoint() -> None:
 
 class _FakeIssues:
     def __init__(
-        self, items: list[tuple[int, str, list[str]]], body: str = "corpo da issue"
+        self, items: list[tuple[int, str, list[str]]], body: str = "corpo da issue",
+        ci_failures: str = "",
     ) -> None:
         self._items = items
         self._body = body
+        self._ci_failures = ci_failures
+
+    async def check_failures(self, repo: str, number: int) -> Result[str, Error]:
+        return Ok(self._ci_failures)  # "" = CI verde (default)
 
     async def list_open_issues_rich(
         self, repo: str, *, limit: int = 20
@@ -363,6 +368,19 @@ async def test_review_action_creates_visible_execution() -> None:
     assert any("Veredito" in e.text for e in events)  # feed tem o veredito
     pr = await store.get_execution_pr(rev[0].id)
     assert pr is not None and pr.number == 221  # PR linkado (exec detail mostra diff/risco)
+
+
+async def test_review_action_ci_vermelho_bloqueia() -> None:
+    # gate de CI: o juiz lê o diff e aprovaria (gateway ""), mas os checks estão VERMELHOS → o
+    # review NÃO pode aprovar; injeta um bloqueador com o erro real da CI (#333).
+    store = InMemoryStore()
+    src = _FakeIssues([], ci_failures="✖ verify: tsc error TS2322 em x.ts:42")
+    async with _console(
+        store, issues=src, default_repo="acme/app", gateway=_FakeGateway("")
+    ) as c:
+        r = (await c.post("/prs/333/review", headers=_AUTH)).json()
+    assert r["approved"] is False
+    assert any("CI vermelho" in i for i in r["issues"])
 
 
 async def test_issues_endpoint_unconfigured() -> None:

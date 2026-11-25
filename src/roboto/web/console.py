@@ -137,6 +137,8 @@ class IssueSource(Protocol):
         self, repo: str
     ) -> Result[list[tuple[int, str, str]], Error]: ...
 
+    async def check_failures(self, repo: str, number: int) -> Result[str, Error]: ...
+
     async def get_pr_diff(self, repo: str, number: int) -> Result[str, Error]: ...
 
     async def submit_review(
@@ -891,6 +893,21 @@ def console_routes(
             await store.set_state(run.id, RunState.FAILED, when)
             return JSONResponse({"error": res.error.message, "run_id": run.id}, status_code=502)
         findings = res.value
+        # GATE DE CI (não aprova sobre CI vermelha): o juiz lê o DIFF e é CEGO ao build/teste. Se os
+        # checks do PR estão vermelhos, injeta um BLOQUEADOR — passar no LLM não cobre CI quebrado
+        # (#333: bump do renovate que quebrou o `verify`, e o review aprovava assim mesmo).
+        ci = await issues.check_failures(repo, number)
+        if isinstance(ci, Ok) and ci.value.strip():
+            from roboto.agents.review import Finding
+
+            findings = [
+                Finding(
+                    titulo="CI vermelho — checks falhando (resolver antes de aprovar)",
+                    severidade="bloqueador", arquivo="-", linha=0, confianca="alta",
+                    evidencia=ci.value.strip()[:1000],
+                ),
+                *findings,
+            ]
         inline, body, aprovado = montar_review(findings)
         body += f"\n{BOT_MARKER}"
         # tenta INLINE (submit_review); se o GitHub recusar as linhas (fora do diff), cai no resumo
