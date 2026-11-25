@@ -57,3 +57,24 @@ test('clicar num PR da lista dispara a revisão dele', async () => {
     expect(calls.some((u) => u.includes('/prs/199/review'))).toBe(true),
   )
 })
+
+test('aprovado COM menores: oferece polir e dispara o correct', async () => {
+  vi.stubGlobal(
+    'fetch',
+    vi.fn(async (url: string) => {
+      calls.push(String(url))
+      if (String(url).endsWith('/prs')) return json({ repo: 'r', prs: [] })
+      if (String(url).includes('/review')) {
+        return json({ approved: true, issues: ['[menor] nomear a constante'], author: 'dev1' })
+      }
+      return json({ run_id: 42 }) // /correct
+    }),
+  )
+  renderIt()
+  // digita e revisa
+  fireEvent.change(screen.getByPlaceholderText(/nº do PR/), { target: { value: '7' } })
+  fireEvent.click(screen.getByRole('button', { name: 'revisar PR' }))
+  const polir = await screen.findByRole('button', { name: /Polir os menores/ })
+  fireEvent.click(polir)
+  await vi.waitFor(() => expect(calls.some((u) => u.includes('/prs/7/correct'))).toBe(true))
+})

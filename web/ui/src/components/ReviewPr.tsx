@@ -121,15 +121,24 @@ export function ReviewPr() {
               <span className="font-bold text-accent">🔁 pediu correções</span>
             )}
           </CardLabel>
-          {!result.approved && (
+          {/* mostra os achados sempre que houver — inclusive quando APROVOU com ressalvas menores,
+              pra dar a opção de "limpar os menores também" (a missão: PR sem bloqueador E sem menor). */}
+          {result.issues.length > 0 && (
             <>
+              <p className="text-xs text-muted">
+                {result.approved ? 'ressalvas menores (não bloqueiam):' : 'bloqueadores a corrigir:'}
+              </p>
               <ul className="list-disc space-y-1 pl-5 text-sm">
                 {result.issues.map((it, i) => (
                   <li key={i}>{it}</li>
                 ))}
               </ul>
               <Button variant="default" disabled={fixing} onClick={() => void fixIt()}>
-                {fixing ? 'disparando…' : '🔧 Corrigir conforme o review'}
+                {fixing
+                  ? 'disparando…'
+                  : result.approved
+                    ? '🔧 Polir os menores'
+                    : '🔧 Corrigir conforme o review'}
               </Button>
             </>
           )}
