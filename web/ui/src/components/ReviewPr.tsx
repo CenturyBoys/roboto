@@ -40,6 +40,13 @@ export function ReviewPr() {
     }
   }
 
+  // clicar num PR da lista NÃO revisa direto (gasta budget + posta comentário no PR) — confirma antes.
+  function confirmReview(n: number) {
+    if (window.confirm(`Revisar o PR #${n}? O parecer é postado como comentário no PR.`)) {
+      void run(n)
+    }
+  }
+
   async function run(explicit?: number) {
     const n = explicit ?? Number(num)
     if (!n || busy) return
@@ -95,7 +102,7 @@ export function ReviewPr() {
             {prs.map((pr) => (
               <li key={pr.number}>
                 <button
-                  onClick={() => void run(pr.number)}
+                  onClick={() => confirmReview(pr.number)}
                   disabled={busy}
                   data-testid={`open-pr-${pr.number}`}
                   className="flex w-full items-center gap-2 rounded-lg border border-border px-3 py-2 text-left text-sm transition-colors hover:border-accent disabled:opacity-50"

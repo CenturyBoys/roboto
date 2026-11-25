@@ -50,12 +50,21 @@ test('lista os PRs abertos (número, título, autor)', async () => {
   expect(screen.getByText('dev1')).toBeInTheDocument()
 })
 
-test('clicar num PR da lista dispara a revisão dele', async () => {
+test('clicar num PR revisa SÓ após confirmar', async () => {
+  vi.stubGlobal('confirm', vi.fn(() => true))
   renderIt()
   fireEvent.click(await screen.findByTestId('open-pr-199'))
   await vi.waitFor(() =>
     expect(calls.some((u) => u.includes('/prs/199/review'))).toBe(true),
   )
+})
+
+test('cancelar a confirmação NÃO revisa', async () => {
+  vi.stubGlobal('confirm', vi.fn(() => false))
+  renderIt()
+  fireEvent.click(await screen.findByTestId('open-pr-199'))
+  await new Promise((r) => setTimeout(r, 50))
+  expect(calls.some((u) => u.includes('/review'))).toBe(false)
 })
 
 test('aprovado COM menores: oferece polir e dispara o correct', async () => {
