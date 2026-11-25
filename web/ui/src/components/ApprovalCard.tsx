@@ -30,10 +30,44 @@ function deriveLevel(prompt: string): Risk['level'] {
 }
 
 const RISK = {
-  alto: { dot: 'bg-red-400', text: 'text-red-300', border: 'border-red-800', word: 'alto' },
+  // alto usa um vermelho MAIS claro (red-600) p/ a borda ler "perigo" num golpe — red-800 ficava
+  // marrom/indistinguível do âmbar no fundo escuro.
+  alto: { dot: 'bg-red-400', text: 'text-red-300', border: 'border-red-600', word: 'alto' },
   medio: { dot: 'bg-accent', text: 'text-accent', border: 'border-yellow-800', word: 'médio' },
   baixo: { dot: 'bg-border', text: 'text-muted', border: 'border-border', word: 'baixo' },
 } as const
+
+// tool cru → verbo humano (o título tem que ser escaneável, não "Edit"). O resto fica no tool mono.
+const TOOL_PT: Record<string, string> = {
+  Edit: 'Editar',
+  MultiEdit: 'Editar',
+  NotebookEdit: 'Editar',
+  Write: 'Escrever',
+  Read: 'Ler',
+  Bash: 'Rodar',
+}
+
+function basename(p: string): string {
+  return p.split('/').filter(Boolean).pop() ?? p
+}
+
+// título humano a partir do tool + args: "Editar security.md" / "Rodar: git push…". O payload inteiro
+// continua no bloco "vai executar" abaixo.
+function humanTitle(tool: string, args: string): string {
+  const verb = TOOL_PT[tool] ?? tool
+  let obj: unknown = null
+  try {
+    obj = JSON.parse(args)
+  } catch {
+    /* args não-JSON: fica só o verbo */
+  }
+  if (obj && typeof obj === 'object') {
+    const o = obj as Record<string, unknown>
+    if (typeof o.file_path === 'string') return `${verb} ${basename(o.file_path)}`
+    if (typeof o.command === 'string') return `${verb}: ${o.command.slice(0, 60)}`
+  }
+  return verb
+}
 
 // Cartão de decisão humana — a peça onde mora a confiança. Um só componente p/ os 3 casos (aprovação
 // com call literal, decisão de opções nomeadas, pergunta aberta) + estado resolvido colapsado. É
@@ -131,17 +165,19 @@ export function ApprovalCard({
         <span className={cn('h-2 w-2 rounded-full', rs.dot)} aria-hidden />
         <span className={rs.text}>risco {rs.word}</span>
         <span className="ml-auto font-mono text-muted">
-          E-{i.execution_id} · aprovação
+          <span>{tool}</span> · E-{i.execution_id} · aprovação
         </span>
       </div>
-      <p className="mt-1.5 text-sm font-semibold">{tool}</p>
+      <p className="mt-1.5 text-sm font-semibold">{humanTitle(tool, args)}</p>
       {risk?.reasons?.length ? (
         <p className="mt-0.5 text-[11px] text-muted">{risk.reasons.join(' · ')}</p>
       ) : null}
       {args && (
         <>
           <p className="mt-2 text-[11px] text-muted">vai executar:</p>
-          <pre className="mt-1 max-h-40 overflow-auto rounded border border-border bg-background/60 p-2 font-mono text-xs">
+          {/* quebra linha (não scroll horizontal): o operador PRECISA ver o comando inteiro — clip
+              horizontal é truncar o que ele está aprovando. break-all: paths/tokens longos sem espaço. */}
+          <pre className="mt-1 max-h-40 overflow-y-auto whitespace-pre-wrap break-all rounded border border-border bg-background/60 p-2 font-mono text-xs">
             {args}
           </pre>
         </>

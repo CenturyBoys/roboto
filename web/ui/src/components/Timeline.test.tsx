@@ -45,7 +45,7 @@ test('parseAction separa a tool dos args (json formatado)', () => {
 test('mostra o cartão de aprovação inline com tool, args e botões', async () => {
   render(<Timeline id={2} interactions={[approval]} live onChange={() => {}} />)
   expect(await screen.findByText('Bash')).toBeInTheDocument()
-  expect(screen.getByText(/git push origin main/)).toBeInTheDocument()
+  expect(screen.getAllByText(/git push origin main/).length).toBeGreaterThanOrEqual(1)
   expect(screen.getByRole('button', { name: '✓ aprovar' })).toBeInTheDocument()
   expect(screen.getByRole('button', { name: '✕ recusar' })).toBeInTheDocument()
 })

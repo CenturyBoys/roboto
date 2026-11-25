@@ -29,12 +29,18 @@ function render1(over: Partial<Interaction> = {}, props: Record<string, unknown>
   return onDecide
 }
 
-test('aprovação: mostra a tool, o call literal e os botões sim/não', () => {
+test('aprovação: mostra a tool, título humano, o call literal e os botões sim/não', () => {
   render1()
-  expect(screen.getByText('Bash')).toBeInTheDocument()
-  expect(screen.getByText(/git push origin main/)).toBeInTheDocument()
+  expect(screen.getByText('Bash')).toBeInTheDocument() // tool cru no header
+  expect(screen.getByText(/Rodar: git push origin main/)).toBeInTheDocument() // título humano
+  expect(screen.getAllByText(/git push origin main/).length).toBeGreaterThanOrEqual(1) // título + bloco
   expect(screen.getByRole('button', { name: '✓ aprovar' })).toBeInTheDocument()
   expect(screen.getByRole('button', { name: '✕ recusar' })).toBeInTheDocument()
+})
+
+test('título humano usa o basename do file_path (Editar <arquivo>)', () => {
+  render1({ prompt: 'Edit\n{"file_path":"/work/arenavalendo/main/docs/devops/security.md"}' })
+  expect(screen.getByText('Editar security.md')).toBeInTheDocument()
 })
 
 test('aprovar chama onDecide com a opção afirmativa', () => {
