@@ -18,15 +18,16 @@ import type {
   Terminal,
 } from '@/types'
 
-// O bearer do console (CONSOLE_TOKEN) vive no localStorage; toda chamada o injeta no header.
-const TOKEN_KEY = 'rtok'
+import { getActiveConnection, setActiveToken } from '@/lib/connections'
 
+// A conexão ATIVA (torre de controle, multi-backend) é a fonte da base URL + do bearer. `getToken`/
+// `setToken` operam sobre ela (compat com o input "Token do console" do menu). Ver `connections.ts`.
 export function getToken(): string {
-  return localStorage.getItem(TOKEN_KEY) ?? ''
+  return getActiveConnection().token
 }
 
 export function setToken(token: string): void {
-  localStorage.setItem(TOKEN_KEY, token)
+  setActiveToken(token)
 }
 
 export class ApiError extends Error {
@@ -41,9 +42,11 @@ export class ApiError extends Error {
 }
 
 async function api<T>(path: string, init?: RequestInit): Promise<T> {
-  const res = await fetch(path, {
+  // prefixa a base da conexão ativa (''=mesmo host); remoto exige CORS no backend (próximo corte).
+  const conn = getActiveConnection()
+  const res = await fetch(`${conn.url}${path}`, {
     ...init,
-    headers: { ...init?.headers, Authorization: `Bearer ${getToken()}` },
+    headers: { ...init?.headers, Authorization: `Bearer ${conn.token}` },
   })
   if (!res.ok) {
     const detail = await res
@@ -179,6 +182,15 @@ export const revertExecution = (id: number) =>
 
 // Setup mode (trilha O): o daemon serve /healthz com o modo; a tela de config usa status/save.
 export const getHealth = () => api<Health>('/healthz')
+// Saúde de UMA conexão específica (ponto verde/âmbar/vermelho do agente no sidebar) — não usa a
+// conexão ativa: aponta direto pra `conn` pra sondar backends que NÃO estão selecionados.
+export async function probeHealth(conn: { url: string; token: string }): Promise<Health> {
+  const res = await fetch(`${conn.url}/healthz`, {
+    headers: { Authorization: `Bearer ${conn.token}` },
+  })
+  if (!res.ok) throw new ApiError(res.status)
+  return (await res.json()) as Health
+}
 export const getSetupStatus = () => api<SetupStatus>('/setup/status')
 export const saveSetup = (values: Record<string, string>) =>
   api<SetupStatus & { saved: string[] }>('/setup', {

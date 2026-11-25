@@ -1,0 +1,29 @@
+import type { IconName } from '@/components/ui/icon'
+
+// As views da torre (escopadas ao agente ativo). Ordem segue o spec de UX: Interações sobe pro 3º
+// lugar (é a caixa de aprovações, alta frequência num produto centrado em confiança) e ganha badge.
+export type View =
+  | 'monitor'
+  | 'execs'
+  | 'interactions'
+  | 'issues'
+  | 'mapa'
+  | 'costs'
+  | 'reviewpr'
+  | 'models'
+
+export type NavDef = { view: View; label: string; icon: IconName }
+
+export const NAV: NavDef[] = [
+  { view: 'monitor', label: 'Monitor', icon: 'monitor' },
+  { view: 'execs', label: 'Execuções', icon: 'execs' },
+  { view: 'interactions', label: 'Interações', icon: 'bell' },
+  { view: 'issues', label: 'Issues', icon: 'issue' },
+  { view: 'mapa', label: 'Mapa', icon: 'map' },
+  { view: 'costs', label: 'Custos', icon: 'cost' },
+  { view: 'reviewpr', label: 'Revisar PR', icon: 'pr' },
+  { view: 'models', label: 'Modelos', icon: 'models' },
+]
+
+// as 4 views de alta frequência na barra inferior do celular (o resto fica na gaveta).
+export const MOBILE_TABS: View[] = ['monitor', 'execs', 'interactions', 'costs']
