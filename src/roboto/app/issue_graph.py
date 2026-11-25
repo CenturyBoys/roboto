@@ -101,7 +101,10 @@ def build_graph(
         for epic in epic_parents(i.body):  # "Parte do épico #N": N (pai) → esta (filha)
             add(epic, i.number, "epic-child")
         for blocker in blocked_by(i.body):  # "Depende de #N": esta (filha) → N (bloqueadora)
-            add(i.number, blocker, "depends-on")
+            # só é bloqueio se a dep está ABERTA (está em `known` = issues abertas). Dep FECHADA já
+            # foi resolvida → não vira aresta/⛔ (o #286 fechado seguia travando a #287 no mapa).
+            if blocker in known:
+                add(i.number, blocker, "depends-on")
 
     for source, target, kind in native_edges:
         if kind == "xref" and (source not in known or target not in known):

@@ -36,6 +36,14 @@ def test_epic_child_and_depends_on_from_body() -> None:
     assert graph.has_cycle is False
 
 
+def test_depends_on_de_issue_fechada_nao_vira_bloqueio() -> None:
+    # #286 fechada → não está entre as abertas; a dep da #287 já foi resolvida, então NÃO vira
+    # aresta `depends-on` (nada de ⛔ no mapa por algo já pronto).
+    issues = [RawIssue(287, "quórum", "Depende de #286", [], "open")]
+    graph = build_graph(issues)
+    assert all(e.kind != "depends-on" for e in graph.edges)
+
+
 def test_merge_nossas_e_nativas_dedup() -> None:
     issues = [
         RawIssue(1, "pai", "", [], "open"),
