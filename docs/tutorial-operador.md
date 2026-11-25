@@ -48,7 +48,7 @@ As **views** (abaixo) são sempre as do agente ativo:
 | **Issues** | lista as issues do repo-alvo; abre o detalhe pra refinar/implementar. |
 | **Interações** | perguntas do motor que precisam de você (HITL). |
 | **Custos** | tokens e $ por execução/modelo. |
-| **Revisar PR** | revisa qualquer PR aberto; se reprova, aparece **🔧 Corrigir conforme o review**. |
+| **Revisar PR** | **lista os PRs abertos** (clique p/ revisar) ou digite o nº; se reprova, aparece **🔧 Corrigir conforme o review**. |
 
 ## 4. O fluxo principal (issue → PR)
 

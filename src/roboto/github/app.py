@@ -779,6 +779,41 @@ class GithubAppClient:
             if owns:
                 await client.aclose()
 
+    async def list_open_prs_titled(
+        self, repo: str
+    ) -> Result[list[tuple[int, str, str]], Error]:
+        """(número, título, autor) dos PRs abertos — alimenta a lista de 'Revisar PR' no cockpit
+        (escolher em vez de digitar o número). Mesmo endpoint, só muda o que extrai do payload."""
+        owns = self._client is None
+        client = (
+            self._client if self._client is not None else httpx.AsyncClient(timeout=self._timeout)
+        )
+        try:
+            token = await self._installation_token(client)
+            resp = await client.get(
+                f"{self._api}/repos/{repo}/pulls",
+                headers={
+                    "Authorization": f"Bearer {token}",
+                    "Accept": "application/vnd.github+json",
+                },
+                params={"state": "open", "per_page": "50"},
+            )
+            resp.raise_for_status()
+            out = [
+                (
+                    int(p["number"]),
+                    str(p.get("title") or ""),
+                    str((p.get("user") or {}).get("login", "")),
+                )
+                for p in resp.json()
+            ]
+            return Ok(out)
+        except httpx.HTTPError as exc:
+            return Err(Error("github", f"list_open_prs_titled {repo}: {exc}"))
+        finally:
+            if owns:
+                await client.aclose()
+
     async def set_issue_state_label(
         self, repo: str, number: int, label: str
     ) -> Result[None, Error]:

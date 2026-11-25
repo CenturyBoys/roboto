@@ -133,6 +133,10 @@ class IssueSource(Protocol):
 
     async def get_pr(self, repo: str, number: int) -> Result[tuple[str, str], Error]: ...
 
+    async def list_open_prs_titled(
+        self, repo: str
+    ) -> Result[list[tuple[int, str, str]], Error]: ...
+
     async def get_pr_diff(self, repo: str, number: int) -> Result[str, Error]: ...
 
     async def submit_review(
@@ -830,6 +834,19 @@ def console_routes(
         )
         return JSONResponse({"ok": True})
 
+    async def list_prs_action(request: Request) -> JSONResponse:
+        # PRs ABERTOS do repo → tela 'Revisar PR' (escolher da lista em vez de digitar o nº).
+        if _unauthorized(request):
+            return JSONResponse({"error": "unauthorized"}, status_code=401)
+        repo = request.query_params.get("repo") or default_repo
+        if issues is None or not repo:
+            return JSONResponse({"error": "GitHub não configurado"}, status_code=409)
+        res = await issues.list_open_prs_titled(repo)
+        if isinstance(res, Err):
+            return JSONResponse({"error": str(res.error)}, status_code=502)
+        prs = [{"number": n, "title": t, "author": a} for (n, t, a) in res.value]
+        return JSONResponse({"repo": repo, "prs": prs})
+
     async def review_pr_action(request: Request) -> JSONResponse:
         # Revisar QUALQUER PR aberto (do time/bot, não só do fleet) com o revisor deepseek (JUDGE)
         # e postar o parecer como comentário. reviewer≠autor: o autor é o dono real do PR.
@@ -1187,6 +1204,7 @@ def console_routes(
             issue_breakdown_draft,
             methods=["GET", "PUT", "DELETE"],
         ),
+        Route("/prs", list_prs_action, methods=["GET"]),
         Route("/prs/{number:int}/review", review_pr_action, methods=["POST"]),
         Route("/prs/{number:int}/correct", correct_pr_action, methods=["POST"]),
         Route("/executions/{run_id:int}/proposal", proposal),

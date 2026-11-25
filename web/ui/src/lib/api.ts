@@ -139,6 +139,9 @@ export const reviewPr = (n: number) =>
 // branch do PR (checkout → review → corrige → force-push → re-review). Acompanhe em Execuções.
 export const correctPr = (n: number) =>
   api<{ run_id: number }>(`/prs/${n}/correct`, { method: 'POST' })
+// PRs abertos do repo — pra escolher na tela de Revisar PR em vez de digitar o número.
+export type OpenPr = { number: number; title: string; author: string }
+export const listOpenPrs = () => api<{ repo: string; prs: OpenPr[] }>('/prs')
 export const listInteractions = () => api<{ interactions: Interaction[] }>('/interactions')
 export const answerInteraction = (id: number, answer: string) =>
   api<{ id: number; accepted: boolean; status: string }>(`/interactions/${id}/answer`, {
