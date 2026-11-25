@@ -484,6 +484,52 @@ async def test_process_refine_tick_drives_engine_reading_issue() -> None:
     assert any(e.kind == "message" for e in events)
 
 
+_DOR_BODY = (
+    "===ISSUE-INICIO===\n## Contexto\nx\n## Escopo\ny\n"
+    "## Critérios de aceite\n- [ ] faz z\n## DoD\n- [ ] pronto\n===ISSUE-FIM==="
+)
+
+
+def _refine_engine() -> StubEngine:
+    return StubEngine(
+        [
+            EngineEvent(EngineEventKind.MESSAGE, text=_DOR_BODY),
+            EngineEvent(EngineEventKind.FINISHED),
+        ]
+    )
+
+
+async def test_refine_auto_apply_dor_no_free_normal() -> None:
+    # régua de autonomia: um DoR que PASSOU no gate aplica SOZINHO na issue (free/normal).
+    store = InMemoryStore()
+    ev = GithubEvent(
+        tenant="acme", repo="acme/app", issue_id="287", agent="refine", idempotency_key="k"
+    )
+    await store.insert_run_if_absent(ev, _T0)
+    github = _FakeIssues([], body="corpo antigo")
+    await process_refine_tick(
+        _refine_engine(), store, github, tenant="acme", chat_id="c", now=lambda: _T0,
+        auto_apply_dor=True,
+    )
+    assert hasattr(github, "updated")  # update_issue foi chamado
+    assert "Critérios de aceite" in github.updated[2]  # o corpo refinado foi gravado
+
+
+async def test_refine_careful_nao_auto_aplica() -> None:
+    # careful (auto_apply_dor=False): NÃO aplica sozinho — fica proposta p/ OK humano.
+    store = InMemoryStore()
+    ev = GithubEvent(
+        tenant="acme", repo="acme/app", issue_id="287", agent="refine", idempotency_key="k2"
+    )
+    await store.insert_run_if_absent(ev, _T0)
+    github = _FakeIssues([], body="corpo antigo")
+    await process_refine_tick(
+        _refine_engine(), store, github, tenant="acme", chat_id="c", now=lambda: _T0,
+        auto_apply_dor=False,
+    )
+    assert not hasattr(github, "updated")  # não aplicou nada
+
+
 async def test_requires_auth() -> None:
     store = InMemoryStore()
     await _seed(store)

@@ -42,6 +42,10 @@ class IssueLister(Protocol):
 
     async def get_issue(self, repo: str, number: int) -> Result[tuple[str, str], Error]: ...
 
+    async def update_issue(
+        self, repo: str, number: int, *, title: str, body: str
+    ) -> Result[None, Error]: ...
+
 
 @dataclass(frozen=True)
 class InboundResult:

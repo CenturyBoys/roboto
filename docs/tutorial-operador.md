@@ -54,7 +54,9 @@ As **views** (abaixo) são sempre as do agente ativo:
 
 1. **Issues** → escolha uma → **Refinar com o motor** (o Claude lê o repo e propõe a issue
    fundamentada). Acompanhe no feed.
-2. **📝 Aplicar** — grava o corpo refinado na issue (gate humano).
+2. **📝 Aplicar** — grava o corpo refinado na issue. Pela **régua de autonomia**: no `free`/`normal`,
+   um DoR que **passou no gate** aplica **sozinho** (baixo risco, reversível); no `careful` fica como
+   proposta pro seu OK. Alto risco (merge/delete) é **sempre humano** (`ROBOTO_AUTONOMY`).
 3. **▶ Implementar** — só com a issue **pronta (DoR)**. O motor coda, roda os checks e abre um **PR**
    em `develop`. Por dentro ele já **revisa (≠autor)** e **corrige** antes de te entregar.
 4. **Revisar PR** / **Corrigir** — opcional, pra um PR específico.

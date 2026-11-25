@@ -129,6 +129,7 @@ async def process_refine_tick(
     decider: Decider | None = None,
     code_intel: bool = False,
     persona: str = "",
+    auto_apply_dor: bool = False,
 ) -> None:
     """Refino ENGINE-SCOPED (trilha O, Fatia 6/C): o motor LÊ o repo e propõe a issue fundamentada.
 
@@ -216,7 +217,17 @@ async def process_refine_tick(
     # refino é TERMINAL após propor (não há PR a verificar): vai a DONE para NÃO segurar o lock
     # (tenant, issue) em 'verifying'/'running' — senão trava a implementação na mesma issue (#165).
     await store.set_state(run.id, RunState.DONE, now())
-    if verdict is not None and verdict.ready:
+    # AUTO-APPLY do DoR (régua de autonomia): aplicar o corpo refinado na issue é ação de BAIXO
+    # risco (edição reversível de registro). No free/normal (`auto_apply_dor`) um DoR que PASSOU no
+    # gate aplica sozinho — sem round-trip humano. No careful, vira proposta (OK manual).
+    # Alto risco (merge/delete) NUNCA entra aqui. Se o update falhar, cai no caminho manual.
+    aplicado = False
+    if auto_apply_dor and verdict is not None and verdict.ready and body and run.issue_id.isdigit():
+        upd = await github.update_issue(run.repo, int(run.issue_id), title=title, body=body)
+        aplicado = isinstance(upd, Ok)
+    if aplicado:
+        nota = "✅ DoR aplicado automaticamente na issue (autonomia free/normal)."
+    elif verdict is not None and verdict.ready:
         nota = "✅ DoR: proposta pronta para aplicar."
     elif verdict is not None:
         nota = f"⚠️ DoR ainda incompleto após correção: {'; '.join(verdict.missing)}"
