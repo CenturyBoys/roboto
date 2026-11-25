@@ -1026,16 +1026,27 @@ def console_routes(
             return list(res.value) if isinstance(res, Ok) else []
 
         async def _is_active(n: int) -> bool:
+            # refine TAMBÉM conta como ativo: um esqueleto despachado pra refine não pode ser
+            # re-despachado a cada drive (senão enfileira refine em cima de refine).
             return any(
-                x.agent == "impl" and x.repo == repo and x.issue_id == str(n)
+                x.agent in ("impl", "refine") and x.repo == repo and x.issue_id == str(n)
                 and x.state in active_states
                 for x in runs
             )
 
         async def _dispatch(n: int) -> bool:
+            # roteia por DoR: esqueleto de breakdown (DoR incompleto: sem Contexto/Escopo/Critérios/
+            # DoD) vai pra REFINE primeiro; só a issue PRONTA vai pra impl. Sem isto o driver manda
+            # o esqueleto pro impl, o gate recusa e a cadeia do épico TRAVA no 1º esqueleto.
+            agent = "impl"
+            got = await issues.get_issue(repo, n)
+            if isinstance(got, Ok):
+                title, body = got.value
+                if not check_issue_readiness(IssueDraft(title=title, body=body)).ready:
+                    agent = "refine"
             ev = GithubEvent(
-                tenant=tenant, repo=repo, issue_id=str(n), agent="impl",
-                idempotency_key=f"impl:{repo}:{n}:{when.isoformat()}",
+                tenant=tenant, repo=repo, issue_id=str(n), agent=agent,
+                idempotency_key=f"{agent}:{repo}:{n}:{when.isoformat()}",
             )
             await store.insert_run_if_absent(ev, when)
             return True
