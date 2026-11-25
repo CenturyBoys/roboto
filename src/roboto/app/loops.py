@@ -10,11 +10,14 @@ from __future__ import annotations
 import asyncio
 from collections.abc import Awaitable, Callable
 from datetime import datetime
+from typing import Protocol
 
+from roboto.agents.breakdown import is_epic
 from roboto.agents.refiner import IssueDraft
 from roboto.agents.review import check_issue_readiness
 from roboto.app.code_intel_brief import code_intel_brief
 from roboto.app.engine_loop import TurnOutcome, drive_turn
+from roboto.app.epic_driver import drive_epic
 from roboto.app.epic_signal import assess_epic, epic_advisory
 from roboto.app.inbound import IssueLister, dispatch_inbound
 from roboto.app.memory import recall_block
@@ -26,10 +29,10 @@ from roboto.channels.port import Channel
 from roboto.engines.port import CodingEngine
 from roboto.llm.decide import Decider
 from roboto.llm.port import ModelGateway, Transcriber
-from roboto.orchestrator.model import RunState
+from roboto.orchestrator.model import Error, GithubEvent, RunState
 from roboto.orchestrator.store import Store
 from roboto.persona import anchor_line
-from roboto.result import Err, Ok
+from roboto.result import Err, Ok, Result
 
 # Marcadores que delimitam o CORPO LIMPO da issue na saída do refino: o motor pode narrar/pensar
 # fora deles, mas o "📝 Aplicar na issue" extrai só o que está ENTRE eles (sem preâmbulo).
@@ -251,6 +254,91 @@ async def process_refine_tick(
             run.tenant, f"Refino #{run.issue_id} ({title}): {resumo}",
             kind="decisão", ref=f"#{run.issue_id}", now=now(), unique_by_ref=True,
         )
+
+
+class _EpicSource(Protocol):
+    async def list_open_issues_full(
+        self, repo: str, *, limit: int = 20
+    ) -> Result[list[tuple[int, str, str, list[str], str]], Error]: ...
+
+    async def get_issue(self, repo: str, number: int) -> Result[tuple[str, str], Error]: ...
+
+
+async def process_driver_tick(
+    store: Store,
+    github: _EpicSource,
+    *,
+    tenant: str,
+    repos: list[str],
+    now: Callable[[], datetime],
+    budget_usd: float = 0.0,
+    wip_limit: int = 0,
+    autonomy: str = "free",
+) -> None:
+    """Auto-advance do épico (régua de autonomia): o harness chama o próximo passo sozinho. No
+    free/normal, re-roda o driver dos ÉPICOS abertos pra mover cada filha pela escada do passo —
+    esqueleto→`refine`, pronta→`impl` (roteado por DoR) — respeitando o TETO de budget do épico e o
+    WIP. NÃO auto-subdivide (criar sub-issue é ação maior → fica no ▶ manual) e NÃO mergeia (o merge
+    é sempre humano). No `careful` o driver só anda no botão ▶. É o que fecha o laço: você liga o
+    nível e o fleet avança refine→impl→PR sozinho, parando no gate humano do merge."""
+    if autonomy not in ("free", "normal"):
+        return
+    moment = now()
+    runs = await store.list_runs(tenant, 300)
+    active = {RunState.QUEUED, RunState.RUNNING, RunState.VERIFYING}
+
+    async def _subdivide(_n: int) -> list[int]:
+        return []  # auto-subdividir cria issue nova → ação maior; fica no ▶ manual
+
+    for repo in repos:
+        listed = await github.list_open_issues_full(repo, limit=100)
+        if not isinstance(listed, Ok):
+            continue
+        epics = [n for (n, title, body, _lb, _st) in listed.value if is_epic(title, body)]
+        if not epics:
+            continue
+
+        async def _list_full(r: str) -> list[tuple[int, str, str, list[str], str]]:
+            res = await github.list_open_issues_full(r, limit=100)
+            return list(res.value) if isinstance(res, Ok) else []
+
+        async def _is_active(n: int, _repo: str = repo) -> bool:
+            return any(
+                x.agent in ("impl", "refine") and x.repo == _repo and x.issue_id == str(n)
+                and x.state in active
+                for x in runs
+            )
+
+        async def _dispatch(n: int, _repo: str = repo) -> bool:
+            # mesma régua do botão: esqueleto (DoR incompleto) → refine; pronta → impl.
+            agent = "impl"
+            got = await github.get_issue(_repo, n)
+            if isinstance(got, Ok):
+                title, body = got.value
+                if not check_issue_readiness(IssueDraft(title=title, body=body)).ready:
+                    agent = "refine"
+            ev = GithubEvent(
+                tenant=tenant, repo=_repo, issue_id=str(n), agent=agent,
+                idempotency_key=f"{agent}:{_repo}:{n}:{moment.isoformat()}",
+            )
+            await store.insert_run_if_absent(ev, moment)
+            return True
+
+        async def _spend_for(nums: list[int]) -> float:
+            alvo = {str(n) for n in nums}
+            total = 0.0
+            for x in runs:
+                if x.issue_id in alvo:
+                    _tok, cost = await store.cost_for_execution(x.id)
+                    total += cost
+            return total
+
+        for epic in epics:
+            await drive_epic(
+                repo=repo, epic=epic, list_full=_list_full, is_active=_is_active,
+                dispatch=_dispatch, wip_limit=wip_limit, budget_usd=budget_usd,
+                spend_for=_spend_for, subdivide=_subdivide,
+            )
 
 
 async def poll_tick(

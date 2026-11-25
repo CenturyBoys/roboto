@@ -2,16 +2,68 @@
 
 from __future__ import annotations
 
+from datetime import UTC, datetime
+
 from roboto.app.epic_driver import (
     EpicChild,
     drive_epic,
     plan_epic,
     ready_issues,
 )
+from roboto.app.loops import process_driver_tick
+from roboto.orchestrator.model import Error
+from roboto.orchestrator.store import InMemoryStore
+from roboto.result import Ok, Result
+
+_T0 = datetime(2026, 11, 25, tzinfo=UTC)
 
 
 def _issue(n: int, body: str, labels: list[str] | None = None) -> tuple:
     return (n, f"issue {n}", body, labels or [], "open")
+
+
+class _FakeEpicGithub:
+    def __init__(self, issues: list[tuple], bodies: dict[int, tuple[str, str]]) -> None:
+        self._issues = issues
+        self._bodies = bodies
+
+    async def list_open_issues_full(
+        self, repo: str, *, limit: int = 20
+    ) -> Result[list[tuple[int, str, str, list[str], str]], Error]:
+        return Ok(self._issues)
+
+    async def get_issue(self, repo: str, number: int) -> Result[tuple[str, str], Error]:
+        return Ok(self._bodies[number])
+
+
+_EPIC_FIXTURE = {
+    "issues": [
+        (73, "Épico: Matchmaking", "", [], "open"),
+        (287, "Implementar quórum", "Parte do épico #73", [], "open"),
+    ],
+    "bodies": {73: ("Épico: Matchmaking", ""), 287: ("Implementar quórum", "Parte do épico #73")},
+}
+
+
+async def test_driver_tick_despacha_refine_para_esqueleto_no_free() -> None:
+    # épico #73 com 1 filha PRONTA mas esqueleto (DoR incompleto) → o tick despacha REFINE (≠ impl).
+    github = _FakeEpicGithub(_EPIC_FIXTURE["issues"], _EPIC_FIXTURE["bodies"])  # type: ignore[arg-type]
+    store = InMemoryStore()
+    await process_driver_tick(
+        store, github, tenant="acme", repos=["acme/app"], now=lambda: _T0, autonomy="free"
+    )
+    runs = [r for r in await store.list_runs("acme", 10) if r.issue_id == "287"]
+    assert len(runs) == 1 and runs[0].agent == "refine"
+
+
+async def test_driver_tick_careful_nao_avanca() -> None:
+    # no careful o driver só anda no botão ▶ — o tick é no-op.
+    github = _FakeEpicGithub(_EPIC_FIXTURE["issues"], _EPIC_FIXTURE["bodies"])  # type: ignore[arg-type]
+    store = InMemoryStore()
+    await process_driver_tick(
+        store, github, tenant="acme", repos=["acme/app"], now=lambda: _T0, autonomy="careful"
+    )
+    assert await store.list_runs("acme", 10) == []
 
 
 def test_ready_issues_respeita_dep_e_label() -> None:

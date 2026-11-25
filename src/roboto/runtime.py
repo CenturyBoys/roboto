@@ -18,7 +18,13 @@ from datetime import UTC, datetime
 
 from roboto.app.compose import build_adapters
 from roboto.app.live_models import LiveModels
-from roboto.app.loops import poll_tick, process_refine_tick, process_run_tick, run_periodic
+from roboto.app.loops import (
+    poll_tick,
+    process_driver_tick,
+    process_refine_tick,
+    process_run_tick,
+    run_periodic,
+)
 from roboto.app.mcp_config import build_mcp_servers
 from roboto.app.session_hub import SessionHub
 from roboto.config import BOOTSTRAP_KEYS, Config, load_config, settable_from_env
@@ -375,6 +381,17 @@ async def _run_daemon(config: Config, store: Store) -> None:
                 adapters.github, store, tenant=config.tenant, repos=poll_repos, now=_now
             )
 
+        # AUTO-ADVANCE do épico (régua de autonomia): no free/normal o driver vira TICK — move cada
+        # filha refine→impl conforme fica pronta, com teto de budget do épico + WIP. No careful fica
+        # só no ▶ manual. Merge sempre humano. O harness chama o próximo passo sozinho.
+        _epic_budget = float(os.environ.get("ROBOTO_EPIC_BUDGET_USD", "0") or "0")
+
+        async def _run_driver() -> None:
+            await process_driver_tick(
+                store, adapters.github, tenant=config.tenant, repos=poll_repos, now=_now,
+                budget_usd=_epic_budget, wip_limit=config.wip_limit, autonomy=_autonomy,
+            )
+
         tasks.append(run_periodic(_run_claude, 5.0, stop))
         tasks.append(run_periodic(_run_scope, 5.0, stop))
         tasks.append(run_periodic(_run_refine, 5.0, stop))
@@ -384,6 +401,7 @@ async def _run_daemon(config: Config, store: Store) -> None:
         tasks.append(run_periodic(_run_comments, 30.0, stop))
         tasks.append(run_periodic(_run_labels, 20.0, stop))
         tasks.append(run_periodic(_close_merged, 15.0, stop))
+        tasks.append(run_periodic(_run_driver, 60.0, stop))  # auto-advance do épico (free/normal)
 
     await asyncio.gather(*tasks)
 
