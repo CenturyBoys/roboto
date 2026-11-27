@@ -14,6 +14,11 @@ FROM python:3.11-slim AS runtime
 ENV PYTHONUNBUFFERED=1 PYTHONDONTWRITEBYTECODE=1 PIP_NO_CACHE_DIR=1 PIP_DISABLE_PIP_VERSION_CHECK=1
 WORKDIR /app
 
+# git é obrigatório: o orquestrador clona/commita/abre PR via SubprocessGit e instala o hook
+# anti-co-author no boot. Sem ele o daemon morre no boot (FileNotFoundError: 'git').
+RUN apt-get update && apt-get install -y --no-install-recommends git \
+    && rm -rf /var/lib/apt/lists/*
+
 # Cria o usuário ANTES e copia já com dono certo (sem `chown -R`, que duplicaria camadas).
 RUN useradd --create-home roboto
 COPY --chown=roboto:roboto pyproject.toml ./

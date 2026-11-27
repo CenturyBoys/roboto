@@ -207,8 +207,9 @@ export function AppShell() {
                   >
                     ⚠️ Nenhum motor configurado (<code className="font-mono">ROBOTO_ENGINE</code>{' '}
                     vazio) — runs ficam na fila sem processar. Defina{' '}
-                    <code className="font-mono">stub</code> ou{' '}
-                    <code className="font-mono">claude_code</code>.
+                    <code className="font-mono">stub</code>,{' '}
+                    <code className="font-mono">claude_code</code> ou{' '}
+                    <code className="font-mono">codex</code>.
                   </div>
                 )}
                 <ViewRouter

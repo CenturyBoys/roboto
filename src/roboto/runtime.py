@@ -14,11 +14,12 @@ from __future__ import annotations
 import asyncio
 import logging
 import os
+from collections.abc import Callable
 from datetime import UTC, datetime
 
 from roboto.app.compose import build_adapters
 from roboto.app.live_accounts import AccountSink, LiveAccounts
-from roboto.app.live_models import LiveModels
+from roboto.app.live_models import LiveModels, SwitchableEngine
 from roboto.app.loops import (
     poll_tick,
     process_driver_tick,
@@ -29,6 +30,7 @@ from roboto.app.loops import (
 from roboto.app.mcp_config import build_mcp_servers
 from roboto.app.session_hub import SessionHub
 from roboto.config import BOOTSTRAP_KEYS, Config, load_config, settable_from_env
+from roboto.engines.port import CodingEngine
 from roboto.engines.stub import StubEngine
 from roboto.llm.decide import Decider
 from roboto.orchestrator.core import publish_outbox, sweep
@@ -192,78 +194,80 @@ async def _run_daemon(config: Config, store: Store) -> None:
             )
 
         tasks.append(run_periodic(_run_stub, 5.0, stop))
-    elif config.engine == "claude_code":
+    elif config.engine in ("claude_code", "codex"):
         from roboto.app.git_ops import SubprocessGit
         from roboto.app.pr_cycle import process_correct_tick, process_pr_run_tick
         from roboto.app.scope import process_scope_tick
-        from roboto.engines.claude_code import ClaudeCodeEngine
 
-        # imagem roda NÃO-root -> bypassPermissions (full-auto: git/pnpm/abrir PR).
-        # code-intel (ide_cc) ligado por config -> navegação semântica, menos token (F).
-        # impl NÃO recebe busca web (least-privilege, H) — só o refiner (abaixo).
-        mcp: dict[str, object] | None = build_mcp_servers(code_intel=config.code_intel)
-        # Modelo FIXO (ccr→OpenRouter/Qwen): sem isto o CLI cai no default (claude-opus-*), que o
-        # ccr não roteia → a query falha com "selected model ... may not exist". O co-piloto já
-        # fixava; o batch (impl/refino) precisa do mesmo pino.
-        # DEVE bater com um id do poc/ccr.config.json (senão ccr responde unrecognized_model e o
-        # run trava em running). Env p/ não voltar a driftar quando o ccr mudar o id.
-        engine_model = os.environ.get("ROBOTO_ENGINE_MODEL", "qwen/qwen3-coder-next")
-        # max_turns=80: implementação é mais longa que o refino (editar + rodar checks + corrigir),
-        # mas ainda um backstop contra flail infinito (ex.: loop tentando instalar deps).
-        claude = ClaudeCodeEngine(
-            model=engine_model, permission_mode="bypassPermissions", mcp_servers=mcp,
-            max_turns=120,  # folga p/ motor verborrágico (devstral explora muito); #232
-            max_resumes=2,  # ao bater o teto, RESUME e conclui (WIP no /work) em vez de FAILED
-            # liga reasoning p/ modelos reasoning-mandatory via ccr (gpt-oss); 0 = desligado
-            max_thinking_tokens=int(os.environ.get("ROBOTO_THINKING_TOKENS", "0") or "0"),
-            # budget de tokens (#242 Fatia 2): estourou → não resume e termina (corta o burn de
-            # flailing, ex.: exec #80 = 194k). 0 = desligado. ROBOTO_TURN_TOKEN_BUDGET.
-            token_budget=int(os.environ.get("ROBOTO_TURN_TOKEN_BUDGET", "0") or "0"),
-            # buffer do SDK (#70/#83): default 1MB mata run verboso. Sobe p/ 10MB. 0 = default.
-            max_buffer_size=int(os.environ.get("ROBOTO_MAX_BUFFER_SIZE", str(10 * 1024 * 1024))),
-            # cap de flailing (#96): corta o run que loopa (172 tools, 3.4M) mid-stream. 0=sem cap.
-            max_tools=int(os.environ.get("ROBOTO_MAX_TOOLS", "80") or "80"),
-            accounts=adapters.accounts,  # multi-provedor (O): assinatura/API direta por prefixo
-        )
-        # ESCADA worker→gerente→humano (fatia 1, épico #322): fábrica do motor-GERENTE (modelo
-        # FORTE, agêntico) que o pr_cycle chama ANTES de escalar pro humano quando o worker empaca.
-        # Mais turnos/tools que o worker — é o resgate. Só liga se ROBOTO_MANAGER_MODEL setado.
-        _manager_model = os.environ.get("ROBOTO_MANAGER_MODEL", "")
+        is_codex = config.engine == "codex"
+        # motores impl + refino. CodexEngine (OpenAI) é um CodingEngine como o Claude Code — os
+        # mesmos ticks o consomem. v1 do codex não tem manager/aprovação-por-ação (o `exec` roda
+        # full-auto, sem hook de permissão) → essas features ficam OFF nesse motor.
+        impl_engine: SwitchableEngine
+        if is_codex:
+            from roboto.engines.codex import CodexEngine
 
-        def _make_manager() -> ClaudeCodeEngine:
-            return ClaudeCodeEngine(
-                model=_manager_model, permission_mode="bypassPermissions", mcp_servers=mcp,
-                max_turns=120, max_tools=120, max_buffer_size=10 * 1024 * 1024,
+            # modelo via "conta,modelo" (ex.: "openai,gpt-5-codex"); conta openai_subscription usa o
+            # login do $CODEX_HOME. Vazio = default do codex.
+            codex_model = os.environ.get("ROBOTO_ENGINE_MODEL", "")
+            impl_engine = CodexEngine(model=codex_model, accounts=adapters.accounts)
+            refiner_engine: SwitchableEngine = CodexEngine(
+                model=config.refine_model or codex_model, accounts=adapters.accounts
+            )
+            make_manager: Callable[[], CodingEngine] | None = None
+        else:
+            from roboto.engines.claude_code import ClaudeCodeEngine
+
+            # imagem roda NÃO-root -> bypassPermissions (full-auto: git/pnpm/abrir PR).
+            # code-intel (ide_cc) ligado por config -> navegação semântica, menos token (F).
+            # impl NÃO recebe busca web (least-privilege, H) — só o refiner (abaixo).
+            mcp: dict[str, object] | None = build_mcp_servers(code_intel=config.code_intel)
+            # Modelo FIXO (ccr→OpenRouter/Qwen): sem isto o CLI cai no default (claude-opus-*), que
+            # o ccr não roteia → a query falha ("selected model may not exist"). O co-piloto já
+            # fixava; o batch (impl/refino) precisa do mesmo pino.
+            engine_model = os.environ.get("ROBOTO_ENGINE_MODEL", "qwen/qwen3-coder-next")
+            impl_engine = ClaudeCodeEngine(
+                model=engine_model, permission_mode="bypassPermissions", mcp_servers=mcp,
+                max_turns=120,  # folga p/ motor verborrágico (devstral explora muito); #232
+                max_resumes=2,  # ao bater o teto, RESUME e conclui (WIP no /work) em vez de FAILED
+                max_thinking_tokens=int(os.environ.get("ROBOTO_THINKING_TOKENS", "0") or "0"),
+                token_budget=int(os.environ.get("ROBOTO_TURN_TOKEN_BUDGET", "0") or "0"),
+                max_buffer_size=int(
+                    os.environ.get("ROBOTO_MAX_BUFFER_SIZE", str(10 * 1024 * 1024))
+                ),
+                max_tools=int(os.environ.get("ROBOTO_MAX_TOOLS", "80") or "80"),
+                accounts=adapters.accounts,  # multi-provedor (O): assinatura/API direta por prefixo
+            )
+            # ESCADA worker→gerente→humano (#322): fábrica do motor-GERENTE (modelo FORTE) que o
+            # pr_cycle chama ANTES de escalar pro humano quando o worker empaca. Só se setado.
+            _manager_model = os.environ.get("ROBOTO_MANAGER_MODEL", "")
+
+            def _make_manager() -> CodingEngine:
+                return ClaudeCodeEngine(
+                    model=_manager_model, permission_mode="bypassPermissions", mcp_servers=mcp,
+                    max_turns=120, max_tools=120, max_buffer_size=10 * 1024 * 1024,
+                    accounts=adapters.accounts,
+                )
+
+            make_manager = _make_manager if _manager_model else None
+            # refiner read-only (least-privilege, H): nega mutação/shell por política determinista.
+            from roboto.app.tool_policy import disallowed_tools_for
+
+            refine_mcp = build_mcp_servers(code_intel=config.code_intel)
+            refiner_engine = ClaudeCodeEngine(
+                model=config.refine_model or engine_model,
+                permission_mode="bypassPermissions",
+                disallowed_tools=disallowed_tools_for("refine"),
+                mcp_servers=refine_mcp,
+                max_turns=60,
                 accounts=adapters.accounts,
             )
-
-        make_manager = _make_manager if _manager_model else None
-        # motor dedicado ao refino (read-only por prompt): evita corrida com o ciclo de PR.
-        # max_turns=60: refino é LER+PROPOR; o PROMPT força parar em ~10 consultas, mas issues de
-        # "discovery" puxam o modelo a explorar — teto um pouco maior como rede, e o prompt obriga
-        # a terminar com a proposta (senão batia no teto em 0 mensagens e falhava).
-        # least privilege (H): o refino é read-only (LÊ e PROPÕE a issue) — negar mutação/shell
-        # fecha a brecha por política determinística, não só pelo prompt "read-only por prompt".
-        from roboto.app.tool_policy import disallowed_tools_for
-
-        # refiner: só code-intel. A busca web é HARNESS-DRIVEN (pre-step no process_refine_tick
-        # roda o Tavily e injeta as fontes no prompt) — modelo local não invoca MCP de forma
-        # confiável (#203, teste 2026-11-04: GLM travou no ToolSearch).
-        refine_mcp = build_mcp_servers(code_intel=config.code_intel)
-        refiner_engine = ClaudeCodeEngine(
-            model=config.refine_model or engine_model,  # REFINE_MODEL: raciocínio forte no refino
-            permission_mode="bypassPermissions",
-            disallowed_tools=disallowed_tools_for("refine"),
-            mcp_servers=refine_mcp,
-            max_turns=60,
-            accounts=adapters.accounts,
-        )
         # liga os motores ao switcher (trilha I): troca de REFINE_MODEL/ROBOTO_ENGINE_MODEL na UI
         # chama engine.set_model() e vale do próximo run — sem restart.
-        live_models.register_engine("impl", claude)
+        live_models.register_engine("impl", impl_engine)
         live_models.register_engine("refine", refiner_engine)
         # motores também são sinks de contas (hot-reload de credencial sem restart, trilha O)
-        account_sinks.extend([claude, refiner_engine])
+        account_sinks.extend([impl_engine, refiner_engine])
         # Jev (degrau-2): decide a CRITICIDADE da pesquisa web no refino (trilha I/#222). Vazio =
         # sem Jev → o gate cai no keyword determinístico (degrau-1). Isolado atrás da porta Decider.
         refine_decider: Decider | None = None
@@ -304,14 +308,16 @@ async def _run_daemon(config: Config, store: Store) -> None:
         # intacto. Nível FREE = só irreversível/high-risk pede humano (ROBOTO_AUTONOMY troca).
         from roboto.app.policy import policy_from_autonomy
 
-        _approval_on = os.environ.get("ROBOTO_APPROVAL", "") in ("1", "true", "yes")
+        # codex v1 não tem gate por ação no caminho `exec` → approval só no Claude Code.
+        _approval_raw = os.environ.get("ROBOTO_APPROVAL", "") in ("1", "true", "yes")
+        _approval_on = _approval_raw and not is_codex
         _autonomy = os.environ.get("ROBOTO_AUTONOMY", "free")
         _approval_policy = policy_from_autonomy(_autonomy) if _approval_on else None
 
-        async def _run_claude() -> None:
+        async def _run_impl() -> None:
             # ciclo completo: motor->git->PR->review(≠autor)->correção. Merge = gate humano (D7).
             await process_pr_run_tick(
-                claude,
+                impl_engine,
                 adapters.gateway,
                 adapters.github,
                 store,
@@ -333,7 +339,7 @@ async def _run_daemon(config: Config, store: Store) -> None:
         async def _run_scope() -> None:
             # motor escaneia o repo (leitura) e monta a issue -> proposta no Telegram (G/F/I)
             await process_scope_tick(
-                claude, store, tenant=config.tenant, workdir_root="/work", now=_now
+                impl_engine, store, tenant=config.tenant, workdir_root="/work", now=_now
             )
 
         async def _close_merged() -> None:
@@ -347,7 +353,7 @@ async def _run_daemon(config: Config, store: Store) -> None:
         async def _run_correct() -> None:
             # B: corrige um PR já aberto conforme o review (no branch do PR). reviewer≠autor.
             await process_correct_tick(
-                claude, adapters.gateway, adapters.github, store,
+                impl_engine, adapters.gateway, adapters.github, store,
                 tenant=config.tenant, workdir_root="/work", reviewer="review",
                 git_factory=lambda ws: SubprocessGit(ws), now=_now, base=config.base_branch,
             )
@@ -405,7 +411,7 @@ async def _run_daemon(config: Config, store: Store) -> None:
                 budget_usd=_epic_budget, wip_limit=config.wip_limit, autonomy=_autonomy,
             )
 
-        tasks.append(run_periodic(_run_claude, 5.0, stop))
+        tasks.append(run_periodic(_run_impl, 5.0, stop))
         tasks.append(run_periodic(_run_scope, 5.0, stop))
         tasks.append(run_periodic(_run_refine, 5.0, stop))
         tasks.append(run_periodic(_run_correct, 5.0, stop))

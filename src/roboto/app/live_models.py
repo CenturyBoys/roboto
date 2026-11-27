@@ -16,11 +16,22 @@ import os
 from collections.abc import Callable
 from dataclasses import dataclass
 from datetime import datetime
+from typing import Protocol
 
-from roboto.engines.claude_code import ClaudeCodeEngine
+from roboto.engines.port import CodingEngine
 from roboto.llm.port import RoutableGateway, Tier
+from roboto.llm.providers import ProviderAccount
 from roboto.llm.routing import DEFAULT_MODELS, build_routing
 from roboto.orchestrator.store import Store
+
+
+class SwitchableEngine(CodingEngine, Protocol):
+    """Motor (CodingEngine) cujo modelo/contas trocam a quente (switcher + sink de contas). Claude
+    Code e Codex atendem — por isso o boot pode registrar qualquer um dos dois."""
+
+    def set_model(self, model: str) -> None: ...
+
+    def set_accounts(self, accounts: dict[str, ProviderAccount]) -> None: ...
 
 
 @dataclass(frozen=True)
@@ -64,9 +75,9 @@ class LiveModels:
         self._gateway = gateway
         self._now = now
         self._values: dict[str, str] = {s.key: values.get(s.key, "") for s in STAGES}
-        self._engines: dict[str, ClaudeCodeEngine] = {}  # "impl"/"refine" (registrados no boot)
+        self._engines: dict[str, SwitchableEngine] = {}  # "impl"/"refine" (registrados no boot)
 
-    def register_engine(self, role: str, engine: ClaudeCodeEngine) -> None:
+    def register_engine(self, role: str, engine: SwitchableEngine) -> None:
         """Liga um motor (``impl``/``refine``) ao switcher — chamado após o boot construí-lo."""
         self._engines[role] = engine
 
