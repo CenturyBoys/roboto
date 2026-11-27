@@ -12,6 +12,7 @@ import type {
   IssueList,
   Overview,
   PrDiff,
+  ProviderAccountPublic,
   RefineStep,
   SetupStatus,
   StageModel,
@@ -118,6 +119,21 @@ export const saveModels = (updates: Record<string, string>) =>
     headers: { 'content-type': 'application/json' },
     body: JSON.stringify({ updates }),
   })
+// Contas de provedor (multi-provedor, trilha O): CRUD + hot-reload. A listagem nunca traz segredo.
+export const listAccounts = () =>
+  api<{ accounts: ProviderAccountPublic[] }>(`/accounts`)
+// Criar/atualizar: segredo em branco PRESERVA o atual (não precisa re-colar p/ trocar o label).
+export const saveAccount = (spec: Record<string, string>) =>
+  api<{ accounts: ProviderAccountPublic[] }>(`/accounts`, {
+    method: 'POST',
+    headers: { 'content-type': 'application/json' },
+    body: JSON.stringify(spec),
+  })
+export const deleteAccount = (id: string) =>
+  api<{ accounts: ProviderAccountPublic[] }>(`/accounts/${encodeURIComponent(id)}`, {
+    method: 'DELETE',
+  })
+
 // Rascunho DURÁVEL do breakdown (#203): salvo no backend → sobrevive a F5 e troca de dispositivo.
 export const getBreakdownDraft = (n: number) =>
   api<{ items: BreakdownItem[] | null }>(`/issues/${n}/breakdown/draft`)

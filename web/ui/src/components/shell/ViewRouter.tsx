@@ -8,6 +8,7 @@ import { IssueRefine } from '@/components/IssueRefine'
 import { IssueTree } from '@/components/IssueTree'
 import { ReviewPr } from '@/components/ReviewPr'
 import { ModelsPanel } from '@/components/ModelsPanel'
+import { AccountsPanel } from '@/components/AccountsPanel'
 import type { View } from '@/components/shell/nav'
 
 type Props = {
@@ -51,5 +52,6 @@ export function ViewRouter({
   if (view === 'costs') return <Costs />
   if (view === 'reviewpr') return <ReviewPr />
   if (view === 'models') return <ModelsPanel />
+  if (view === 'accounts') return <AccountsPanel />
   return null
 }

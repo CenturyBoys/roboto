@@ -16,7 +16,9 @@ import asyncio
 from collections.abc import AsyncIterator
 from typing import TYPE_CHECKING
 
+from roboto.engines.auth import resolve_engine_auth
 from roboto.engines.port import EngineEvent, EngineEventKind, RunSpec
+from roboto.llm.providers import ProviderAccount
 from roboto.orchestrator.model import Engine, Error
 from roboto.result import Ok, Result
 
@@ -67,8 +69,13 @@ class ClaudeCodeEngine:
         # e cada ação que pede permissão passa por este callback (gate humano via SessionHub) ANTES
         # de executar. None = sem gate por ação (comportamento antigo: acceptEdits/bypass).
         approval: ApprovalCallback | None = None,
+        # contas de provedor de MOTOR (trilha O): um id de modelo "conta,modelo" cujo prefixo bate
+        # com uma conta Anthropic (assinatura/API direta) faz o run sair do ccr e autenticar com a
+        # credencial da conta (env por-chamada). Vazio = comportamento legado (ccr/env herdado).
+        accounts: dict[str, ProviderAccount] | None = None,
     ) -> None:
         self._model = model
+        self._accounts: dict[str, ProviderAccount] = accounts or {}
         self._permission_mode = permission_mode
         self._allowed_tools = allowed_tools or []
         self._disallowed_tools = disallowed_tools or []
@@ -93,6 +100,23 @@ class ClaudeCodeEngine:
         """Troca o modelo do motor EM MEMÓRIA (hot-reload do switcher). Vale do próximo run em
         diante (o modelo por-run do spec ainda tem precedência). Vazio = default do ccr."""
         self._model = model
+
+    def set_accounts(self, accounts: dict[str, ProviderAccount]) -> None:
+        """Troca o registro de contas de motor EM MEMÓRIA (ao salvar/logar conta pela UI)."""
+        self._accounts = dict(accounts)
+
+    def _resolve_auth(self, model_ref: str) -> tuple[str | None, dict[str, str] | None]:
+        """Modelo efetivo + env por-chamada para autenticar o run (puro, testável sem SDK).
+
+        Sem interceptação (ccr/legado) → (model_ref ou None, None): nada muda. Com uma conta
+        Anthropic → modelo "pelado" + env mesclado: como ``ClaudeAgentOptions.env`` só SOBREPÕE o
+        ambiente herdado (não deleta), as vars a remover vão como string vazia (neutraliza a
+        precedência de ANTHROPIC_API_KEY sobre o token de assinatura)."""
+        auth = resolve_engine_auth(model_ref, self._accounts)
+        if not auth.env_set and not auth.env_unset:
+            return (auth.model or None), None
+        env: dict[str, str] = {**auth.env_set, **{key: "" for key in auth.env_unset}}
+        return (auth.model or None), env
 
     @property
     def engine(self) -> Engine:
@@ -123,6 +147,10 @@ class ClaudeCodeEngine:
         can_use_tool = self._build_can_use_tool()
         permission_mode = "default" if self._approval is not None else self._permission_mode
 
+        # auth por-run (trilha O): o modelo por-run do spec tem precedência sobre o fixo; o prefixo
+        # pode apontar p/ uma conta Anthropic (assinatura/API direta) → bypass do ccr via env.
+        engine_model, engine_env = self._resolve_auth((self._spec.model or self._model) or "")
+
         resume_id = self._spec.resume_session_id or None
         prompt = self._spec.prompt
         resumes_left = self._max_resumes
@@ -137,8 +165,12 @@ class ClaudeCodeEngine:
                 disallowed_tools=self._disallowed_tools,  # least privilege por task (H)
                 resume=resume_id,
                 # modelo por-run (spec.model) tem precedência sobre o fixo do construtor: deixa o
-                # right-sizing escolher o tier (forte/barato) por tarefa (ver app/tiering.py).
-                model=(self._spec.model or self._model) or None,
+                # right-sizing escolher o tier por tarefa (ver app/tiering.py). engine_model já veio
+                # "pelado" quando a conta faz bypass do ccr (ver _resolve_auth).
+                model=engine_model,
+                # env por-chamada (trilha O): auth de assinatura/API direta sem mutar o processo;
+                # None = ambiente herdado (ccr), preservando o caminho legado.
+                env=engine_env,
                 mcp_servers=self._mcp_servers,  # code-intel (navegação semântica, F)
                 max_turns=self._max_turns or None,
                 max_thinking_tokens=self._max_thinking_tokens or None,  # liga reasoning (gpt-oss)

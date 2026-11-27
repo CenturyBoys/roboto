@@ -40,5 +40,13 @@ class ModelGateway(Protocol):
     ) -> Result[Completion, Error]: ...
 
 
+class RoutableGateway(ModelGateway, Protocol):
+    """Gateway cujo roteamento tier→modelos é trocável a quente (switcher ao vivo). Tanto o
+    ``OpenRouterGateway`` quanto o ``MultiProviderGateway`` atendem — o núcleo/switcher dependem
+    desta porta, não da classe concreta."""
+
+    def set_routing(self, routing: dict[Tier, tuple[str, ...]]) -> None: ...
+
+
 class Transcriber(Protocol):
     async def transcribe(self, audio: bytes, filename: str) -> Result[str, Error]: ...

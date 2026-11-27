@@ -11,6 +11,7 @@ from __future__ import annotations
 from collections.abc import Mapping
 from dataclasses import dataclass
 
+from roboto.llm.providers import ProviderAccount, accounts_from_json
 from roboto.orchestrator.model import Error
 from roboto.persona import (
     IMPL_PERSONA_DEFAULT,
@@ -40,6 +41,10 @@ class ModelsConfig:
     openrouter_api_key: str
     stt_api_key: str = ""  # só p/ áudio (STT); vazio = sem transcrição
     stt_base_url: str = "https://api.openai.com/v1"
+    # contas EXTRA de provedor (multi-provedor, trilha O): API direta Anthropic/OpenAI e assinatura.
+    # Vêm do app_config (JSON, chave PROVIDER_ACCOUNTS); a conta OpenRouter default é sintetizada em
+    # compose a partir de openrouter_api_key. Vazio = só OpenRouter (compat total).
+    provider_accounts: tuple[ProviderAccount, ...] = ()
 
 
 @dataclass(frozen=True)
@@ -111,6 +116,7 @@ SETTABLE_KEYS: tuple[str, ...] = (
     "TELEGRAM_BOT_TOKEN",
     "TELEGRAM_ALLOWLIST",
     "OPENROUTER_API_KEY",
+    "PROVIDER_ACCOUNTS",  # contas extra de provedor (JSON) — multi-provedor (trilha O)
     "STT_API_KEY",
     "STT_BASE_URL",
     "GITHUB_API_TOKEN",
@@ -230,6 +236,7 @@ def load_config(env: Mapping[str, str]) -> Result[Config, Error]:
                 openrouter_api_key=env["OPENROUTER_API_KEY"],
                 stt_api_key=env.get("STT_API_KEY", ""),
                 stt_base_url=env.get("STT_BASE_URL", "https://api.openai.com/v1"),
+                provider_accounts=tuple(accounts_from_json(env.get("PROVIDER_ACCOUNTS", ""))),
             ),
             lease_seconds=int(lease_raw),
             console_token=env.get("CONSOLE_TOKEN", ""),

@@ -18,8 +18,7 @@ from dataclasses import dataclass
 from datetime import datetime
 
 from roboto.engines.claude_code import ClaudeCodeEngine
-from roboto.llm.openrouter import OpenRouterGateway
-from roboto.llm.port import Tier
+from roboto.llm.port import RoutableGateway, Tier
 from roboto.llm.routing import DEFAULT_MODELS, build_routing
 from roboto.orchestrator.store import Store
 
@@ -32,17 +31,21 @@ class Stage:
     label: str
     default: str  # default efetivo quando o override é vazio ("" = default do motor/ccr)
     live: bool  # aplica sem restart? (JEV = False — decisor construído no boot)
+    # plano que consome a etapa (multi-provedor, trilha O): "gateway" (HTTP: refino/review/chat/jev)
+    # ou "engine" (motor CLI: impl/refine/strong). Assinatura só serve "engine" — a UI valida.
+    scope: str
 
 
 # ordem = ordem de exibição no cockpit
+_GW, _ENG = "gateway", "engine"
 STAGES: tuple[Stage, ...] = (
-    Stage("CHEAP_MODEL", "Breakdown / refino-conversa / chat", DEFAULT_MODELS[Tier.CHEAP], True),
-    Stage("JUDGE_MODEL", "Review de PR / juiz do DoR", DEFAULT_MODELS[Tier.JUDGE], True),
-    Stage("FRONTIER_MODEL", "Geração forte (tier frontier)", DEFAULT_MODELS[Tier.FRONTIER], True),
-    Stage("REFINE_MODEL", "Refino engine-scoped (motor lê o repo)", "", True),
-    Stage("ROBOTO_ENGINE_MODEL", "Implementação (motor de código)", "", True),
-    Stage("ROBOTO_STRONG_MODEL", "Tier forte / resgate ao travar", "", True),
-    Stage("JEV_MODEL", "Decisor degrau-2 (criticidade da pesquisa)", "", False),
+    Stage("CHEAP_MODEL", "Breakdown / refino / chat", DEFAULT_MODELS[Tier.CHEAP], True, _GW),
+    Stage("JUDGE_MODEL", "Review de PR / juiz do DoR", DEFAULT_MODELS[Tier.JUDGE], True, _GW),
+    Stage("FRONTIER_MODEL", "Geração forte (frontier)", DEFAULT_MODELS[Tier.FRONTIER], True, _GW),
+    Stage("REFINE_MODEL", "Refino engine-scoped (motor lê o repo)", "", True, _ENG),
+    Stage("ROBOTO_ENGINE_MODEL", "Implementação (motor de código)", "", True, _ENG),
+    Stage("ROBOTO_STRONG_MODEL", "Tier forte / resgate ao travar", "", True, _ENG),
+    Stage("JEV_MODEL", "Decisor degrau-2 (criticidade da pesquisa)", "", False, _GW),
 )
 _KEYS: frozenset[str] = frozenset(s.key for s in STAGES)
 
@@ -53,7 +56,7 @@ class LiveModels:
     def __init__(
         self,
         store: Store,
-        gateway: OpenRouterGateway,
+        gateway: RoutableGateway,
         now: Callable[[], datetime],
         values: dict[str, str],
     ) -> None:
@@ -80,6 +83,7 @@ class LiveModels:
                     "value": override,
                     "effective": override or s.default or "(default do motor)",
                     "live": s.live,
+                    "scope": s.scope,
                 }
             )
         return out

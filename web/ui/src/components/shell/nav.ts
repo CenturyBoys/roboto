@@ -11,6 +11,7 @@ export type View =
   | 'costs'
   | 'reviewpr'
   | 'models'
+  | 'accounts'
 
 export type NavDef = { view: View; label: string; icon: IconName }
 
@@ -23,6 +24,7 @@ export const NAV: NavDef[] = [
   { view: 'costs', label: 'Custos', icon: 'cost' },
   { view: 'reviewpr', label: 'Revisar PR', icon: 'pr' },
   { view: 'models', label: 'Modelos', icon: 'models' },
+  { view: 'accounts', label: 'Contas', icon: 'gear' },
 ]
 
 // as 4 views de alta frequência na barra inferior do celular (o resto fica na gaveta).

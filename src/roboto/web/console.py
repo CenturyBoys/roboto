@@ -39,6 +39,7 @@ from roboto.app.epic_driver import drive_epic
 from roboto.app.issue_graph import IssueGraph, RawIssue, build_graph
 from roboto.app.jev_guard import assess as assess_risk
 from roboto.app.jev_guard import files_from_diff
+from roboto.app.live_accounts import LiveAccounts
 from roboto.app.live_models import LiveModels
 from roboto.app.loops import ISSUE_BODY_END, ISSUE_BODY_START
 from roboto.app.session_hub import SessionHub
@@ -314,6 +315,7 @@ def console_routes(
     budget_usd: float = 0.0,  # teto mensal de gasto de API (trilha L); 0 = sem teto
     wip_limit: int = 0,  # cap de runs ativos / backpressure (trilha J); 0 = sem limite
     live_models: LiveModels | None = None,  # switcher de modelo por etapa (hot-reload, trilha I)
+    live_accounts: LiveAccounts | None = None,  # contas de provedor (multi-provedor, trilha O)
     engine: str = "",  # ROBOTO_ENGINE: ""=sem motor → runs ficam na fila (aviso no cockpit, #277)
 ) -> list[BaseRoute]:
     def _unauthorized(request: Request) -> bool:
@@ -1177,6 +1179,37 @@ def console_routes(
         stages = await live_models.set_models(updates)
         return JSONResponse({"stages": stages})
 
+    async def accounts_list(request: Request) -> JSONResponse:
+        # contas de provedor (multi-provedor, trilha O) — forma pública, sem segredo.
+        if _unauthorized(request):
+            return JSONResponse({"error": "unauthorized"}, status_code=401)
+        if live_accounts is None:
+            return JSONResponse({"error": "contas indisponíveis"}, status_code=409)
+        return JSONResponse({"accounts": live_accounts.snapshot()})
+
+    async def accounts_save(request: Request) -> JSONResponse:
+        # cria/atualiza conta; segredo ausente preserva o atual (a UI manda redacted). Hot-reload.
+        if _unauthorized(request):
+            return JSONResponse({"error": "unauthorized"}, status_code=401)
+        if live_accounts is None:
+            return JSONResponse({"error": "contas indisponíveis"}, status_code=409)
+        payload = await request.json()
+        spec = {str(k): str(v) for k, v in payload.items()} if isinstance(payload, dict) else {}
+        res = await live_accounts.save(spec)
+        if isinstance(res, Err):
+            return JSONResponse({"error": res.error.message}, status_code=400)
+        return JSONResponse({"accounts": res.value})
+
+    async def accounts_delete(request: Request) -> JSONResponse:
+        if _unauthorized(request):
+            return JSONResponse({"error": "unauthorized"}, status_code=401)
+        if live_accounts is None:
+            return JSONResponse({"error": "contas indisponíveis"}, status_code=409)
+        res = await live_accounts.delete(request.path_params["account_id"])
+        if isinstance(res, Err):
+            return JSONResponse({"error": res.error.message}, status_code=400)
+        return JSONResponse({"accounts": res.value})
+
     async def dead_letter_list(request: Request) -> JSONResponse:
         if _unauthorized(request):
             return JSONResponse({"error": "unauthorized"}, status_code=401)
@@ -1243,6 +1276,9 @@ def console_routes(
         Route("/overview", overview),
         Route("/models", models_list),
         Route("/models", models_update, methods=["PUT"]),
+        Route("/accounts", accounts_list),
+        Route("/accounts", accounts_save, methods=["POST"]),
+        Route("/accounts/{account_id:str}", accounts_delete, methods=["DELETE"]),
     ]
 
 

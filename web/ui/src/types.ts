@@ -154,6 +154,18 @@ export interface CreatedSubIssue {
   title: string
 }
 
+// Contas de provedor (multi-provedor, trilha O): forma pública (sem segredo) vinda de redacted().
+export interface ProviderAccountPublic {
+  id: string
+  kind: string
+  label: string
+  base_url: string
+  has_api_key: boolean
+  has_oauth_token: boolean
+  supports_gateway: boolean
+  supports_engine: boolean
+}
+
 // switcher de modelo por etapa (trilha I): troca sem restart
 export interface StageModel {
   key: string
@@ -162,6 +174,7 @@ export interface StageModel {
   value: string // override salvo ("" = usa o default)
   effective: string // modelo que vale hoje
   live: boolean // aplica sem restart? (JEV = false)
+  scope: 'gateway' | 'engine' // plano que consome a etapa (assinatura só vale em 'engine')
 }
 
 // Mapa de issues (árvore/DAG): cruza as NOSSAS deps (épico/depende-de) com as NATIVAS do GitHub.

@@ -17,6 +17,7 @@ import os
 from datetime import UTC, datetime
 
 from roboto.app.compose import build_adapters
+from roboto.app.live_accounts import AccountSink, LiveAccounts
 from roboto.app.live_models import LiveModels
 from roboto.app.loops import (
     poll_tick,
@@ -65,6 +66,12 @@ async def _run_daemon(config: Config, store: Store) -> None:
             "JEV_MODEL": config.jev_model,
         },
     )
+
+    # contas de provedor ao vivo (multi-provedor, trilha O): CRUD + hot-reload. Sinks = gateway +
+    # motores (appendados quando construídos abaixo). Mesma lista por referência — requests só
+    # chegam pós-boot, então os motores já estão lá.
+    account_sinks: list[AccountSink] = [adapters.gateway]
+    live_accounts = LiveAccounts(store, _now, adapters.accounts, account_sinks)
 
     async def start_live_session(run: Run, initial_prompt: str) -> bool:
         """Abre uma sessão viva/steerable sob demanda para `run`, ligando o driver
@@ -130,6 +137,7 @@ async def _run_daemon(config: Config, store: Store) -> None:
     app = build_app(
         store, config=config, hub=hub, issue_source=adapters.github,
         gateway=adapters.gateway, start_session=start_live_session, live_models=live_models,
+        live_accounts=live_accounts,
     )
     stop = asyncio.Event()
 
@@ -215,6 +223,7 @@ async def _run_daemon(config: Config, store: Store) -> None:
             max_buffer_size=int(os.environ.get("ROBOTO_MAX_BUFFER_SIZE", str(10 * 1024 * 1024))),
             # cap de flailing (#96): corta o run que loopa (172 tools, 3.4M) mid-stream. 0=sem cap.
             max_tools=int(os.environ.get("ROBOTO_MAX_TOOLS", "80") or "80"),
+            accounts=adapters.accounts,  # multi-provedor (O): assinatura/API direta por prefixo
         )
         # ESCADA worker→gerente→humano (fatia 1, épico #322): fábrica do motor-GERENTE (modelo
         # FORTE, agêntico) que o pr_cycle chama ANTES de escalar pro humano quando o worker empaca.
@@ -225,6 +234,7 @@ async def _run_daemon(config: Config, store: Store) -> None:
             return ClaudeCodeEngine(
                 model=_manager_model, permission_mode="bypassPermissions", mcp_servers=mcp,
                 max_turns=120, max_tools=120, max_buffer_size=10 * 1024 * 1024,
+                accounts=adapters.accounts,
             )
 
         make_manager = _make_manager if _manager_model else None
@@ -246,11 +256,14 @@ async def _run_daemon(config: Config, store: Store) -> None:
             disallowed_tools=disallowed_tools_for("refine"),
             mcp_servers=refine_mcp,
             max_turns=60,
+            accounts=adapters.accounts,
         )
         # liga os motores ao switcher (trilha I): troca de REFINE_MODEL/ROBOTO_ENGINE_MODEL na UI
         # chama engine.set_model() e vale do próximo run — sem restart.
         live_models.register_engine("impl", claude)
         live_models.register_engine("refine", refiner_engine)
+        # motores também são sinks de contas (hot-reload de credencial sem restart, trilha O)
+        account_sinks.extend([claude, refiner_engine])
         # Jev (degrau-2): decide a CRITICIDADE da pesquisa web no refino (trilha I/#222). Vazio =
         # sem Jev → o gate cai no keyword determinístico (degrau-1). Isolado atrás da porta Decider.
         refine_decider: Decider | None = None
