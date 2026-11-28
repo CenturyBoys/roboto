@@ -51,6 +51,17 @@ function stub() {
 beforeEach(() => localStorage.setItem('rtok', 't'))
 afterEach(() => vi.unstubAllGlobals())
 
+test('mostra link de "obter a chave" (API key) e copiar-comando (assinatura)', async () => {
+  stub()
+  render(<AccountsPanel />)
+  // default do form = anthropic_api → link pro painel do provedor
+  const link = await screen.findByText(/obter a chave em console\.anthropic\.com/)
+  expect(link.closest('a')?.getAttribute('href')).toContain('console.anthropic.com')
+  // clica no tile de assinatura → vira botão de copiar o comando (não há OAuth por link)
+  fireEvent.click(screen.getByLabelText('Anthropic — assinatura (Max/Pro)'))
+  expect(await screen.findByText(/copiar: claude setup-token/)).toBeInTheDocument()
+})
+
 test('lista a conta default e adiciona uma assinatura colando o token', async () => {
   const post = stub()
   render(<AccountsPanel />)
@@ -61,9 +72,7 @@ test('lista a conta default e adiciona uma assinatura colando o token', async ()
   fireEvent.change(screen.getByPlaceholderText(/id \(prefixo do modelo\)/), {
     target: { value: 'max' },
   })
-  fireEvent.change(screen.getByDisplayValue('Anthropic (API key)'), {
-    target: { value: 'anthropic_subscription' },
-  })
+  fireEvent.click(screen.getByLabelText('Anthropic — assinatura (Max/Pro)'))
   fireEvent.change(await screen.findByPlaceholderText(/cole o token/), {
     target: { value: 'oauth-xyz' },
   })

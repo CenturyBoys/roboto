@@ -28,6 +28,21 @@ COPY --chown=roboto:roboto migrations ./migrations
 COPY --from=ui --chown=roboto:roboto /app/src/roboto/web/static ./src/roboto/web/static
 RUN pip install -e .
 
+# Motor Claude Code (OPCIONAL): por default a imagem é só o orquestrador (enxuta, prod). Ligue com
+# `--build-arg WITH_ENGINE=1` p/ rodar o impl localmente — instala Node + o CLI do Claude Code + o
+# extra .[engine] (claude-agent-sdk). Com uma conta de assinatura (anthropic_subscription) + modelo
+# "conta,claude-…" o run usa o CLAUDE_CODE_OAUTH_TOKEN e desliga o ccr (ver engines/auth.py).
+ARG WITH_ENGINE=0
+RUN if [ "$WITH_ENGINE" = "1" ]; then \
+      apt-get update \
+      && apt-get install -y --no-install-recommends curl ca-certificates gnupg \
+      && curl -fsSL https://deb.nodesource.com/setup_20.x | bash - \
+      && apt-get install -y --no-install-recommends nodejs \
+      && npm install -g @anthropic-ai/claude-code \
+      && pip install -e ".[engine]" \
+      && rm -rf /var/lib/apt/lists/* ; \
+    fi
+
 USER roboto
 # Sobe o daemon: servidor ASGI (cockpit web + webhook) + laços.
 CMD ["python", "-m", "roboto"]

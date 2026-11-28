@@ -133,6 +133,16 @@ export const deleteAccount = (id: string) =>
   api<{ accounts: ProviderAccountPublic[] }>(`/accounts/${encodeURIComponent(id)}`, {
     method: 'DELETE',
   })
+// Login mágico de assinatura Claude: start roda `claude setup-token` no backend e devolve o link;
+// submit entrega o código colado e grava o token como conta anthropic_subscription.
+export const oauthStart = () =>
+  api<{ login_id: string; url: string }>(`/accounts/oauth/start`, { method: 'POST' })
+export const oauthSubmit = (body: Record<string, string>) =>
+  api<{ accounts: ProviderAccountPublic[] }>(`/accounts/oauth/submit`, {
+    method: 'POST',
+    headers: { 'content-type': 'application/json' },
+    body: JSON.stringify(body),
+  })
 
 // Rascunho DURÁVEL do breakdown (#203): salvo no backend → sobrevive a F5 e troca de dispositivo.
 export const getBreakdownDraft = (n: number) =>

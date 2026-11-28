@@ -33,6 +33,7 @@ from roboto.agents.review import (
 )
 from roboto.app.breakdown_apply import materialize_breakdown
 from roboto.app.budget import assess as assess_budget
+from roboto.app.claude_login import ClaudeLogin
 from roboto.app.comment_poll import BOT_MARKER
 from roboto.app.deps import blocking_labels
 from roboto.app.epic_driver import drive_epic
@@ -1210,6 +1211,39 @@ def console_routes(
             return JSONResponse({"error": res.error.message}, status_code=400)
         return JSONResponse({"accounts": res.value})
 
+    # Login mágico de assinatura Claude (trilha O): roda o `claude setup-token` no backend e devolve
+    # o LINK; o humano autoriza e cola o CÓDIGO; salvamos o token como conta anthropic_subscription.
+    claude_login = ClaudeLogin()
+
+    async def oauth_start(request: Request) -> JSONResponse:
+        if _unauthorized(request):
+            return JSONResponse({"error": "unauthorized"}, status_code=401)
+        res = await claude_login.start()
+        if isinstance(res, Err):
+            return JSONResponse({"error": res.error.message}, status_code=409)
+        return JSONResponse(res.value)  # {login_id, url}
+
+    async def oauth_submit(request: Request) -> JSONResponse:
+        if _unauthorized(request):
+            return JSONResponse({"error": "unauthorized"}, status_code=401)
+        if live_accounts is None:
+            return JSONResponse({"error": "contas indisponíveis"}, status_code=409)
+        payload = await request.json()
+        data = {str(k): str(v) for k, v in payload.items()} if isinstance(payload, dict) else {}
+        tok = await claude_login.submit(data.get("login_id", ""), data.get("code", ""))
+        if isinstance(tok, Err):
+            return JSONResponse({"error": tok.error.message}, status_code=400)
+        # grava o token colhido como conta de assinatura (anthropic_subscription)
+        saved = await live_accounts.save({
+            "id": data.get("id", "max"),
+            "kind": "anthropic_subscription",
+            "label": data.get("label", "Claude (assinatura)"),
+            "oauth_token": tok.value,
+        })
+        if isinstance(saved, Err):
+            return JSONResponse({"error": saved.error.message}, status_code=400)
+        return JSONResponse({"accounts": saved.value})
+
     async def dead_letter_list(request: Request) -> JSONResponse:
         if _unauthorized(request):
             return JSONResponse({"error": "unauthorized"}, status_code=401)
@@ -1278,6 +1312,8 @@ def console_routes(
         Route("/models", models_update, methods=["PUT"]),
         Route("/accounts", accounts_list),
         Route("/accounts", accounts_save, methods=["POST"]),
+        Route("/accounts/oauth/start", oauth_start, methods=["POST"]),
+        Route("/accounts/oauth/submit", oauth_submit, methods=["POST"]),
         Route("/accounts/{account_id:str}", accounts_delete, methods=["DELETE"]),
     ]
 

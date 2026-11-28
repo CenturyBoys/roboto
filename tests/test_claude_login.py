@@ -1,0 +1,35 @@
+"""Parsers do login mágico de assinatura Claude (puro — sem o CLI)."""
+
+from __future__ import annotations
+
+from roboto.app.claude_login import find_auth_url, find_token
+
+# saída real capturada do `claude setup-token` (com quebras de linha do PTY)
+_REAL = (
+    "Welcome to Claude Code v2.1.197\n\nOpening browser to sign in…\n"
+    "Browser didn't open? Use the url below to sign in\n\n"
+    "https://claude.com/cai/oauth/authorize?code=true&client_id=9d1c250a-e61b-44d9-88ed"
+    "&response_type=code&redirect_uri=https%3A%2F%2Fplatform.claude.com%2Foauth%2Fcode"
+    "%2Fcallback&scope=user%3Ainference&code_challenge=wVt10&state=OeaIm\n\n"
+    "Paste code here if prompted >"
+)
+
+
+def test_acha_o_link_de_autorizacao() -> None:
+    url = find_auth_url(_REAL)
+    assert url.startswith("https://claude.com/cai/oauth/authorize?")
+    assert "client_id=9d1c250a" in url
+    assert " " not in url  # não pegou lixo depois do link
+
+
+def test_sem_link_devolve_vazio() -> None:
+    assert find_auth_url("nenhum link aqui") == ""
+
+
+def test_acha_o_token_oat() -> None:
+    out = "Success! Your token:\nsk-ant-oat01-ABCdef_0123456789-xyz\nGuarde com segurança."
+    assert find_token(out) == "sk-ant-oat01-ABCdef_0123456789-xyz"
+
+
+def test_sem_token_devolve_vazio() -> None:
+    assert find_token("código inválido, tente de novo") == ""
