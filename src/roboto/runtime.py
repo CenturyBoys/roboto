@@ -194,26 +194,35 @@ async def _run_daemon(config: Config, store: Store) -> None:
             )
 
         tasks.append(run_periodic(_run_stub, 5.0, stop))
-    elif config.engine in ("claude_code", "codex"):
+    elif config.engine in ("claude_code", "codex", "aider"):
         from roboto.app.git_ops import SubprocessGit
         from roboto.app.pr_cycle import process_correct_tick, process_pr_run_tick
         from roboto.app.scope import process_scope_tick
 
-        is_codex = config.engine == "codex"
-        # motores impl + refino. CodexEngine (OpenAI) é um CodingEngine como o Claude Code — os
-        # mesmos ticks o consomem. v1 do codex não tem manager/aprovação-por-ação (o `exec` roda
-        # full-auto, sem hook de permissão) → essas features ficam OFF nesse motor.
+        # motores CLI "simples" (Codex/Aider) vs. Claude Code. Codex/Aider são CodingEngine como o
+        # Claude Code — os mesmos ticks os consomem; v1 deles não tem manager/aprovação-por-ação
+        # (rodam full-auto, sem hook de permissão) → essas features ficam OFF.
+        is_cli_simple = config.engine in ("codex", "aider")
         impl_engine: SwitchableEngine
-        if is_codex:
-            from roboto.engines.codex import CodexEngine
+        if is_cli_simple:
+            cli_model = os.environ.get("ROBOTO_ENGINE_MODEL", "")
+            refine_cli_model = config.refine_model or cli_model
+            if config.engine == "codex":
+                from roboto.engines.codex import CodexEngine
 
-            # modelo via "conta,modelo" (ex.: "openai,gpt-5-codex"); conta openai_subscription usa o
-            # login do $CODEX_HOME. Vazio = default do codex.
-            codex_model = os.environ.get("ROBOTO_ENGINE_MODEL", "")
-            impl_engine = CodexEngine(model=codex_model, accounts=adapters.accounts)
-            refiner_engine: SwitchableEngine = CodexEngine(
-                model=config.refine_model or codex_model, accounts=adapters.accounts
-            )
+                # "conta,modelo" (ex.: "openai,gpt-5-codex"); openai_subscription usa o $CODEX_HOME.
+                impl_engine = CodexEngine(model=cli_model, accounts=adapters.accounts)
+                refiner_engine: SwitchableEngine = CodexEngine(
+                    model=refine_cli_model, accounts=adapters.accounts
+                )
+            else:
+                from roboto.engines.aider import AiderEngine
+
+                # open-source: "openrouter,qwen/…" vira openrouter/qwen/… no litellm (mesmo LLM).
+                impl_engine = AiderEngine(model=cli_model, accounts=adapters.accounts)
+                refiner_engine = AiderEngine(
+                    model=refine_cli_model, accounts=adapters.accounts
+                )
             make_manager: Callable[[], CodingEngine] | None = None
         else:
             from roboto.engines.claude_code import ClaudeCodeEngine
@@ -310,7 +319,7 @@ async def _run_daemon(config: Config, store: Store) -> None:
 
         # codex v1 não tem gate por ação no caminho `exec` → approval só no Claude Code.
         _approval_raw = os.environ.get("ROBOTO_APPROVAL", "") in ("1", "true", "yes")
-        _approval_on = _approval_raw and not is_codex
+        _approval_on = _approval_raw and not is_cli_simple
         _autonomy = os.environ.get("ROBOTO_AUTONOMY", "free")
         _approval_policy = policy_from_autonomy(_autonomy) if _approval_on else None
 

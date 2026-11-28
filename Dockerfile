@@ -40,6 +40,7 @@ RUN if [ "$WITH_ENGINE" = "1" ]; then \
       && apt-get install -y --no-install-recommends nodejs \
       && npm install -g @anthropic-ai/claude-code \
       && pip install -e ".[engine]" \
+      && pip install pipx && PIPX_HOME=/opt/pipx PIPX_BIN_DIR=/usr/local/bin pipx install aider-chat \
       && rm -rf /var/lib/apt/lists/* ; \
     fi
 

@@ -101,6 +101,7 @@ class DeadLetter:
 class Engine(StrEnum):
     CODEX = "codex"
     CLAUDE_CODE = "claude_code"
+    AIDER = "aider"  # motor open-source (litellm): OpenRouter/Anthropic/OpenAI/Ollama, sem subs
 
 
 class InteractionKind(StrEnum):
