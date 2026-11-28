@@ -13,11 +13,14 @@ o parse de link/token é puro e testado; o start é validável ao vivo (sem comp
 from __future__ import annotations
 
 import asyncio
+import fcntl
 import os
 import re
 import select
 import shutil
 import signal
+import struct
+import termios
 import time
 from collections.abc import Callable
 from dataclasses import dataclass
@@ -25,10 +28,13 @@ from dataclasses import dataclass
 from roboto.orchestrator.model import Error
 from roboto.result import Err, Ok, Result
 
-# link que o setup-token imprime (claude.com/.../oauth/authorize?...) — capturado no PoC real.
-AUTH_URL_RE = re.compile(r"https://claude\.com/\S*oauth/authorize\S*")
+# link que o setup-token imprime (claude.com|claude.ai/.../oauth/authorize?...) — do PoC real.
+AUTH_URL_RE = re.compile(r"https://claude\.(?:com|ai)/\S*oauth/authorize\S*")
 # token OAuth da assinatura (sk-ant-oat…); tolerante ao formato exato.
 TOKEN_RE = re.compile(r"sk-ant-[A-Za-z0-9_-]{16,}")
+# prompt que aparece DEPOIS da URL inteira ("Paste code here if prompted >") — sinal de que já deu
+# p/ extrair a URL completa (evita a corrida de ler só o 1º pedaço).
+PROMPT_RE = re.compile(r"(?i)paste\s*code")
 _ANSI_RE = re.compile(r"\x1b\[[0-9;?]*[a-zA-Z]")
 
 
@@ -36,13 +42,20 @@ def _clean(raw: bytes) -> str:
     return _ANSI_RE.sub("", raw.decode(errors="replace"))
 
 
+def _dewrap(text: str) -> str:
+    """Desfaz a quebra que o PTY insere no meio da URL (wrap na largura do terminal): junta linhas
+    coladas (``\\n`` + não-espaço). Linha em branco vira fronteira real — a URL fica contígua sem
+    engolir o texto seguinte."""
+    return re.sub(r"\n(?=\S)", "", text.replace("\r", ""))
+
+
 def find_auth_url(text: str) -> str:
-    m = AUTH_URL_RE.search(text)
+    m = AUTH_URL_RE.search(_dewrap(text))  # desfaz o wrap do PTY antes de casar (senão trunca)
     return m.group(0) if m else ""
 
 
 def find_token(text: str) -> str:
-    m = TOKEN_RE.search(text)
+    m = TOKEN_RE.search(text)  # PTY largo → token numa linha; sem dewrap (não cola a palavra após)
     return m.group(0) if m else ""
 
 
@@ -60,9 +73,27 @@ def _read_until(master: int, matcher: re.Pattern[str], timeout: float) -> tuple[
             if not chunk:
                 break
             buf += chunk
-            if matcher.search(_clean(buf)):
+            if matcher.search(_dewrap(_clean(buf))):  # dewrap: casa mesmo com o wrap do PTY
                 return _clean(buf), True
     return _clean(buf), False
+
+
+def _drain(master: int, timeout: float) -> str:
+    """Lê do PTY até o processo FECHAR (EOF) ou dar timeout — p/ colher a saída final completa (o
+    setup-token imprime o token e sai), sem parar num token parcial."""
+    buf = b""
+    start = time.monotonic()
+    while time.monotonic() - start < timeout:
+        ready, _, _ = select.select([master], [], [], 0.3)
+        if master in ready:
+            try:
+                chunk = os.read(master, 4096)
+            except OSError:
+                break
+            if not chunk:  # EOF: o processo terminou
+                break
+            buf += chunk
+    return _clean(buf)
 
 
 @dataclass
@@ -110,6 +141,12 @@ class ClaudeLogin:
             return Err(Error("engine", "binário `claude` ausente (imagem sem o motor)"))
         self._gc()
         master, slave = os.openpty()
+        # PTY LARGO (4000 colunas): o setup-token imprime a URL numa linha só, sem o wrap que
+        # truncava o link (faltava redirect_uri). Belt-and-suspenders com o _dewrap.
+        try:
+            fcntl.ioctl(slave, termios.TIOCSWINSZ, struct.pack("HHHH", 50, 4000, 0, 0))
+        except OSError:
+            pass
         try:
             proc = await asyncio.create_subprocess_exec(
                 "claude", "setup-token",
@@ -120,9 +157,10 @@ class ClaudeLogin:
             os.close(slave)
             return Err(Error("engine", f"não deu p/ iniciar o login: {exc}"))
         os.close(slave)  # o filho tem a cópia dele
-        text, ok = await asyncio.to_thread(_read_until, master, AUTH_URL_RE, 25.0)
+        # espera o PROMPT (vem DEPOIS da URL inteira) → garante o link completo no buffer.
+        text, _ = await asyncio.to_thread(_read_until, master, PROMPT_RE, 25.0)
         url = find_auth_url(text)
-        if not ok or not url:
+        if not url:
             try:
                 proc.send_signal(signal.SIGKILL)
             except ProcessLookupError:
@@ -144,9 +182,9 @@ class ClaudeLogin:
         except OSError as exc:
             self._kill(login_id)
             return Err(Error("engine", f"falha ao enviar o código: {exc}"))
-        text, ok = await asyncio.to_thread(_read_until, sess.master, TOKEN_RE, 30.0)
+        text = await asyncio.to_thread(_drain, sess.master, 30.0)  # lê até o processo sair
         token = find_token(text)
         self._kill(login_id)
-        if not ok or not token:
+        if not token:
             return Err(Error("engine", "código inválido ou token não retornado (tente de novo)"))
         return Ok(token)

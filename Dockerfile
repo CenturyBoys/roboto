@@ -21,17 +21,11 @@ RUN apt-get update && apt-get install -y --no-install-recommends git \
 
 # Cria o usuário ANTES e copia já com dono certo (sem `chown -R`, que duplicaria camadas).
 RUN useradd --create-home roboto
-COPY --chown=roboto:roboto pyproject.toml ./
-COPY --chown=roboto:roboto src ./src
-COPY --chown=roboto:roboto migrations ./migrations
-# SPA buildado no estágio `ui` (não versionado; gerado no build).
-COPY --from=ui --chown=roboto:roboto /app/src/roboto/web/static ./src/roboto/web/static
-RUN pip install -e .
 
-# Motor Claude Code (OPCIONAL): por default a imagem é só o orquestrador (enxuta, prod). Ligue com
-# `--build-arg WITH_ENGINE=1` p/ rodar o impl localmente — instala Node + o CLI do Claude Code + o
-# extra .[engine] (claude-agent-sdk). Com uma conta de assinatura (anthropic_subscription) + modelo
-# "conta,claude-…" o run usa o CLAUDE_CODE_OAUTH_TOKEN e desliga o ccr (ver engines/auth.py).
+# Motor de coding (OPCIONAL): por default a imagem é só o orquestrador (enxuta, prod). Ligue com
+# `--build-arg WITH_ENGINE=1` p/ rodar o impl localmente — Node + CLI do Claude Code + claude-agent-sdk
+# (motor Claude, assinatura via CLAUDE_CODE_OAUTH_TOKEN) + aider (open-source, litellm, via pipx).
+# ANTES do COPY src de propósito: independe do código → fica em CACHE (mudar .py não reinstala tudo).
 ARG WITH_ENGINE=0
 RUN if [ "$WITH_ENGINE" = "1" ]; then \
       apt-get update \
@@ -39,10 +33,17 @@ RUN if [ "$WITH_ENGINE" = "1" ]; then \
       && curl -fsSL https://deb.nodesource.com/setup_20.x | bash - \
       && apt-get install -y --no-install-recommends nodejs \
       && npm install -g @anthropic-ai/claude-code \
-      && pip install -e ".[engine]" \
+      && pip install claude-agent-sdk \
       && pip install pipx && PIPX_HOME=/opt/pipx PIPX_BIN_DIR=/usr/local/bin pipx install aider-chat \
       && rm -rf /var/lib/apt/lists/* ; \
     fi
+
+COPY --chown=roboto:roboto pyproject.toml ./
+COPY --chown=roboto:roboto src ./src
+COPY --chown=roboto:roboto migrations ./migrations
+# SPA buildado no estágio `ui` (não versionado; gerado no build).
+COPY --from=ui --chown=roboto:roboto /app/src/roboto/web/static ./src/roboto/web/static
+RUN pip install -e .
 
 USER roboto
 # Sobe o daemon: servidor ASGI (cockpit web + webhook) + laços.

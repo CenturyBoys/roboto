@@ -26,6 +26,24 @@ def test_sem_link_devolve_vazio() -> None:
     assert find_auth_url("nenhum link aqui") == ""
 
 
+# bug real: o PTY quebra a URL em linhas (wrap de 80 col) e truncava o link → "Missing redirect_uri"
+_WRAPPED = (
+    "Browser didn't open? Use the url below\n\n"
+    "https://claude.com/cai/oauth/authorize?code=true&client_id=9d1c250a-e61b-44d9-88\n"
+    "ed-5944d1962f5e&response_type=code&redirect_uri=https%3A%2F%2Fplatform.claude.co\n"
+    "m%2Foauth%2Fcode%2Fcallback&scope=user%3Ainference&state=OeaIm\n\n"
+    "Paste code here if prompted >"
+)
+
+
+def test_url_quebrada_pelo_pty_e_rejuntada() -> None:
+    url = find_auth_url(_WRAPPED)
+    assert "\n" not in url  # não truncou na quebra
+    assert "client_id=9d1c250a-e61b-44d9-88ed-5944d1962f5e" in url  # client_id inteiro
+    assert "redirect_uri=" in url  # o parâmetro que faltava
+    assert url.endswith("state=OeaIm")  # pegou até o fim, parou na linha em branco
+
+
 def test_acha_o_token_oat() -> None:
     out = "Success! Your token:\nsk-ant-oat01-ABCdef_0123456789-xyz\nGuarde com segurança."
     assert find_token(out) == "sk-ant-oat01-ABCdef_0123456789-xyz"
