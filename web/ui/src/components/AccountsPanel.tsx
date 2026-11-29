@@ -96,6 +96,45 @@ function CapBadge({ on, children }: { on: boolean; children: string }) {
   )
 }
 
+// campo de segredo (token/API key) com olho de mostrar/ocultar + contador/validação. Reusado nos
+// dois caminhos (API key e o "manual" da assinatura) — um lugar só pra evitar duplicação.
+function SecretField(props: {
+  value: string
+  onChange: (v: string) => void
+  placeholder: string
+  show: boolean
+  onToggle: () => void
+  wrong: boolean
+  wrongHint: string
+}) {
+  return (
+    <div>
+      <div className="relative">
+        <input
+          type={props.show ? 'text' : 'password'}
+          value={props.value}
+          placeholder={props.placeholder}
+          onChange={(e) => props.onChange(e.target.value)}
+          className="w-full rounded border border-border bg-background px-2 py-1 pr-9 font-mono text-xs outline-none focus:border-accent"
+        />
+        <button
+          type="button"
+          aria-label={props.show ? 'ocultar' : 'mostrar'}
+          onClick={props.onToggle}
+          className="absolute right-2 top-1/2 -translate-y-1/2 text-muted hover:text-foreground"
+        >
+          <Icon name="eye" className="h-4 w-4" />
+        </button>
+      </div>
+      {props.value.trim() && (
+        <div className={'mt-1 text-xs ' + (props.wrong ? 'text-amber-400' : 'text-muted')}>
+          {props.wrong ? props.wrongHint : `${props.value.trim().length} caracteres`}
+        </div>
+      )}
+    </div>
+  )
+}
+
 const emptyForm = { id: '', kind: 'anthropic_api' as Kind, label: '', base_url: '', secret: '' }
 
 export function AccountsPanel() {
@@ -108,6 +147,7 @@ export function AccountsPanel() {
   const [flash, setFlash] = useState('') // id recém-salvo (ring verde por ~1s)
   const [login, setLogin] = useState<{ login_id: string; url: string } | null>(null) // OAuth em curso
   const [code, setCode] = useState('')
+  const [manualOpen, setManualOpen] = useState(false) // fallback "colar token manual" na assinatura
   const [busy, setBusy] = useState(false)
   const formRef = useRef<HTMLDivElement>(null)
   const toast = useToast()
@@ -215,6 +255,8 @@ export function AccountsPanel() {
       toast('Assinatura conectada e salva ⚡', 'success')
     } catch (e) {
       toast(e instanceof Error ? e.message : 'Código inválido — tente de novo.', 'error')
+      setLogin(null) // sessão consumida no backend → volta pro botão "Conectar" (recomeça limpo)
+      setCode('')
     } finally {
       setBusy(false)
     }
@@ -393,117 +435,7 @@ export function AccountsPanel() {
           </div>
         )}
 
-        {/* credencial: hint + atalho (link do painel p/ API key; copiar comando p/ assinatura) */}
-        <div className="space-y-2">
-          <p className="flex items-center gap-1.5 text-xs text-muted">
-            <BrandAvatar kind={form.kind} size={18} logo={12} />
-            {kindDef.hint}
-          </p>
-
-          {/* login mágico (sem terminal): backend roda o setup-token, abre o link, recebe o código */}
-          {form.kind === 'anthropic_subscription' && (
-            <div className="space-y-2 rounded-lg border border-accent/40 bg-accent/5 p-2">
-              <div className="text-xs font-medium text-foreground">🔗 Conectar sem terminal</div>
-              {!login ? (
-                <button
-                  type="button"
-                  onClick={() => void startLogin()}
-                  disabled={busy}
-                  className="rounded bg-accent/15 px-2 py-1 text-xs font-medium text-accent hover:bg-accent/25 disabled:opacity-50"
-                >
-                  {busy ? 'abrindo o login…' : 'Conectar assinatura Claude'}
-                </button>
-              ) : (
-                <div className="space-y-2">
-                  <a
-                    href={login.url}
-                    target="_blank"
-                    rel="noreferrer"
-                    className="block break-all text-xs text-accent hover:underline"
-                  >
-                    1) Abrir e autorizar na Claude ↗ (se não abriu sozinho)
-                  </a>
-                  <input
-                    value={code}
-                    onChange={(e) => setCode(e.target.value)}
-                    placeholder="2) cole aqui o código que a página mostrou"
-                    className="w-full rounded border border-border bg-background px-2 py-1 font-mono text-xs outline-none focus:border-accent"
-                  />
-                  <button
-                    type="button"
-                    onClick={() => void finishLogin()}
-                    disabled={busy || !code.trim()}
-                    className="rounded bg-accent/15 px-2 py-1 text-xs font-medium text-accent hover:bg-accent/25 disabled:opacity-50"
-                  >
-                    {busy ? 'salvando…' : '3) Concluir e salvar'}
-                  </button>
-                </div>
-              )}
-              <div className="text-[11px] text-muted">
-                A Claude mostra um código na página após autorizar — cole acima. (Ou use o manual abaixo.)
-              </div>
-            </div>
-          )}
-
-          {isSubscription ? (
-            <button
-              type="button"
-              onClick={copyCmd}
-              className="self-start rounded border border-border px-2 py-1 font-mono text-xs text-muted hover:text-foreground"
-            >
-              {copied ? 'copiado ✓' : `copiar: ${SETUP_CMD[form.kind] ?? ''}`}
-            </button>
-          ) : (
-            <a
-              href={brandOf(form.kind).keyUrl}
-              target="_blank"
-              rel="noreferrer"
-              className="inline-block text-xs text-accent hover:underline"
-            >
-              obter a chave em {brandOf(form.kind).keyLabel} ↗
-            </a>
-          )}
-          {isSubscription && (
-            <div className="rounded border border-amber-500/40 bg-amber-500/10 px-2 py-1 text-xs text-amber-300">
-              ⚠ Assinatura funciona só no <b>Motor</b> (impl). Em refino/review/chat (gateway) ela é
-              ignorada — use uma conta com API key nesses papéis.
-            </div>
-          )}
-          <div className="flex items-center gap-2">
-            <div className="relative flex-1">
-              <input
-                type={showSecret ? 'text' : 'password'}
-                value={form.secret}
-                placeholder={
-                  editing
-                    ? `${kindDef.cred === 'oauth_token' ? 'token' : 'API key'} (em branco = mantém o atual)`
-                    : kindDef.cred === 'oauth_token'
-                      ? 'cole o token (claude setup-token)'
-                      : 'cole a API key'
-                }
-                onChange={(e) => setForm((f) => ({ ...f, secret: e.target.value }))}
-                className="w-full rounded border border-border bg-background px-2 py-1 pr-9 font-mono text-xs outline-none focus:border-accent"
-              />
-              <button
-                type="button"
-                aria-label={showSecret ? 'ocultar' : 'mostrar'}
-                onClick={() => setShowSecret((v) => !v)}
-                className="absolute right-2 top-1/2 -translate-y-1/2 text-muted hover:text-foreground"
-              >
-                <Icon name="eye" className="h-4 w-4" />
-              </button>
-            </div>
-          </div>
-          {form.secret.trim() && (
-            <div className={'text-xs ' + (secretLooksWrong ? 'text-amber-400' : 'text-muted')}>
-              {secretLooksWrong
-                ? `⚠ não parece uma credencial de ${kindDef.label} (esperado começar com ${kindDef.secretPrefix})`
-                : `${form.secret.trim().length} caracteres`}
-            </div>
-          )}
-        </div>
-
-        {/* identidade: id (prefixo), rótulo, base_url */}
+        {/* identidade: nomeie a conta ANTES de conectar/colar a credencial */}
         <div className="space-y-2">
           <div>
             <input
@@ -523,24 +455,137 @@ export function AccountsPanel() {
             onChange={(e) => setForm((f) => ({ ...f, label: e.target.value }))}
             className="w-full rounded border border-border bg-background px-2 py-1 text-xs outline-none focus:border-accent"
           />
-          <input
-            value={form.base_url}
-            placeholder="base_url (opcional — default do provedor)"
-            onChange={(e) => setForm((f) => ({ ...f, base_url: e.target.value }))}
-            className="w-full rounded border border-border bg-background px-2 py-1 font-mono text-xs outline-none focus:border-accent"
-          />
-        </div>
-
-        <div className="flex gap-2">
-          <Button variant="default" disabled={busy} onClick={() => void submit()}>
-            {busy ? 'salvando…' : editing ? 'Salvar' : 'Adicionar'}
-          </Button>
-          {editing && (
-            <Button variant="ghost" disabled={busy} onClick={startNew}>
-              cancelar
-            </Button>
+          {!isSubscription && (
+            <input
+              value={form.base_url}
+              placeholder="base_url (opcional — default do provedor)"
+              onChange={(e) => setForm((f) => ({ ...f, base_url: e.target.value }))}
+              className="w-full rounded border border-border bg-background px-2 py-1 font-mono text-xs outline-none focus:border-accent"
+            />
           )}
         </div>
+
+        {/* credencial — UM caminho por tipo */}
+        <div className="space-y-2">
+          <p className="flex items-center gap-1.5 text-xs text-muted">
+            <BrandAvatar kind={form.kind} size={18} logo={12} />
+            {kindDef.hint}
+          </p>
+
+          {isSubscription ? (
+            <>
+              <div className="rounded border border-amber-500/40 bg-amber-500/10 px-2 py-1 text-xs text-amber-300">
+                ⚠ Assinatura funciona só no <b>Motor</b> (impl). Em refino/review/chat (gateway) ela
+                é ignorada — use uma conta com API key nesses papéis.
+              </div>
+
+              {/* login mágico = caminho ÚNICO e primário (salva sozinho ao concluir) */}
+              <div className="space-y-2 rounded-lg border border-accent/40 bg-accent/5 p-2">
+                <div className="text-xs font-medium text-foreground">🔗 Conectar sem terminal</div>
+                {!login ? (
+                  <button
+                    type="button"
+                    onClick={() => void startLogin()}
+                    disabled={busy}
+                    className="rounded bg-accent/15 px-2 py-1 text-xs font-medium text-accent hover:bg-accent/25 disabled:opacity-50"
+                  >
+                    {busy ? 'abrindo o login…' : 'Conectar assinatura Claude'}
+                  </button>
+                ) : (
+                  <div className="space-y-2">
+                    <a
+                      href={login.url}
+                      target="_blank"
+                      rel="noreferrer"
+                      className="block break-all text-xs text-accent hover:underline"
+                    >
+                      1) Abrir e autorizar na Claude ↗ (se não abriu sozinho)
+                    </a>
+                    <input
+                      value={code}
+                      onChange={(e) => setCode(e.target.value)}
+                      placeholder="2) cole aqui o código que a página mostrou"
+                      className="w-full rounded border border-border bg-background px-2 py-1 font-mono text-xs outline-none focus:border-accent"
+                    />
+                    <button
+                      type="button"
+                      onClick={() => void finishLogin()}
+                      disabled={busy || !code.trim()}
+                      className="rounded bg-accent/15 px-2 py-1 text-xs font-medium text-accent hover:bg-accent/25 disabled:opacity-50"
+                    >
+                      {busy ? 'salvando…' : '3) Concluir e salvar'}
+                    </button>
+                  </div>
+                )}
+                <div className="text-[11px] text-muted">
+                  A Claude mostra um código na página após autorizar — cole acima.
+                </div>
+
+                {/* fallback escondido: colar o token na mão (p/ quem prefere o terminal) */}
+                <button
+                  type="button"
+                  onClick={() => setManualOpen((v) => !v)}
+                  className="text-[11px] text-muted hover:text-foreground"
+                >
+                  {manualOpen ? '▾ ocultar modo manual' : '▸ ou colar o token manualmente'}
+                </button>
+                {manualOpen && (
+                  <div className="space-y-2 rounded border border-border p-2">
+                    <button
+                      type="button"
+                      onClick={copyCmd}
+                      className="rounded border border-border px-2 py-1 font-mono text-[11px] text-muted hover:text-foreground"
+                    >
+                      {copied ? 'copiado ✓' : `copiar: ${SETUP_CMD[form.kind] ?? ''}`}
+                    </button>
+                    <div className="text-[11px] text-muted">rode no seu terminal e cole o token:</div>
+                    <SecretField
+                      value={form.secret}
+                      onChange={(v) => setForm((f) => ({ ...f, secret: v }))}
+                      placeholder={editing ? 'token (em branco = mantém o atual)' : 'cole o token'}
+                      show={showSecret}
+                      onToggle={() => setShowSecret((v) => !v)}
+                      wrong={false}
+                      wrongHint=""
+                    />
+                    <Button variant="default" disabled={busy} onClick={() => void submit()}>
+                      {busy ? 'salvando…' : 'Salvar token'}
+                    </Button>
+                  </div>
+                )}
+              </div>
+            </>
+          ) : (
+            <>
+              <a
+                href={brandOf(form.kind).keyUrl}
+                target="_blank"
+                rel="noreferrer"
+                className="inline-block text-xs text-accent hover:underline"
+              >
+                obter a chave em {brandOf(form.kind).keyLabel} ↗
+              </a>
+              <SecretField
+                value={form.secret}
+                onChange={(v) => setForm((f) => ({ ...f, secret: v }))}
+                placeholder={editing ? 'API key (em branco = mantém o atual)' : 'cole a API key'}
+                show={showSecret}
+                onToggle={() => setShowSecret((v) => !v)}
+                wrong={secretLooksWrong}
+                wrongHint={`⚠ não parece ${kindDef.label} (esperado começar com ${kindDef.secretPrefix})`}
+              />
+              <Button variant="default" disabled={busy} onClick={() => void submit()}>
+                {busy ? 'salvando…' : editing ? 'Salvar' : 'Adicionar'}
+              </Button>
+            </>
+          )}
+        </div>
+
+        {editing && (
+          <Button variant="ghost" disabled={busy} onClick={startNew}>
+            cancelar
+          </Button>
+        )}
       </div>
     </Card>
   )

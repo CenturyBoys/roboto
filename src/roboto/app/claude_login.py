@@ -35,7 +35,12 @@ TOKEN_RE = re.compile(r"sk-ant-[A-Za-z0-9_-]{16,}")
 # prompt que aparece DEPOIS da URL inteira ("Paste code here if prompted >") — sinal de que já deu
 # p/ extrair a URL completa (evita a corrida de ler só o 1º pedaço).
 PROMPT_RE = re.compile(r"(?i)paste\s*code")
-_ANSI_RE = re.compile(r"\x1b\[[0-9;?]*[a-zA-Z]")
+# resultado da troca: token (sucesso) OU indício de erro/retry. Ler até aqui evita pendurar 45s
+# esperando o processo FECHAR (ele fica vivo em "Press Enter to retry" quando o código expira).
+RESULT_RE = re.compile(
+    r"(?i)sk-ant-[A-Za-z0-9_-]{16,}|oauth error|invalid|expired|denied|press\s*enter"
+)
+_ANSI_RE = re.compile(r"\x1b\[[0-9;?]*[a-zA-Z]|\x1b[()][AB0-2]|\x1b[=>]")
 
 
 def _clean(raw: bytes) -> str:
@@ -56,7 +61,26 @@ def find_auth_url(text: str) -> str:
 
 def find_token(text: str) -> str:
     m = TOKEN_RE.search(text)  # PTY largo → token numa linha; sem dewrap (não cola a palavra após)
-    return m.group(0) if m else ""
+    if m:
+        return m.group(0)
+    # fallback tolerante: linha que pareça credencial longa (sem espaço, base64/url-safe). URLs
+    # (têm ://,?,&,%) e máscaras (*) não casam o charset → não entram por engano.
+    for line in reversed(text.splitlines()):
+        token = line.strip()
+        if len(token) >= 40 and re.fullmatch(r"[A-Za-z0-9_\-.=+/]+", token):
+            return token
+    return ""
+
+
+def diagnose_output(text: str) -> str:
+    """Resumo NÃO-secreto da saída (p/ achar o formato do token quando o parser falha): flags de
+    palavra-chave + últimas linhas como 'prefixo…(tamanho)'. Só o começo de cada linha."""
+    low = text.lower()
+    _words = ("error", "invalid", "expired", "denied", "fail", "sk-ant", "token")
+    flags = [w for w in _words if w in low]
+    lines = [ln.strip() for ln in text.splitlines() if ln.strip()]
+    tail = " | ".join(f"{ln[:10]}…({len(ln)})" for ln in lines[-5:]) or "(saída vazia)"
+    return f"flags={flags} tail=[{tail}]"
 
 
 def _read_until(master: int, matcher: re.Pattern[str], timeout: float) -> tuple[str, bool]:
@@ -178,13 +202,24 @@ class ClaudeLogin:
         if sess is None:
             return Err(Error("engine", "sessão de login inexistente ou expirada"))
         try:
-            os.write(sess.master, code.strip().encode() + b"\n")
+            # Primeiro a COLAGEM do código, depois (com um respiro) o ENTER separado. O TUI (Ink)
+            # trata um burst grande como paste e ENGOLE um "\r" grudado no fim → a troca não roda.
+            # "\r" = Enter no modo raw (não "\n"). Separar resolve códigos longos (#1 causa do bug).
+            os.write(sess.master, code.strip().encode())
+            await asyncio.sleep(0.4)
+            os.write(sess.master, b"\r")
         except OSError as exc:
             self._kill(login_id)
             return Err(Error("engine", f"falha ao enviar o código: {exc}"))
-        text = await asyncio.to_thread(_drain, sess.master, 30.0)  # lê até o processo sair
+        # lê até o RESULTADO (token ou erro/retry) — não até o processo fechar (ele fica vivo no
+        # "Press Enter to retry"); evita pendurar 45s e o "network fetch error" no browser.
+        text, _ = await asyncio.to_thread(_read_until, sess.master, RESULT_RE, 25.0)
         token = find_token(text)
         self._kill(login_id)
         if not token:
-            return Err(Error("engine", "código inválido ou token não retornado (tente de novo)"))
+            # diagnóstico não-secreto p/ achar o formato do token / ver se foi erro de código.
+            diag = diagnose_output(text)
+            print(f"[oauth] setup-token sem token — {diag}", flush=True)  # log do operador
+            hint = " (o código provavelmente expirou — refaça rápido)" if "error" in diag else ""
+            return Err(Error("engine", f"token não retornado{hint}. Saída do CLI: {diag}"))
         return Ok(token)
