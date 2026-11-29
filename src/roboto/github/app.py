@@ -848,6 +848,33 @@ class GithubAppClient:
             if owns:
                 await client.aclose()
 
+    async def remove_label(self, repo: str, number: int, label: str) -> Result[None, Error]:
+        """Remove UMA label da issue (DELETE). O médico do grafo usa p/ tirar o `status:blocked`
+        velho. Label ausente (404) = sucesso (idempotente — não havia o que remover)."""
+        owns = self._client is None
+        client = (
+            self._client if self._client is not None else httpx.AsyncClient(timeout=self._timeout)
+        )
+        hdr = {"Accept": "application/vnd.github+json"}
+        try:
+            token = await self._installation_token(client)
+            hdr["Authorization"] = f"Bearer {token}"
+            from urllib.parse import quote
+
+            resp = await client.delete(
+                f"{self._api}/repos/{repo}/issues/{number}/labels/{quote(label, safe='')}",
+                headers=hdr,
+            )
+            if resp.status_code == 404:
+                return Ok(None)  # a label já não estava lá
+            resp.raise_for_status()
+            return Ok(None)
+        except httpx.HTTPError as exc:
+            return Err(Error("github", f"remove_label {repo}#{number} {label}: {exc}"))
+        finally:
+            if owns:
+                await client.aclose()
+
     async def pr_merged(self, repo: str, number: int) -> Result[bool, Error]:
         """True se o PR foi MERGEADO (detecta o merge humano sem webhook — fecha o run local)."""
         owns = self._client is None

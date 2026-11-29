@@ -432,6 +432,17 @@ async def _run_daemon(config: Config, store: Store) -> None:
                 budget_usd=_epic_budget, wip_limit=config.wip_limit, autonomy=_autonomy,
             )
 
+        async def _run_graph_doctor() -> None:
+            # médico do grafo: remove `status:blocked` obsoleto (deps #N já fechadas) → destrava a
+            # cadeia do épico sozinho. RODA ANTES do driver (próximo tick já vê a issue pronta).
+            from roboto.app.graph_doctor import process_graph_doctor_tick
+
+            curados = await process_graph_doctor_tick(
+                adapters.github, repos=poll_repos, now=_now
+            )
+            if curados:
+                logger.info("graph-doctor: destravei %s", curados)
+
         tasks.append(run_periodic(_run_impl, 5.0, stop))
         tasks.append(run_periodic(_run_scope, 5.0, stop))
         tasks.append(run_periodic(_run_refine, 5.0, stop))
@@ -441,6 +452,7 @@ async def _run_daemon(config: Config, store: Store) -> None:
         tasks.append(run_periodic(_run_comments, 30.0, stop))
         tasks.append(run_periodic(_run_labels, 20.0, stop))
         tasks.append(run_periodic(_close_merged, 15.0, stop))
+        tasks.append(run_periodic(_run_graph_doctor, 90.0, stop))  # cura stale blocks (grafo)
         tasks.append(run_periodic(_run_driver, 60.0, stop))  # auto-advance do épico (free/normal)
 
     await asyncio.gather(*tasks)
