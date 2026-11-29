@@ -6,7 +6,7 @@ export const AUTONOMY_LEVELS: AutonomyLevel[] = ['careful', 'normal', 'free']
 
 export const AUTONOMY: Record<AutonomyLevel, { icon: string; label: string; hint: string }> = {
   careful: { icon: '🪨', label: 'Cauteloso', hint: 'Pede seu OK no refino e antes de commit/push/PR' },
-  normal: { icon: '🚶', label: 'Normal', hint: 'Refino você aplica; escreve livre, pede em push/PR' },
+  normal: { icon: '🔋', label: 'Normal', hint: 'Refino você aplica; escreve livre, pede em push/PR' },
   free: { icon: '🚀', label: 'Livre', hint: 'Aplica o refino e abre o PR sozinho' },
 }
 
