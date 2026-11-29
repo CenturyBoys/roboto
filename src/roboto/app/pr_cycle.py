@@ -1546,6 +1546,9 @@ async def process_correct_tick(
         await store.set_state(run.id, final, moment)
     except Exception as exc:  # noqa: BLE001 — falha não pode deixar o run preso em RUNNING
         await store.set_state(run.id, RunState.FAILED, moment)
+        # SEMPRE loga (stdout): o evento de sessão abaixo se perde quando a falha ocorre ANTES de
+        # abrir sessão (ex.: git/checkout do PR) — aí o run falhava "mudo" (#correct sem evento).
+        _log.warning("correct run=%s pr=%s falhou: %s", run.id, pr_number, exc)
         op = classify_provider_error(str(exc))  # billing/cota do provider → msg clara, não bug
         await store.append_session_event(
             run.tenant, run.id, "message", moment,

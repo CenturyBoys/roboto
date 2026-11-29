@@ -58,8 +58,11 @@ async def ensure_repo_cloned(
     if not token:
         return Err(Error("git", f"sem GITHUB_API_TOKEN p/ clonar {repo}"))
     await asyncio.to_thread(_make_parent, dest)
+    # clone COMPLETO (sem --depth/--single-branch): o ciclo de `correct` precisa dar checkout no
+    # branch do PR (ex.: roboto/run-1066). Com shallow+single-branch o refspec só rastreia o default
+    # → `fetch origin <branch>` não cria `origin/<branch>` e o checkout falha ("not a commit").
     proc = await asyncio.create_subprocess_exec(
-        "git", "clone", "--depth", "50", clone_url(repo, token), dest,
+        "git", "clone", clone_url(repo, token), dest,
         stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.PIPE,
     )
     _, err = await proc.communicate()
