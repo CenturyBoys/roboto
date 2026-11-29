@@ -38,6 +38,10 @@ RUN if [ "$WITH_ENGINE" = "1" ]; then \
       && rm -rf /var/lib/apt/lists/* ; \
     fi
 
+# /work: onde o motor clona os repos-alvo e edita (dono roboto — o daemon roda como roboto e precisa
+# gravar aqui; o clone em si é feito no boot, ver app/workspace.py). Layer barato e cacheável.
+RUN mkdir -p /work && chown roboto:roboto /work
+
 COPY --chown=roboto:roboto pyproject.toml ./
 COPY --chown=roboto:roboto src ./src
 COPY --chown=roboto:roboto migrations ./migrations

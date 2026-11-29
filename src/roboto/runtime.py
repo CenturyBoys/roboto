@@ -277,6 +277,17 @@ async def _run_daemon(config: Config, store: Store) -> None:
         live_models.register_engine("refine", refiner_engine)
         # motores também são sinks de contas (hot-reload de credencial sem restart, trilha O)
         account_sinks.extend([impl_engine, refiner_engine])
+        # provisiona o /work: a imagem do compose não tem o entrypoint do poc que clona o repo —
+        # sem isto o ciclo do motor falha com "No such file or directory: /work/<repo>". Clona os
+        # repos-alvo (idempotente) via GITHUB_API_TOKEN, com a identidade do fleet.
+        from roboto.app.workspace import ensure_repo_cloned
+
+        for repo_alvo in sorted(config.repos):
+            cloned = await ensure_repo_cloned(repo_alvo, token=config.github.api_token)
+            if isinstance(cloned, Err):
+                logger.warning("workspace: %s", cloned.error.message)
+            else:
+                logger.info("workspace: repo pronto em %s", cloned.value)
         # Jev (degrau-2): decide a CRITICIDADE da pesquisa web no refino (trilha I/#222). Vazio =
         # sem Jev → o gate cai no keyword determinístico (degrau-1). Isolado atrás da porta Decider.
         refine_decider: Decider | None = None
