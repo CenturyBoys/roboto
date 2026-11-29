@@ -40,7 +40,10 @@ PROMPT_RE = re.compile(r"(?i)paste\s*code")
 RESULT_RE = re.compile(
     r"(?i)sk-ant-[A-Za-z0-9_-]{16,}|oauth error|invalid|expired|denied|press\s*enter"
 )
-_ANSI_RE = re.compile(r"\x1b\[[0-9;?]*[a-zA-Z]|\x1b[()][AB0-2]|\x1b[=>]")
+# marcador de ERRO/retry (sem o token): para cedo no fracasso SEM pendurar; no sucesso lê até EOF.
+ERROR_RE = re.compile(r"(?i)oauth error|invalid|expired|denied|press\s*enter")
+# CSI (\x1b[...letra) + charset (\x1b(B) + save/restore cursor (\x1b7/\x1b8) + \x1b=/\x1b>.
+_ANSI_RE = re.compile(r"\x1b\[[0-9;?]*[a-zA-Z]|\x1b[()][AB0-2]|\x1b[=>78]")
 
 
 def _clean(raw: bytes) -> str:
@@ -117,6 +120,27 @@ def _drain(master: int, timeout: float) -> str:
             if not chunk:  # EOF: o processo terminou
                 break
             buf += chunk
+    return _clean(buf)
+
+
+def _read_result(master: int, timeout: float) -> str:
+    """Colhe o RESULTADO da troca: lê até o processo FECHAR (EOF = sucesso → token COMPLETO e já
+    renderizado) OU até um marcador de ERRO/retry (fracasso → não pendura). Melhor que parar no 1º
+    match do token, que podia pegar um pedaço ainda sendo desenhado pelo TUI."""
+    buf = b""
+    start = time.monotonic()
+    while time.monotonic() - start < timeout:
+        ready, _, _ = select.select([master], [], [], 0.3)
+        if master in ready:
+            try:
+                chunk = os.read(master, 4096)
+            except OSError:
+                break
+            if not chunk:  # EOF: sucesso, saída completa
+                break
+            buf += chunk
+            if ERROR_RE.search(_clean(buf)):  # erro/retry: para já (não espera o timeout)
+                break
     return _clean(buf)
 
 
@@ -211,10 +235,15 @@ class ClaudeLogin:
         except OSError as exc:
             self._kill(login_id)
             return Err(Error("engine", f"falha ao enviar o código: {exc}"))
-        # lê até o RESULTADO (token ou erro/retry) — não até o processo fechar (ele fica vivo no
-        # "Press Enter to retry"); evita pendurar 45s e o "network fetch error" no browser.
-        text, _ = await asyncio.to_thread(_read_until, sess.master, RESULT_RE, 25.0)
+        # lê até o processo FECHAR (sucesso → token completo) ou erro/retry (não pendura).
+        text = await asyncio.to_thread(_read_result, sess.master, 30.0)
         token = find_token(text)
+        # diagnóstico (operador): token OAuth válido começa com `sk-ant-oat`. Se vier diferente, a
+        # captura corrompeu — loga os ~24 primeiros chars das linhas `sk-ant` (repr, mostra escapes
+        # escondidos) p/ achar o byte perdido SEM despejar o token inteiro.
+        if token and not token.startswith("sk-ant-oat"):
+            amostra = [repr(ln.strip()[:24]) for ln in text.splitlines() if "sk-ant" in ln][:2]
+            print(f"[oauth] token com prefixo inesperado — região: {amostra}", flush=True)
         self._kill(login_id)
         if not token:
             # diagnóstico não-secreto p/ achar o formato do token / ver se foi erro de código.
