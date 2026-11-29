@@ -313,9 +313,10 @@ async def _run_daemon(config: Config, store: Store) -> None:
 
         async def _run_refine() -> None:
             # refino engine-scoped (Fatia 6/C): o motor LÊ o repo e propõe a issue (feed ao vivo)
-            # régua de autonomia: no free/normal, um DoR validado aplica sozinho na issue (baixo
-            # risco); no careful fica proposta p/ OK humano. Alto risco (merge/delete) nunca é auto.
-            _apply_dor = os.environ.get("ROBOTO_AUTONOMY", "free") in ("free", "normal")
+            # régua de autonomia: SÓ no `free` um DoR validado aplica sozinho na issue; em `normal`
+            # e `careful` fica PROPOSTA p/ OK humano (aplicar o refino na issue pede aprovação).
+            # Alto risco (merge/delete) nunca é auto, em nível nenhum.
+            _apply_dor = os.environ.get("ROBOTO_AUTONOMY", "free") == "free"
             await process_refine_tick(
                 refiner_engine, store, adapters.github,
                 tenant=config.tenant, chat_id=config.chat_id, now=_now,
