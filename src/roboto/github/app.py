@@ -832,7 +832,12 @@ class GithubAppClient:
             )
             got.raise_for_status()
             current = [str(x["name"]) for x in got.json()]
-            keep = [n for n in current if not n.startswith("status:")]
+            # PRESERVA o bloqueio (humano/refino): o projetor gerencia os status derivados de run,
+            # mas NÃO tira `status:blocked`/`blocked` (quem tira é o humano ou o graph-doctor quando
+            # as deps fecham). Senão um run em WAITING sobrescreveria o bloqueio legítimo e a issue
+            # seria implementada mesmo bloqueada.
+            _preserve = ("status:blocked", "blocked")
+            keep = [n for n in current if not n.startswith("status:") or n in _preserve]
             if current == keep + [label]:
                 return Ok(None)  # já está certo — não bate na API à toa
             resp = await client.put(

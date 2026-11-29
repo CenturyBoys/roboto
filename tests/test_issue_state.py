@@ -18,8 +18,8 @@ def test_mapping_basics() -> None:
     assert issue_state_label("refine", RunState.DONE) == "status:to-do"
     assert issue_state_label("correct", RunState.VERIFYING) == "status:in-review"
     assert issue_state_label("impl", RunState.DONE) == "status:done"
-    assert issue_state_label("impl", RunState.WAITING) == "status:blocked"
-    # FALHA ≠ BLOQUEIO: status:failed não é label de bloqueio (dep-gate permite retry; #288)
+    # ESPERA/FALHA ≠ BLOQUEIO: não são label de bloqueio (dep-gate permite retry; evita o loop #288)
+    assert issue_state_label("impl", RunState.WAITING) == "status:waiting"
     assert issue_state_label("impl", RunState.FAILED) == "status:failed"
     assert issue_state_label("triage", RunState.QUEUED) is None
 
