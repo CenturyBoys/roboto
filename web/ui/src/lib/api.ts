@@ -220,6 +220,13 @@ export async function probeHealth(conn: { url: string; token: string }): Promise
   if (!res.ok) throw new ApiError(res.status)
   return (await res.json()) as Health
 }
+// Régua de autonomia ao vivo (trilha O): muda o nível (careful/normal/free); persiste no app_config.
+export const setAutonomy = (level: string) =>
+  api<{ autonomy: string }>(`/autonomy`, {
+    method: 'PUT',
+    headers: { 'content-type': 'application/json' },
+    body: JSON.stringify({ level }),
+  })
 export const getSetupStatus = () => api<SetupStatus>('/setup/status')
 export const saveSetup = (values: Record<string, string>) =>
   api<SetupStatus & { saved: string[] }>('/setup', {

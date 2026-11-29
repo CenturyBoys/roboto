@@ -43,6 +43,7 @@ from roboto.app.jev_guard import files_from_diff
 from roboto.app.live_accounts import LiveAccounts
 from roboto.app.live_models import LiveModels
 from roboto.app.loops import ISSUE_BODY_END, ISSUE_BODY_START
+from roboto.app.policy import Autonomy
 from roboto.app.session_hub import SessionHub
 from roboto.app.task_class import TaskType, classificar_task, is_single_deliverable
 from roboto.app.tmux_copilot import session_name
@@ -328,7 +329,25 @@ def console_routes(
 
     async def healthz(request: Request) -> JSONResponse:
         # `engine` vazio → nenhum laço processa runs (ficam na fila); o front avisa (#277).
-        return JSONResponse({"ok": True, "mode": "running", "engine": engine})
+        # `autonomy` = modo atual (careful/normal/free) — a UI mostra o ícone no card do agente.
+        return JSONResponse({
+            "ok": True, "mode": "running", "engine": engine,
+            "autonomy": os.environ.get("ROBOTO_AUTONOMY", "free"),
+        })
+
+    async def autonomy_set(request: Request) -> JSONResponse:
+        # régua de autonomia ao vivo (trilha O): persiste no app_config + aplica no os.environ (os
+        # laços driver/refino leem de lá por tick → vale na hora). O gate por-ação (ROBOTO_APPROVAL)
+        # é construído no boot → mudar o NÍVEL vale já p/ driver/DoR; p/ o gate por-ação, restart.
+        if _unauthorized(request):
+            return JSONResponse({"error": "unauthorized"}, status_code=401)
+        payload = await request.json()
+        level = str(payload.get("level", "")).strip() if isinstance(payload, dict) else ""
+        if level not in (a.value for a in Autonomy):
+            return JSONResponse({"error": f"nível inválido: {level!r}"}, status_code=400)
+        os.environ["ROBOTO_AUTONOMY"] = level
+        await store.set_app_config({"ROBOTO_AUTONOMY": level}, datetime.now(UTC))
+        return JSONResponse({"autonomy": level})
 
     async def costs(request: Request) -> JSONResponse:
         if _unauthorized(request):
@@ -1310,6 +1329,7 @@ def console_routes(
         Route("/overview", overview),
         Route("/models", models_list),
         Route("/models", models_update, methods=["PUT"]),
+        Route("/autonomy", autonomy_set, methods=["PUT"]),
         Route("/accounts", accounts_list),
         Route("/accounts", accounts_save, methods=["POST"]),
         Route("/accounts/oauth/start", oauth_start, methods=["POST"]),

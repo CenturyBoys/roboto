@@ -3,6 +3,7 @@ import { cn } from '@/lib/utils'
 import { Button } from '@/components/ui/button'
 import { Icon } from '@/components/ui/icon'
 import { NAV, type View } from '@/components/shell/nav'
+import { autonomyMeta } from '@/lib/autonomy'
 import type { Connection } from '@/lib/connections'
 
 export type HealthState = 'ok' | 'setup' | 'down' | 'unknown'
@@ -33,15 +34,18 @@ function ConnectionItem({
   conn,
   active,
   health,
+  autonomy,
   onSelect,
   onRemove,
 }: {
   conn: Connection
   active: boolean
   health: HealthState
+  autonomy?: string
   onSelect: () => void
   onRemove?: () => void
 }) {
+  const mode = autonomyMeta(autonomy)
   return (
     <div className="group relative">
       {active && (
@@ -66,7 +70,14 @@ function ConnectionItem({
           {(conn.label[0] ?? '?').toUpperCase()}
         </span>
         <span className="min-w-0 flex-1">
-          <span className="block truncate text-sm font-medium">{conn.label}</span>
+          <span className="flex items-center gap-1">
+            <span className="truncate text-sm font-medium">{conn.label}</span>
+            {health === 'ok' && (
+              <span className="shrink-0 text-xs" title={`Autonomia: ${mode.label} — ${mode.hint}`}>
+                {mode.icon}
+              </span>
+            )}
+          </span>
           <span className="block truncate font-mono text-[11px] text-muted">
             {hostOf(conn.url)} · {STATUS[health]}
           </span>
@@ -131,6 +142,7 @@ export function Sidebar({
   connections,
   activeId,
   health,
+  autonomy,
   view,
   pendingCount,
   token,
@@ -146,6 +158,7 @@ export function Sidebar({
   connections: Connection[]
   activeId: string
   health: Record<string, HealthState>
+  autonomy?: Record<string, string>
   view: View
   pendingCount: number
   token: string
@@ -189,6 +202,7 @@ export function Sidebar({
             conn={c}
             active={c.id === activeId}
             health={health[c.id] ?? 'unknown'}
+            autonomy={autonomy?.[c.id]}
             onSelect={() => onSwitch(c.id)}
             onRemove={connections.length > 1 ? () => onRemove(c.id) : undefined}
           />

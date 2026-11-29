@@ -501,6 +501,11 @@ async def main() -> int:
                 print(f"modo setup: {loaded.error.message}")
                 await _run_setup(store, bootstrap)
                 continue  # config salva pela tela -> recarrega e reavalia
+            # config vive no banco (trilha O): aplica no os.environ as chaves que os LAÇOS leem de
+            # lá (ex.: ROBOTO_AUTONOMY no driver/refino) — senão o valor salvo não vale no restart.
+            for env_key in ("ROBOTO_AUTONOMY",):
+                if stored.get(env_key):
+                    os.environ[env_key] = stored[env_key]
             await _run_daemon(loaded.value, store)
             return 0
     finally:

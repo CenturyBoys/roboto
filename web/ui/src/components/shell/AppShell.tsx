@@ -27,6 +27,7 @@ export function AppShell() {
   const [connections, setConnections] = useState<Connection[]>(() => listConnections())
   const [activeId, setActiveId] = useState<string>(() => getActiveConnection().id)
   const [health, setHealth] = useState<Record<string, HealthState>>({})
+  const [autonomy, setAutonomy] = useState<Record<string, string>>({}) // modo por agente (sidebar)
   const [view, setView] = useState<View>('execs')
   const [selected, setSelected] = useState<number | null>(null)
   const [selectedIssue, setSelectedIssue] = useState<number | null>(null)
@@ -53,16 +54,17 @@ export function AppShell() {
   // sonda a saúde de TODAS as conexões (pontos do sidebar): no mount, ao mudar a lista e a cada 30s.
   const probeAll = useCallback(async (conns: Connection[]) => {
     const pares = await Promise.all(
-      conns.map(async (c): Promise<[string, HealthState]> => {
+      conns.map(async (c): Promise<[string, HealthState, string]> => {
         try {
           const h = await probeHealth(c)
-          return [c.id, h.mode === 'setup' ? 'setup' : 'ok']
+          return [c.id, h.mode === 'setup' ? 'setup' : 'ok', h.autonomy ?? 'free']
         } catch {
-          return [c.id, 'down']
+          return [c.id, 'down', '']
         }
       }),
     )
-    setHealth(Object.fromEntries(pares))
+    setHealth(Object.fromEntries(pares.map((p) => [p[0], p[1]])))
+    setAutonomy(Object.fromEntries(pares.map((p) => [p[0], p[2]])))
   }, [])
 
   useEffect(() => {
@@ -131,6 +133,7 @@ export function AppShell() {
       connections={connections}
       activeId={activeId}
       health={health}
+      autonomy={autonomy}
       view={view}
       pendingCount={pending}
       token={active?.token ?? ''}

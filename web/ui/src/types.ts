@@ -212,6 +212,7 @@ export interface Health {
   ok: boolean
   mode: 'setup' | 'running'
   engine?: string // ROBOTO_ENGINE; '' = sem motor → runs ficam na fila (#277)
+  autonomy?: string // régua de autonomia atual (careful/normal/free)
 }
 
 export interface SetupStatus {

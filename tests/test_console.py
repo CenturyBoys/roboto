@@ -42,7 +42,23 @@ async def test_healthz_is_public() -> None:
         resp = await c.get("/healthz")
         assert resp.status_code == 200
         # front distingue de "setup"; engine "" = sem motor (aviso no cockpit, #277)
-        assert resp.json() == {"ok": True, "mode": "running", "engine": ""}
+        body = resp.json()
+        assert body.pop("autonomy") in ("careful", "normal", "free")  # modo (robusto ao env)
+        assert body == {"ok": True, "mode": "running", "engine": ""}
+
+
+async def test_autonomy_set_valida_e_persiste() -> None:
+    store = InMemoryStore()
+    hdr = {"authorization": f"Bearer {_TOKEN}"}
+    async with _client(store) as c:
+        ok = await c.put("/autonomy", json={"level": "careful"}, headers=hdr)
+        assert ok.status_code == 200 and ok.json()["autonomy"] == "careful"
+        # persistiu no app_config (fonte única) e o healthz reflete
+        assert (await store.get_app_config())["ROBOTO_AUTONOMY"] == "careful"
+        assert (await c.get("/healthz")).json()["autonomy"] == "careful"
+        # nível inválido → 400; sem token → 401
+        assert (await c.put("/autonomy", json={"level": "x"}, headers=hdr)).status_code == 400
+        assert (await c.put("/autonomy", json={"level": "free"})).status_code == 401
 
 
 async def test_healthz_reports_engine() -> None:

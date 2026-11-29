@@ -142,6 +142,7 @@ SETTABLE_KEYS: tuple[str, ...] = (
     "ROBOTO_BUDGET_USD",
     "ROBOTO_WIP_LIMIT",
     "ROBOTO_MAX_TOKENS",
+    "ROBOTO_AUTONOMY",  # régua de autonomia (careful/normal/free) — configurável ao vivo (trilha O)
     "TAVILY_API_KEY",
     "JEV_MODEL",
     "REFINE_PERSONA",
