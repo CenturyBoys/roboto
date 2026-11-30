@@ -465,7 +465,18 @@ async def _run_daemon(config: Config, store: Store) -> None:
         tasks.append(run_periodic(_run_graph_doctor, 90.0, stop))  # cura stale blocks (grafo)
         tasks.append(run_periodic(_run_driver, 60.0, stop))  # auto-advance do épico (free/normal)
 
-    await asyncio.gather(*tasks)
+    # watchdog do event-loop: se o loop CONGELAR (chamada síncrona bloqueante → cockpit cai, laços
+    # param), dumpa o stack de todas as threads pro log — pra achar a linha exata do hang (o freeze
+    # que derrubou o servidor). Configurável; thread separada acorda mesmo com o loop travado.
+    from roboto.app.loop_watchdog import LoopWatchdog
+
+    _stall = float(os.environ.get("ROBOTO_LOOP_STALL_SECONDS", "20") or "20")
+    watchdog = LoopWatchdog(stall_seconds=_stall)
+    watchdog.start()
+    try:
+        await asyncio.gather(*tasks)
+    finally:
+        watchdog.stop()
 
 
 async def _run_setup(store: Store, bootstrap: dict[str, str]) -> None:
