@@ -313,6 +313,7 @@ async def run_pr_cycle(
     now: datetime | None = None,
     allow_secret: bool = False,  # override humano (H): libera o push mesmo com secret-scan positivo
     persona: str = "",  # âncora de papel opcional (A/B atrás de flag) — ver roboto/persona.py
+    engine_model: str = "",  # modelo do motor POR-REPO (#331 p2); "" = modelo global do engine
     decider: Decider | None = None,  # Jev degrau-2 do tier (#242): promove o que o keyword perdeu
     ci_runner: Runner | None = None,  # executor da porta de CI local (teste); None = subprocess
     make_manager: MakeManager | None = None,  # escada worker→gerente→humano (fatia 1, #322)
@@ -364,7 +365,9 @@ async def run_pr_cycle(
     _upf = os.environ.get("ROBOTO_FORTE_UPFRONT", "0").lower()
     forte_upfront = _upf not in ("0", "off", "false", "no")
     _usa_forte = forte_upfront and decisao_tier.forte and bool(modelo_forte)
-    modelo_do_motor = modelo_forte if _usa_forte else ""
+    # BASE = modelo do motor POR-REPO (#331 p2) se houver; senão "" → cai no modelo global do engine
+    # (self._model via spec.model vazio). O forte-upfront ainda tem precedência quando ligado.
+    modelo_do_motor = modelo_forte if _usa_forte else engine_model
     # forte na FINALIZAÇÃO (#242, proativo): rascunho no BASE, mas diag/hook/correção no FORTE (a
     # ideia do dono: o base escreve, o forte FECHA a parte chata — i18n/review). Trigger = turnos
     # pós-rascunho. ROBOTO_FORTE_FINALIZE=1. Default off = reativo (só escala ao travar). A/B.
@@ -1175,6 +1178,8 @@ async def process_pr_run_tick(
     now: Callable[[], datetime],
     base: str = "main",
     repo_bases: Mapping[str, str] | None = None,  # base POR-REPO (#331); run.repo ausente → `base`
+    repo_models: Mapping[str, str] | None = None,  # modelo do motor POR-REPO (#331 p2)
+    repo_personas: Mapping[str, str] | None = None,  # persona do impl POR-REPO (#331 p2)
     lease_seconds: int = 3600,  # ciclo é longo; lease generoso p/ o sweeper não reclamar no meio
     wip_limit: int = 0,  # backpressure (J): cap de runs ativos por tenant; 0 = sem limite
     self_assign_login: str = "",  # #150: login do fleet p/ self-assign; "" = não atribui
@@ -1197,6 +1202,8 @@ async def process_pr_run_tick(
     if run is None:
         return
     base = (repo_bases or {}).get(run.repo, base)  # base POR-REPO (#331): resolve pelo repo do run
+    persona = (repo_personas or {}).get(run.repo, persona)  # persona POR-REPO (#331 p2)
+    repo_engine_model = (repo_models or {}).get(run.repo, "")  # modelo do motor POR-REPO (#331 p2)
 
     # #150: o fleet "levanta a mão" — self-assign da issue ao assumir (best-effort, não derruba).
     if self_assign_login and run.issue_id.isdigit():
@@ -1333,6 +1340,7 @@ async def process_pr_run_tick(
             now=moment,
             allow_secret=secret_ok,
             persona=persona,
+            engine_model=repo_engine_model,  # modelo do motor POR-REPO (#331 p2)
             decider=decider,
             make_manager=make_manager,
         )

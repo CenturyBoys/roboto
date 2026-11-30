@@ -357,6 +357,8 @@ async def _run_daemon(config: Config, store: Store) -> None:
                 make_manager=make_manager,  # escada worker→gerente→humano (fatia 1, #322)
                 github_token=config.github.api_token,  # worktree isolado por-run (anti-contenção)
                 repo_bases=config.repo_bases,  # base POR-REPO (#331)
+                repo_models=config.repo_models,  # modelo do motor POR-REPO (#331 p2)
+                repo_personas=config.repo_personas,  # persona do impl POR-REPO (#331 p2)
             )
 
         async def _run_scope() -> None:

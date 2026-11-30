@@ -676,6 +676,36 @@ async def test_process_pr_run_tick_usa_base_por_repo() -> None:
     assert git.reset_bases == ["develop"]  # limpou p/ a base POR-REPO, não a global "main"
 
 
+async def test_process_pr_run_tick_usa_modelo_por_repo() -> None:
+    # #331 p2: com repo_models, o BASE do motor vira o modelo do repo (chega no spec.model).
+    store = InMemoryStore()
+    await _run(store)  # acme/app
+    engine = StubEngine([EngineEvent(EngineEventKind.FINISHED)])
+    git, github = _FakeGit(), _FakeGithub()
+    await process_pr_run_tick(
+        engine, _SeqGateway([""]), github, store,  # type: ignore[arg-type]
+        tenant="acme", workdir_root="/work", reviewer="review",
+        git_factory=lambda ws: git, now=lambda: _T0,
+        repo_models={"acme/app": "xama,claude-sonnet-4-6"},
+    )
+    assert engine.started[0].model == "xama,claude-sonnet-4-6"  # modelo POR-REPO no spec
+
+
+async def test_process_pr_run_tick_modelo_vazio_quando_repo_fora_do_mapa() -> None:
+    # repo ausente → modelo "" (cai no modelo global do engine, backward-compat).
+    store = InMemoryStore()
+    await _run(store)
+    engine = StubEngine([EngineEvent(EngineEventKind.FINISHED)])
+    git, github = _FakeGit(), _FakeGithub()
+    await process_pr_run_tick(
+        engine, _SeqGateway([""]), github, store,  # type: ignore[arg-type]
+        tenant="acme", workdir_root="/work", reviewer="review",
+        git_factory=lambda ws: git, now=lambda: _T0,
+        repo_models={"org/outro": "qwen"},
+    )
+    assert engine.started[0].model == ""  # sem override → global
+
+
 async def test_process_pr_run_tick_base_global_quando_repo_fora_do_mapa() -> None:
     # repo ausente no mapa → cai na base global (backward-compat).
     store = InMemoryStore()

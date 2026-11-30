@@ -97,6 +97,30 @@ def test_repo_bases_ignora_malformado() -> None:
     assert _parse_repo_bases("lixo, org/a:, :develop, org/b:stable") == {"org/b": "stable"}
 
 
+def test_repo_models_parsed_separador_ponto_virgula() -> None:
+    # #331 p2: o id de modelo TEM vírgula ("xama,claude-sonnet-4-6") → separador de entradas é ';'.
+    result = load_config(
+        {**_FULL, "ROBOTO_REPO_MODELS": "org/be:qwen/qwen3-coder;org/fe:xama,claude-sonnet-4-6"}
+    )
+    assert isinstance(result, Ok)
+    assert dict(result.value.repo_models) == {
+        "org/be": "qwen/qwen3-coder",
+        "org/fe": "xama,claude-sonnet-4-6",  # vírgula do prefixo de conta preservada
+    }
+
+
+def test_repo_personas_parsed() -> None:
+    result = load_config({**_FULL, "ROBOTO_REPO_PERSONAS": "org/fe:dev frontend sênior;org/be:1"})
+    assert isinstance(result, Ok)
+    assert dict(result.value.repo_personas) == {"org/fe": "dev frontend sênior", "org/be": "1"}
+
+
+def test_repo_models_default_vazio() -> None:
+    result = load_config(_FULL)
+    assert isinstance(result, Ok)
+    assert dict(result.value.repo_models) == {} and dict(result.value.repo_personas) == {}
+
+
 def test_no_github_auth_is_err() -> None:
     env = _pat_env()
     env.pop("GITHUB_API_TOKEN")

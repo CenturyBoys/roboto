@@ -99,6 +99,13 @@ class Config:
     # baseline. "1"/"on" = âncora default; texto = override. REFINE_PERSONA / IMPL_PERSONA.
     refine_persona: str = ""
     impl_persona: str = ""
+    # modelo do MOTOR por-repo (#331 p2): backend e frontend podem usar modelos distintos. Separador
+    # ';' (o id tem vírgula: "xama,claude-sonnet-4-6"). Repo ausente → modelo global do engine.
+    # ROBOTO_REPO_MODELS="org/be:qwen/qwen3-coder;org/fe:xama,claude-sonnet-4-6".
+    repo_models: Mapping[str, str] = field(default_factory=dict)
+    # persona (âncora de papel) do IMPL por-repo (#331 p2). ';' separa (texto pode ter vírgula).
+    # ROBOTO_REPO_PERSONAS="org/fe:você é dev frontend sênior;org/be:1".
+    repo_personas: Mapping[str, str] = field(default_factory=dict)
 
 
 _REQUIRED = (
@@ -132,6 +139,8 @@ SETTABLE_KEYS: tuple[str, ...] = (
     "ROBOTO_CHAT_ID",
     "ROBOTO_BASE_BRANCH",
     "ROBOTO_REPO_BASES",  # base POR-REPO (#331): "org/be:main,org/fe:develop"
+    "ROBOTO_REPO_MODELS",  # modelo do motor POR-REPO (#331 p2); ';' separa
+    "ROBOTO_REPO_PERSONAS",  # persona do impl POR-REPO (#331 p2); ';' separa
     "ROBOTO_TRIGGER_LABEL",
     "ROBOTO_BOT_LOGIN",
     "ROBOTO_CODE_INTEL",
@@ -184,20 +193,26 @@ def _allowlist(raw: str) -> frozenset[str]:
     return frozenset(p.strip() for p in raw.split(",") if p.strip())
 
 
-def _parse_repo_bases(raw: str) -> dict[str, str]:
-    """Parseia ``org/be:main,org/fe:develop`` → ``{'org/be':'main','org/fe':'develop'}`` (#331).
-    Entradas malformadas (sem ``:`` ou com repo/base vazio) são ignoradas. ``repo`` é ``owner/name``
-    (pode ter ``/``) → split no ÚLTIMO ``:`` com rsplit, p/ não quebrar o nome."""
+def _parse_repo_map(raw: str, sep: str = ",") -> dict[str, str]:
+    """Parseia ``repo:valor`` separados por ``sep`` → ``{repo: valor}`` (#331). ``repo`` é
+    ``owner/name`` (tem ``/`` mas NÃO ``:``) → split no PRIMEIRO ``:``. Entradas sem ``:`` ou com
+    repo/valor vazio são ignoradas. ``sep=';'`` p/ valores que contêm vírgula (ex.: id de modelo
+    ``xama,claude-sonnet-4-6``); ``sep=','`` p/ valores simples (branch)."""
     out: dict[str, str] = {}
-    for item in raw.split(","):
+    for item in raw.split(sep):
         item = item.strip()
         if ":" not in item:
             continue
-        repo, base = item.rsplit(":", 1)
-        repo, base = repo.strip(), base.strip()
-        if repo and base:
-            out[repo] = base
+        repo, val = item.split(":", 1)
+        repo, val = repo.strip(), val.strip()
+        if repo and val:
+            out[repo] = val
     return out
+
+
+def _parse_repo_bases(raw: str) -> dict[str, str]:
+    """Base por-repo (#331): ``org/be:main,org/fe:develop`` (valor simples → separador vírgula)."""
+    return _parse_repo_map(raw, ",")
 
 
 def load_config(env: Mapping[str, str]) -> Result[Config, Error]:
@@ -266,6 +281,8 @@ def load_config(env: Mapping[str, str]) -> Result[Config, Error]:
             chat_id=env.get("ROBOTO_CHAT_ID", ""),
             base_branch=env.get("ROBOTO_BASE_BRANCH", "main"),
             repo_bases=_parse_repo_bases(env.get("ROBOTO_REPO_BASES", "")),
+            repo_models=_parse_repo_map(env.get("ROBOTO_REPO_MODELS", ""), ";"),
+            repo_personas=_parse_repo_map(env.get("ROBOTO_REPO_PERSONAS", ""), ";"),
             trigger_label=env.get("ROBOTO_TRIGGER_LABEL", "roboto"),
             bot_login=env.get("ROBOTO_BOT_LOGIN", ""),
             code_intel=env.get("ROBOTO_CODE_INTEL", "1") not in ("0", "false", "no"),
