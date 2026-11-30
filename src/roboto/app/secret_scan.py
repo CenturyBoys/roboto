@@ -70,6 +70,24 @@ def _shannon_bits_per_char(s: str) -> float:
     return -sum((c / n) * math.log2(c / n) for c in counts.values())
 
 
+# valores que SÃO placeholder (não segredo): a entropia alta deles dava falso-positivo e travava o
+# PR (run #38: `FIREBASE_API_KEY_PLACEHOLDER`). Só estreita a heurística FUZZY (KEYED+entropia); os
+# formatos canônicos (_PATTERNS: sk-ant/ghp_/AKIA…) seguem valendo — um segredo REAL não diz
+# "PLACEHOLDER" nem tem cara de constante SCREAMING_SNAKE.
+_PLACEHOLDER_WORD = re.compile(
+    r"(?i)placeholder|example|sample|dummy|changeme|redacted|your[_-]?|fake|xxxx|todo|<[^>]+>"
+)
+# identificador em SCREAMING_SNAKE_CASE (palavras MAIÚSCULAS unidas por `_`): é NOME de constante/
+# env-var, nunca um segredo aleatório (base32/base64/sk- não têm essa forma).
+_SCREAMING_SNAKE = re.compile(r"[A-Z][A-Z0-9]*(?:_[A-Z0-9]+)+$")
+
+
+def _looks_like_placeholder(value: str) -> bool:
+    """O valor é obviamente um placeholder (não um segredo)? Narrow p/ cortar o FP sem abrir brecha:
+    um segredo real não contém 'PLACEHOLDER'/'EXAMPLE'/… nem tem cara de SCREAMING_SNAKE_CASE."""
+    return bool(_PLACEHOLDER_WORD.search(value) or _SCREAMING_SNAKE.fullmatch(value))
+
+
 @dataclass(frozen=True)
 class SecretFinding:
     """Uma credencial encontrada no diff. `redacted` nunca expõe o segredo inteiro."""
@@ -117,7 +135,11 @@ def scan_diff(diff: str) -> list[SecretFinding]:
         if in_test:
             continue
         am = _ASSIGN.search(added)
-        if am and _shannon_bits_per_char(am.group(1)) >= _ENTROPY_MIN:
+        if (
+            am
+            and _shannon_bits_per_char(am.group(1)) >= _ENTROPY_MIN
+            and not _looks_like_placeholder(am.group(1))  # placeholder ≠ segredo (corta o FP #38)
+        ):
             redacted = _redact(am.group(1))
             key = ("segredo atribuído (heurística)", redacted)
             if key not in seen:

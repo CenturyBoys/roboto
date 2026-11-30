@@ -92,6 +92,25 @@ def test_entropy_ignores_non_secret_key() -> None:
     assert scan_diff('+commit_sha = "xQ7v2Lp9Rz4Wk1Nf8Ht3Bc6"\n') == []
 
 
+# --- guard de PLACEHOLDER na heurística fuzzy (FP do run #38: FIREBASE_API_KEY_PLACEHOLDER) ------
+
+def test_entropy_ignores_screaming_snake_placeholder_run38() -> None:
+    # o caso REAL que travou o run #38: placeholder em SCREAMING_SNAKE com entropia alta.
+    assert scan_diff('+apiKey = "FIREBASE_API_KEY_PLACEHOLDER"\n') == []
+
+
+def test_entropy_ignores_placeholder_words() -> None:
+    assert scan_diff('+api_key = "YOUR_SECRET_KEY_HERE_EXAMPLE"\n') == []
+    assert scan_diff('+token = "replace-with-your-real-token"\n') == []  # "your-"
+    assert scan_diff('+secret = "<your-client-secret-here>"\n') == []  # <...>
+
+
+def test_entropy_still_flags_real_random_secret_not_placeholder() -> None:
+    # REGRESSÃO: o guard não pode cegar a heurística — valor aleatório real segue bloqueando.
+    findings = scan_diff('+api_key = "sj3Kd9vQzR2mWpL7xN4bHc8t"\n')
+    assert any("heurística" in f.pattern for f in findings)
+
+
 # --- contexto de arquivo: heurística de entropia não roda em teste/fixture (FP do run #56) ---
 
 @pytest.mark.parametrize(
