@@ -427,9 +427,13 @@ async def _run_daemon(config: Config, store: Store) -> None:
         _epic_budget = float(os.environ.get("ROBOTO_EPIC_BUDGET_USD", "0") or "0")
 
         async def _run_driver() -> None:
+            # lê a autonomia POR-TICK do os.environ (o switch ao vivo via /autonomy a atualiza) —
+            # senão o nível ficava preso no valor do boot e ligar `free` no cockpit não valia p/ o
+            # driver (igual ao gate de refino em _run_refine, que já relê por-tick).
+            _autonomy_now = os.environ.get("ROBOTO_AUTONOMY", "free")
             await process_driver_tick(
                 store, adapters.github, tenant=config.tenant, repos=poll_repos, now=_now,
-                budget_usd=_epic_budget, wip_limit=config.wip_limit, autonomy=_autonomy,
+                budget_usd=_epic_budget, wip_limit=config.wip_limit, autonomy=_autonomy_now,
             )
 
         async def _run_graph_doctor() -> None:
@@ -514,11 +518,14 @@ async def main() -> int:
                 print(f"modo setup: {loaded.error.message}")
                 await _run_setup(store, bootstrap)
                 continue  # config salva pela tela -> recarrega e reavalia
-            # config vive no banco (trilha O): aplica no os.environ as chaves que os LAÇOS leem de
-            # lá (ex.: ROBOTO_AUTONOMY no driver/refino) — senão o valor salvo não vale no restart.
-            for env_key in ("ROBOTO_AUTONOMY",):
-                if stored.get(env_key):
-                    os.environ[env_key] = stored[env_key]
+            # config vive no banco (trilha O): aplica no os.environ TODAS as chaves salvas — vários
+            # laços leem direto de lá (ROBOTO_ENGINE_MODEL/STRONG_MODEL no pr_cycle/runtime,
+            # ROBOTO_AUTONOMY no driver/refino, ROBOTO_FORTE_* etc). Sem isso o `os.environ.get(...)`
+            # caía no DEFAULT e o prefixo da conta de assinatura (ex.: `xama,`) NUNCA chegava no
+            # engine → sem auth. `stored` são só SETTABLE_KEYS (nenhuma bootstrap), então é seguro.
+            for env_key, env_val in stored.items():
+                if env_val:
+                    os.environ[env_key] = env_val
             await _run_daemon(loaded.value, store)
             return 0
     finally:

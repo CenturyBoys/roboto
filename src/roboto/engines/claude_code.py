@@ -105,16 +105,20 @@ class ClaudeCodeEngine:
         """Troca o registro de contas de motor EM MEMÓRIA (ao salvar/logar conta pela UI)."""
         self._accounts = dict(accounts)
 
-    def _resolve_auth(self, model_ref: str) -> tuple[str | None, dict[str, str] | None]:
+    def _resolve_auth(self, model_ref: str) -> tuple[str | None, dict[str, str]]:
         """Modelo efetivo + env por-chamada para autenticar o run (puro, testável sem SDK).
 
-        Sem interceptação (ccr/legado) → (model_ref ou None, None): nada muda. Com uma conta
+        Sem interceptação (ccr/legado) → (model_ref ou None, {}): herda o ambiente. Com uma conta
         Anthropic → modelo "pelado" + env mesclado: como ``ClaudeAgentOptions.env`` só SOBREPÕE o
         ambiente herdado (não deleta), as vars a remover vão como string vazia (neutraliza a
-        precedência de ANTHROPIC_API_KEY sobre o token de assinatura)."""
+        precedência de ANTHROPIC_API_KEY sobre o token de assinatura).
+
+        Devolve SEMPRE um dict (nunca None): o claude-agent-sdk ≥0.2.189 faz `{**options.env}` ao
+        montar o subprocesso — `env=None` estoura `'NoneType' object is not a mapping`. `{}` herda o
+        ambiente igual (o SDK já mescla com `os.environ`), sem o crash."""
         auth = resolve_engine_auth(model_ref, self._accounts)
         if not auth.env_set and not auth.env_unset:
-            return (auth.model or None), None
+            return (auth.model or None), {}
         env: dict[str, str] = {**auth.env_set, **{key: "" for key in auth.env_unset}}
         return (auth.model or None), env
 
@@ -169,7 +173,8 @@ class ClaudeCodeEngine:
                 # "pelado" quando a conta faz bypass do ccr (ver _resolve_auth).
                 model=engine_model,
                 # env por-chamada (trilha O): auth de assinatura/API direta sem mutar o processo;
-                # None = ambiente herdado (ccr), preservando o caminho legado.
+                # `{}` = ambiente herdado (ccr), caminho legado (nunca None — o SDK ≥0.2.189 faz
+                # `{**env}` e estoura em None).
                 env=engine_env,
                 mcp_servers=self._mcp_servers,  # code-intel (navegação semântica, F)
                 max_turns=self._max_turns or None,

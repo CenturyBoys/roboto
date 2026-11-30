@@ -86,10 +86,11 @@ def test_engine_resolve_auth_legado_nao_mexe_no_env() -> None:
     engine = ClaudeCodeEngine(model="qwen/qwen3-coder", accounts=_accounts())
     model, env = engine._resolve_auth("qwen/qwen3-coder")
     assert model == "qwen/qwen3-coder"
-    assert env is None  # None = ambiente herdado (ccr), caminho legado intacto
+    # {} (não None): herda o ambiente (ccr) IGUAL, mas sem o crash do SDK ≥0.2.189 em `{**None}`.
+    assert env == {}
 
 
 def test_engine_sem_contas_e_passthrough() -> None:
     engine = ClaudeCodeEngine(model="max,claude")  # sem accounts configuradas
     model, env = engine._resolve_auth("max,claude")
-    assert model == "max,claude" and env is None
+    assert model == "max,claude" and env == {}

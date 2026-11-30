@@ -20,7 +20,13 @@ services:
       retries: 5
 
   app:
-    build: .
+    build:
+      context: .
+      # motor de código local (impl): Node + CLI Claude Code + claude-agent-sdk + aider. Default 0
+      # (imagem enxuta); rode o impl localmente com `WITH_ENGINE=1 docker compose up -d --build`.
+      # Evita um `up --build` sem flag rebuildar a imagem SEM o motor por cima da que o tinha.
+      args:
+        WITH_ENGINE: ${WITH_ENGINE:-0}
     command: ["python", "-m", "roboto"]   # daemon: ASGI (cockpit + webhook) + laços
     depends_on:
       db:
