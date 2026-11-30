@@ -520,7 +520,7 @@ async def main() -> int:
                 continue  # config salva pela tela -> recarrega e reavalia
             # config vive no banco (trilha O): aplica no os.environ TODAS as chaves salvas — vários
             # laços leem direto de lá (ROBOTO_ENGINE_MODEL/STRONG_MODEL no pr_cycle/runtime,
-            # ROBOTO_AUTONOMY no driver/refino, ROBOTO_FORTE_* etc). Sem isso o `os.environ.get(...)`
+            # ROBOTO_AUTONOMY no driver/refino, ROBOTO_FORTE_* etc). Sem isso o `os.environ.get()`
             # caía no DEFAULT e o prefixo da conta de assinatura (ex.: `xama,`) NUNCA chegava no
             # engine → sem auth. `stored` são só SETTABLE_KEYS (nenhuma bootstrap), então é seguro.
             for env_key, env_val in stored.items():

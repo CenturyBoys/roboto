@@ -47,7 +47,12 @@ from roboto.app.engine_loop import guarded_events
 from roboto.app.git_ops import GitError
 from roboto.app.i18n_assist import apply_i18n_stubs
 from roboto.app.jev_guard import assess as assess_risk
-from roboto.app.manager import MakeManager, manager_prompt, run_manager
+from roboto.app.manager import (
+    MakeManager,
+    manager_prompt,
+    manager_takeover_prompt,
+    run_manager,
+)
 from roboto.app.memory import recall_block
 from roboto.app.policy import Policy
 from roboto.app.provider_errors import classify_provider_error
@@ -1078,6 +1083,84 @@ async def run_pr_cycle(
     return await correction_cycle(implement=implement, review=review, max_attempts=max_attempts)
 
 
+async def manager_rescue_to_pr(
+    make_manager: MakeManager,
+    *,
+    github: GithubPrOps,
+    git: GitOps,
+    store: Store,
+    run: Run,
+    workdir: str,
+    base: str,
+    failure: str,
+    now: datetime,
+) -> bool:
+    """Escada worker→gerente→humano na FALHA DE IMPLEMENTAÇÃO (não só CI-vermelho, #322).
+
+    O worker travou/falhou ANTES de abrir um PR. O GERENTE (motor forte, agêntico) ASSUME a task no
+    workdir; se produzir mudança, o harness commita, empurra e abre/reaproveita o PR (fica p/ o
+    merge humano). Sem mudança → escala pro humano (não abre PR vazio). ONE-SHOT: o chamador roda
+    isto no tick da falha e NÃO re-enfileira — se o gerente também não resolve, vira FAILED.
+    Determinismo-primeiro: o harness decide QUANDO (worker esgotou) e commita/abre o PR; o gerente
+    só IMPLEMENTA. True se abriu/reaproveitou PR (run → VERIFYING), False se não (→ FAILED)."""
+    branch = f"roboto/run-{run.id}"
+    issue_title, issue_body = run.issue_id, ""
+    if run.issue_id.isdigit():
+        got = await github.get_issue(run.repo, int(run.issue_id))
+        if isinstance(got, Ok):
+            issue_title, issue_body = got.value
+    await store.append_session_event(
+        run.tenant, run.id, "message", now,
+        text="🧑‍💼 worker falhou antes do PR — gerente (forte) assumindo a implementação…",
+    )
+    await run_manager(
+        make_manager, tenant=run.tenant, repo=run.repo, workdir=workdir,
+        prompt=manager_takeover_prompt(issue_title, issue_body, failure),
+    )
+    await autoformat(workdir)
+    try:
+        await git.commit_all(f"{issue_title} (gerente)")
+    except GitError:
+        pass
+    changed = await git.changed_files(base)  # type: ignore[attr-defined]
+    if not changed:  # gerente não produziu mudança → humano (não abre PR vazio)
+        await store.append_session_event(
+            run.tenant, run.id, "message", now,
+            text="🚩 gerente também não produziu mudança — precisa de humano (PR não sai).",
+        )
+        return False
+    await git.push(branch)
+    existing = await github.find_open_pr(run.repo, branch)
+    if isinstance(existing, Ok) and existing.value is not None:
+        number = existing.value
+    else:
+        body = f"Implementado pelo GERENTE (escada worker→gerente) para a issue #{run.issue_id}."
+        opened = await github.open_pr(
+            run.repo, title=issue_title, body=body, head=branch, base=base
+        )
+        if isinstance(opened, Err):
+            await store.append_session_event(
+                run.tenant, run.id, "message", now,
+                text=f"🚩 gerente implementou mas o open_pr falhou: {opened.error} — humano.",
+            )
+            return False
+        number = opened.value.number
+    await store.append_session_event(
+        run.tenant, run.id, "message", now,
+        text=f"✅ gerente assumiu, implementou e abriu o PR #{number} (escada worker→gerente) — "
+             "falta o merge humano.",
+    )
+    if run.origin_chat_id:
+        await store.enqueue_effect(
+            run.tenant, run.id, "telegram_notify",
+            {"chat_id": run.origin_chat_id,
+             "text": f"✅ #{run.issue_id}: o gerente assumiu e abriu o PR #{number}. "
+                     "Falta o merge humano."},
+            f"mgr-rescue:{run.id}", now,
+        )
+    return True
+
+
 async def process_pr_run_tick(
     engine: CodingEngine,
     gateway: ModelGateway,
@@ -1255,6 +1338,27 @@ async def process_pr_run_tick(
             )
             await store.append_session_event(run.tenant, run.id, "message", moment, text=txt)
             return
+        # ESCADA worker→gerente→humano na FALHA (não só CI-vermelho, #322): as re-tentativas
+        # determinísticas esgotaram. ANTES de virar FAILED p/ o humano, o GERENTE (forte) ASSUME a
+        # task e tenta levar até o PR. Gatilho SEGURO: pula transitório-de-provedor (gerente não
+        # conserta cota), secret-leak (nunca empurrar após vazar) e o caso CI-vermelho que JÁ usou
+        # o gerente (o `detalhe` menciona "gerente"). ONE-SHOT (não re-enfileira) → sem loop.
+        _ja_usou_gerente = "gerente" in detalhe.lower()
+        if (
+            make_manager is not None and categoria != "provedor"
+            and not isinstance(exc, SecretLeakError) and not _ja_usou_gerente
+        ):
+            try:
+                rescued = await manager_rescue_to_pr(
+                    make_manager, github=github, git=git_factory(workdir), store=store,
+                    run=run, workdir=workdir, base=base, failure=detalhe, now=moment,
+                )
+            except Exception:  # noqa: BLE001 — resgate best-effort; falha → terminal p/ humano
+                _log.exception("manager rescue run #%s falhou", run.id)
+                rescued = False
+            if rescued:
+                await store.set_state(run.id, RunState.VERIFYING, moment)
+                return
         await store.set_state(run.id, RunState.FAILED, moment)
         op = classify_provider_error(str(exc))  # billing/cota do provider → msg clara, não bug
         await store.append_session_event(
