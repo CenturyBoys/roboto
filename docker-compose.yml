@@ -40,6 +40,11 @@ services:
       DATABASE_URL: postgresql://roboto:dev-only-change-me@db:5432/roboto
       CONSOLE_TOKEN: ${CONSOLE_TOKEN:-dev-console-token}   # habilita o cockpit (bearer do console)
       # TTYD_BASE: URL do terminal web (ttyd+tmux) p/ o botão "Terminal"; vazio = botão desabilitado
+    volumes:
+      # /work PERSISTENTE (volume nomeado): o clone dos repos-alvo + os worktrees por-run vivem aqui.
+      # SEM isto, recriar o container (todo rebuild) APAGAVA trabalho em andamento — branch local não
+      # pushada some, run vira zumbi. Com o volume, trabalho sobrevive a restart/rebuild.
+      - work:/work
     ports:
       # porta dedicada do projeto no HOST = 8088 (8080/8090 são de outros serviços); container é 8080.
       # configurável: COCKPIT_PORT=9000 docker compose up  ->  http://localhost:9000
@@ -55,3 +60,4 @@ services:
 
 volumes:
   pgdata:
+  work:   # /work persistente (clone + worktrees) — sobrevive a restart/rebuild (ver app.volumes)
