@@ -355,6 +355,7 @@ async def _run_daemon(config: Config, store: Store) -> None:
                 hub=hub if _approval_on else None,  # gate por ação (#271)
                 approval_policy=_approval_policy,
                 make_manager=make_manager,  # escada worker→gerente→humano (fatia 1, #322)
+                github_token=config.github.api_token,  # worktree isolado por-run (anti-contenção)
             )
 
         async def _run_scope() -> None:

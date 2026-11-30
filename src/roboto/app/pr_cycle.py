@@ -80,6 +80,7 @@ from roboto.app.task_class import TaskType, classificar_task
 from roboto.app.tiering import precisa_forte
 from roboto.app.transient import is_transient
 from roboto.app.verify import VerifyResult, arquivos_ts, secao_verify, verificar
+from roboto.app.workspace import ensure_run_worktree, remove_run_worktree
 from roboto.engines.port import CodingEngine, EngineEventKind, RunSpec
 from roboto.github.app import IssueRef
 from roboto.llm.decide import Decider
@@ -1181,6 +1182,7 @@ async def process_pr_run_tick(
     hub: SessionHub | None = None,  # gate por ação (#271): sessão viva p/ o callback aguardar
     approval_policy: Policy | None = None,  # policy de 2 eixos; None = sem gate (fluxo autônomo)
     make_manager: MakeManager | None = None,  # escada worker→gerente→humano (fatia 1, #322)
+    github_token: str = "",  # setado → run em git worktree ISOLADO (anti-contenção); "" = legado
 ) -> None:
     """Pega o próximo run da fila e roda o ciclo. Aprovado -> VERIFYING; desistiu -> FAILED.
 
@@ -1283,7 +1285,24 @@ async def process_pr_run_tick(
                 await store.set_state(run.id, RunState.WAITING, moment)
                 return
 
-    workdir = f"{workdir_root}/{run.repo}"
+    # ISOLAMENTO por-run (anti-contenção): com token, cada run roda num git worktree próprio —
+    # runs de issues diferentes não se atropelam mais no clone único. Sem token = legado (clone
+    # compartilhado + reset_to_base). Erro ao preparar o worktree → FAILED (não roda errado).
+    _wt_isolated = bool(github_token)
+    if _wt_isolated:
+        _wt = await ensure_run_worktree(
+            run.repo, run.id, base=base, token=github_token, workdir_root=workdir_root
+        )
+        if isinstance(_wt, Err):
+            await store.set_state(run.id, RunState.FAILED, moment)
+            await store.append_session_event(
+                run.tenant, run.id, "message", moment,
+                text=f"⚠️ não preparei o workspace isolado: {_wt.error.message}",
+            )
+            return
+        workdir = _wt.value
+    else:
+        workdir = f"{workdir_root}/{run.repo}"
     # override humano do secret-scan (B): operador liberou este run (FP) → ciclo não aborta no scan
     secret_ok = await store.is_secret_allowed(run.id)
     # gate por ação (#271, opt-in): com hub+policy, cada ação do motor passa pelo gate humano
@@ -1370,6 +1389,8 @@ async def process_pr_run_tick(
         if gate_hub is not None and set_approval is not None:
             set_approval(None)  # limpa o gate do motor compartilhado após o run (#271)
             gate_hub.close(run.id)
+        if _wt_isolated:  # remove o worktree do run (disco) — o PR já foi empurrado p/ o origin
+            await remove_run_worktree(run.repo, run.id, workdir_root=workdir_root)
     await store.set_state(
         run.id, RunState.VERIFYING if result.approved else RunState.FAILED, moment
     )

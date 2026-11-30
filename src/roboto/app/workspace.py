@@ -74,3 +74,67 @@ async def ensure_repo_cloned(
         ident = await asyncio.create_subprocess_exec("git", "-C", dest, "config", key, value)
         await ident.wait()
     return Ok(dest)
+
+
+def run_worktree_path(repo: str, run_id: int, workdir_root: str = "/work") -> str:
+    """Path do worktree ISOLADO de um run: ``{root}/.worktrees/{repo}/run-{id}``. Fora de
+    ``{root}/{repo}`` (o clone principal) p/ não colidir com ele nem com outros runs."""
+    return f"{workdir_root.rstrip('/')}/.worktrees/{repo}/run-{run_id}"
+
+
+async def _git_rc(cwd: str, *args: str) -> tuple[int, str]:
+    proc = await asyncio.create_subprocess_exec(
+        "git", "-C", cwd, *args,
+        stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.PIPE,
+    )
+    out, err = await proc.communicate()
+    return (proc.returncode or 0), (err.decode(errors="replace") + out.decode(errors="replace"))
+
+
+async def remove_run_worktree(repo: str, run_id: int, *, workdir_root: str = "/work") -> None:
+    """Remove o worktree do run (best-effort) + prune dos metadados. Chamar no fim do tick p/ não
+    acumular worktrees em disco. Idempotente: worktree inexistente é no-op."""
+    main = f"{workdir_root.rstrip('/')}/{repo}"
+    wt = run_worktree_path(repo, run_id, workdir_root)
+    if not await asyncio.to_thread(os.path.isdir, main):
+        return
+    await _git_rc(main, "worktree", "remove", "--force", wt)
+    await _git_rc(main, "worktree", "prune")
+
+
+async def ensure_run_worktree(
+    repo: str,
+    run_id: int,
+    *,
+    base: str,
+    token: str,
+    workdir_root: str = "/work",
+    git_name: str = FLEET_GIT_NAME,
+    git_email: str = FLEET_GIT_EMAIL,
+) -> Result[str, Error]:
+    """Worktree git ISOLADO por run, criado do clone principal, na branch ``roboto/run-{id}`` a
+    partir de ``origin/{base}``. Resolve a CONTENÇÃO: runs de issues diferentes rodam concorrentes
+    e, no clone único compartilhado, se atropelavam (reset_to_base/prepare_branch stompa a árvore →
+    PR contaminado). Cada run na sua árvore, compartilhando os objetos do ``.git``. Idempotente
+    (remove um worktree velho do mesmo id antes de recriar). Erro do git vai com o token oculto."""
+    main = f"{workdir_root.rstrip('/')}/{repo}"
+    if not await asyncio.to_thread(_is_cloned, main):
+        cloned = await ensure_repo_cloned(
+            repo, token=token, workdir_root=workdir_root, git_name=git_name, git_email=git_email
+        )
+        if isinstance(cloned, Err):
+            return cloned
+    wt = run_worktree_path(repo, run_id, workdir_root)
+    await remove_run_worktree(repo, run_id, workdir_root=workdir_root)  # limpa um resto do mesmo id
+    rc, err = await _git_rc(main, "fetch", "origin", base)  # remote já tem o token embutido
+    if rc != 0:
+        return Err(Error("git", f"fetch {base} falhou: {_redact(err, token)[:200]}"))
+    await asyncio.to_thread(_make_parent, wt)
+    rc, err = await _git_rc(
+        main, "worktree", "add", "--force", "-B", f"roboto/run-{run_id}", wt, f"origin/{base}"
+    )
+    if rc != 0:
+        return Err(Error("git", f"worktree add falhou: {_redact(err, token)[:200]}"))
+    for key, value in (("user.name", git_name), ("user.email", git_email)):
+        await _git_rc(wt, "config", key, value)
+    return Ok(wt)
