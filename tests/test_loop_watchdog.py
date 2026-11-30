@@ -4,7 +4,19 @@ from __future__ import annotations
 
 import asyncio
 
+from roboto.app import engine_loop
+from roboto.app.engine_loop import _default_idle_timeout
 from roboto.app.loop_watchdog import LoopWatchdog, should_dump
+
+
+def test_default_idle_timeout_env_sobrepoe_e_fallback(monkeypatch) -> None:  # type: ignore[no-untyped-def]
+    # live-config: ROBOTO_ENGINE_IDLE_TIMEOUT do os.environ vence (aguentar backoff de rate-limit)
+    monkeypatch.setenv("ROBOTO_ENGINE_IDLE_TIMEOUT", "900")
+    assert _default_idle_timeout() == 900.0
+    # sem env → cai na constante do módulo (monkeypatchada em teste)
+    monkeypatch.delenv("ROBOTO_ENGINE_IDLE_TIMEOUT", raising=False)
+    monkeypatch.setattr(engine_loop, "ENGINE_IDLE_TIMEOUT", 42.0)
+    assert _default_idle_timeout() == 42.0
 
 
 def test_should_dump_so_quando_travado_e_armado() -> None:

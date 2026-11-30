@@ -141,6 +141,7 @@ SETTABLE_KEYS: tuple[str, ...] = (
     "ROBOTO_REPO_BASES",  # base POR-REPO (#331): "org/be:main,org/fe:develop"
     "ROBOTO_REPO_MODELS",  # modelo do motor POR-REPO (#331 p2); ';' separa
     "ROBOTO_REPO_PERSONAS",  # persona do impl POR-REPO (#331 p2); ';' separa
+    "ROBOTO_ENGINE_IDLE_TIMEOUT",  # segundos sem evento → stall (subir p/ aguentar backoff)
     "ROBOTO_TRIGGER_LABEL",
     "ROBOTO_BOT_LOGIN",
     "ROBOTO_CODE_INTEL",
