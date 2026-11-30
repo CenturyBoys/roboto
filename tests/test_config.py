@@ -77,6 +77,26 @@ def test_repos_list_parsed() -> None:
     assert result.value.repos == frozenset({"acme/app", "acme/api", "acme/web"})
 
 
+def test_repo_bases_default_vazio() -> None:
+    result = load_config(_FULL)
+    assert isinstance(result, Ok)
+    assert dict(result.value.repo_bases) == {}  # sem ROBOTO_REPO_BASES → mapa vazio (usa global)
+
+
+def test_repo_bases_parsed_por_repo() -> None:
+    # #331: backend→main, frontend→develop; o repo tem "/" → split no ÚLTIMO ":".
+    result = load_config({**_FULL, "ROBOTO_REPO_BASES": "org/backend:main, org/frontend:develop"})
+    assert isinstance(result, Ok)
+    assert dict(result.value.repo_bases) == {"org/backend": "main", "org/frontend": "develop"}
+
+
+def test_repo_bases_ignora_malformado() -> None:
+    from roboto.config import _parse_repo_bases
+
+    # sem ":", repo/base vazios → ignorados; entrada boa no meio sobrevive
+    assert _parse_repo_bases("lixo, org/a:, :develop, org/b:stable") == {"org/b": "stable"}
+
+
 def test_no_github_auth_is_err() -> None:
     env = _pat_env()
     env.pop("GITHUB_API_TOKEN")

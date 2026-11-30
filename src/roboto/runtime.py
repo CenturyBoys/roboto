@@ -356,6 +356,7 @@ async def _run_daemon(config: Config, store: Store) -> None:
                 approval_policy=_approval_policy,
                 make_manager=make_manager,  # escada worker→gerente→humano (fatia 1, #322)
                 github_token=config.github.api_token,  # worktree isolado por-run (anti-contenção)
+                repo_bases=config.repo_bases,  # base POR-REPO (#331)
             )
 
         async def _run_scope() -> None:
@@ -378,6 +379,7 @@ async def _run_daemon(config: Config, store: Store) -> None:
                 impl_engine, adapters.gateway, adapters.github, store,
                 tenant=config.tenant, workdir_root="/work", reviewer="review",
                 git_factory=lambda ws: SubprocessGit(ws), now=_now, base=config.base_branch,
+                repo_bases=config.repo_bases,  # base POR-REPO (#331)
             )
 
         async def _run_revert() -> None:
@@ -388,6 +390,7 @@ async def _run_daemon(config: Config, store: Store) -> None:
                 adapters.github, store,
                 tenant=config.tenant, workdir_root="/work",
                 git_factory=lambda ws: SubprocessGit(ws), now=_now, base=config.base_branch,
+                repo_bases=config.repo_bases,  # base POR-REPO (#331)
             )
 
         # gatilho por POLLING (#166): sem webhook, o daemon detecta PR estabilizado (debounce) e

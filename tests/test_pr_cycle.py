@@ -661,6 +661,36 @@ async def test_process_pr_run_tick_fails_and_warns_on_secret_leak() -> None:
     assert any("secret-scan" in e.text for e in events)  # avisou no feed
 
 
+async def test_process_pr_run_tick_usa_base_por_repo() -> None:
+    # #331: com repo_bases, o run resolve a base pelo seu repo (acme/app → develop), não a global.
+    store = InMemoryStore()
+    await _run(store)  # run de acme/app (ver _run)
+    engine = StubEngine([EngineEvent(EngineEventKind.FINISHED)])
+    git, github = _FakeGit(), _FakeGithub()
+    await process_pr_run_tick(
+        engine, _SeqGateway([""]), github, store,  # type: ignore[arg-type]
+        tenant="acme", workdir_root="/work", reviewer="review",
+        git_factory=lambda ws: git, now=lambda: _T0,
+        base="main", repo_bases={"acme/app": "develop"},
+    )
+    assert git.reset_bases == ["develop"]  # limpou p/ a base POR-REPO, não a global "main"
+
+
+async def test_process_pr_run_tick_base_global_quando_repo_fora_do_mapa() -> None:
+    # repo ausente no mapa → cai na base global (backward-compat).
+    store = InMemoryStore()
+    await _run(store)
+    engine = StubEngine([EngineEvent(EngineEventKind.FINISHED)])
+    git, github = _FakeGit(), _FakeGithub()
+    await process_pr_run_tick(
+        engine, _SeqGateway([""]), github, store,  # type: ignore[arg-type]
+        tenant="acme", workdir_root="/work", reviewer="review",
+        git_factory=lambda ws: git, now=lambda: _T0,
+        base="main", repo_bases={"org/outro": "develop"},
+    )
+    assert git.reset_bases == ["main"]  # acme/app não está no mapa → global
+
+
 async def test_tick_sem_aprovacao_registra_motivo_no_feed() -> None:
     # review reprova em TODAS as tentativas → FAILED. O motivo tem de aparecer no FEED (console),
     # não só no Telegram — senão o run vira `failed` com a última msg do implement (ex.: o aviso

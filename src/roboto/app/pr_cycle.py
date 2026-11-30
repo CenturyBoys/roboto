@@ -13,7 +13,7 @@ import logging
 import os
 import re
 import socket
-from collections.abc import Callable
+from collections.abc import Callable, Mapping
 from datetime import datetime
 from typing import Protocol
 
@@ -1174,6 +1174,7 @@ async def process_pr_run_tick(
     git_factory: Callable[[str], GitOps],
     now: Callable[[], datetime],
     base: str = "main",
+    repo_bases: Mapping[str, str] | None = None,  # base POR-REPO (#331); run.repo ausente → `base`
     lease_seconds: int = 3600,  # ciclo é longo; lease generoso p/ o sweeper não reclamar no meio
     wip_limit: int = 0,  # backpressure (J): cap de runs ativos por tenant; 0 = sem limite
     self_assign_login: str = "",  # #150: login do fleet p/ self-assign; "" = não atribui
@@ -1195,6 +1196,7 @@ async def process_pr_run_tick(
     )
     if run is None:
         return
+    base = (repo_bases or {}).get(run.repo, base)  # base POR-REPO (#331): resolve pelo repo do run
 
     # #150: o fleet "levanta a mão" — self-assign da issue ao assumir (best-effort, não derruba).
     if self_assign_login and run.issue_id.isdigit():
@@ -1451,6 +1453,7 @@ async def process_correct_tick(
     git_factory: Callable[[str], GitOps],
     now: Callable[[], datetime],
     base: str = "main",
+    repo_bases: Mapping[str, str] | None = None,  # base POR-REPO (#331)
     lease_seconds: int = 3600,
 ) -> None:
     """B — corrige um PR JÁ ABERTO conforme o review, no PRÓPRIO branch do PR. `run.issue_id`
@@ -1461,6 +1464,7 @@ async def process_correct_tick(
     run = await store.claim_next_queued(tenant, moment, lease_seconds, agent="correct")
     if run is None:
         return
+    base = (repo_bases or {}).get(run.repo, base)  # base POR-REPO (#331)
     if not run.issue_id.isdigit():
         await store.set_state(run.id, RunState.FAILED, moment)
         return

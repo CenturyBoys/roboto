@@ -9,7 +9,7 @@ código; aqui só lemos e validamos. Carregamento retorna `Result` (D1): faltou 
 from __future__ import annotations
 
 from collections.abc import Mapping
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 
 from roboto.llm.providers import ProviderAccount, accounts_from_json
 from roboto.orchestrator.model import Error
@@ -61,6 +61,9 @@ class Config:
     engine: str = ""  # ROBOTO_ENGINE: ""=sem motor | stub | claude_code (D22/PoC N3)
     chat_id: str = ""  # chat padrão p/ perguntas do motor (ROBOTO_CHAT_ID)
     base_branch: str = "main"  # branch base dos PRs (ROBOTO_BASE_BRANCH; jo-ken-po usa develop)
+    # base POR-REPO (#331). ROBOTO_REPO_BASES="org/be:main,org/fe:develop" (backend≠frontend)
+    # Repo ausente no mapa cai no base_branch global. Resolve por run.repo nos laços de PR.
+    repo_bases: Mapping[str, str] = field(default_factory=dict)
     trigger_label: str = "roboto"  # opt-in por label (ROBOTO_TRIGGER_LABEL); vazio = reage a tudo
     bot_login: str = ""  # opt-in por assignee (ROBOTO_BOT_LOGIN)
     code_intel: bool = True  # liga o MCP code-intel (ide_cc) no motor — economia de token (F)
@@ -128,6 +131,7 @@ SETTABLE_KEYS: tuple[str, ...] = (
     "ROBOTO_ENGINE",
     "ROBOTO_CHAT_ID",
     "ROBOTO_BASE_BRANCH",
+    "ROBOTO_REPO_BASES",  # base POR-REPO (#331): "org/be:main,org/fe:develop"
     "ROBOTO_TRIGGER_LABEL",
     "ROBOTO_BOT_LOGIN",
     "ROBOTO_CODE_INTEL",
@@ -178,6 +182,22 @@ def settable_from_env(env: Mapping[str, str]) -> dict[str, str]:
 
 def _allowlist(raw: str) -> frozenset[str]:
     return frozenset(p.strip() for p in raw.split(",") if p.strip())
+
+
+def _parse_repo_bases(raw: str) -> dict[str, str]:
+    """Parseia ``org/be:main,org/fe:develop`` → ``{'org/be':'main','org/fe':'develop'}`` (#331).
+    Entradas malformadas (sem ``:`` ou com repo/base vazio) são ignoradas. ``repo`` é ``owner/name``
+    (pode ter ``/``) → split no ÚLTIMO ``:`` com rsplit, p/ não quebrar o nome."""
+    out: dict[str, str] = {}
+    for item in raw.split(","):
+        item = item.strip()
+        if ":" not in item:
+            continue
+        repo, base = item.rsplit(":", 1)
+        repo, base = repo.strip(), base.strip()
+        if repo and base:
+            out[repo] = base
+    return out
 
 
 def load_config(env: Mapping[str, str]) -> Result[Config, Error]:
@@ -245,6 +265,7 @@ def load_config(env: Mapping[str, str]) -> Result[Config, Error]:
             engine=env.get("ROBOTO_ENGINE", ""),
             chat_id=env.get("ROBOTO_CHAT_ID", ""),
             base_branch=env.get("ROBOTO_BASE_BRANCH", "main"),
+            repo_bases=_parse_repo_bases(env.get("ROBOTO_REPO_BASES", "")),
             trigger_label=env.get("ROBOTO_TRIGGER_LABEL", "roboto"),
             bot_login=env.get("ROBOTO_BOT_LOGIN", ""),
             code_intel=env.get("ROBOTO_CODE_INTEL", "1") not in ("0", "false", "no"),

@@ -11,7 +11,7 @@ o processador só lê `get_execution_pr(run.id)`.
 
 from __future__ import annotations
 
-from collections.abc import Callable
+from collections.abc import Callable, Mapping
 from datetime import datetime
 
 from roboto.app.pr_cycle import GithubPrOps, GitOps
@@ -29,6 +29,7 @@ async def process_revert_tick(
     git_factory: Callable[[str], GitOps],
     now: Callable[[], datetime],
     base: str = "main",
+    repo_bases: Mapping[str, str] | None = None,  # base POR-REPO (#331)
     lease_seconds: int = 1800,
 ) -> None:
     """Pega o próximo run `revert` e reverte o PR ligado a ele. Sucesso -> DONE; falha -> FAILED."""
@@ -36,6 +37,7 @@ async def process_revert_tick(
     run = await store.claim_next_queued(tenant, moment, lease_seconds, agent="revert")
     if run is None:
         return
+    base = (repo_bases or {}).get(run.repo, base)  # base POR-REPO (#331)
 
     pr = await store.get_execution_pr(run.id)
     if pr is None:
