@@ -66,8 +66,31 @@ import types  # noqa: E402
 
 import pytest  # noqa: E402
 
-from roboto.engines.claude_code import _is_max_turns, _over_token_budget  # noqa: E402
+from roboto.engines.claude_code import (  # noqa: E402
+    _bash_timeout_env,
+    _is_max_turns,
+    _over_token_budget,
+)
 from roboto.engines.port import EngineEventKind  # noqa: E402
+
+
+def test_bash_timeout_env_default_abaixo_do_idle(monkeypatch: pytest.MonkeyPatch) -> None:
+    # anti-stall: o teto por-comando do Bash tem de ficar ABAIXO do watchdog de inatividade (300s)
+    # p/ o CLI matar um comando pendurado ANTES do idle-timeout abortar o turno (e vazar o órfão).
+    monkeypatch.delenv("ROBOTO_BASH_DEFAULT_TIMEOUT_MS", raising=False)
+    monkeypatch.delenv("ROBOTO_BASH_MAX_TIMEOUT_MS", raising=False)
+    env = _bash_timeout_env()
+    assert env["BASH_DEFAULT_TIMEOUT_MS"] == "120000"
+    assert env["BASH_MAX_TIMEOUT_MS"] == "240000"
+    assert int(env["BASH_MAX_TIMEOUT_MS"]) < 300_000  # < ENGINE_IDLE_TIMEOUT default
+
+
+def test_bash_timeout_env_configuravel(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("ROBOTO_BASH_DEFAULT_TIMEOUT_MS", "90000")
+    monkeypatch.setenv("ROBOTO_BASH_MAX_TIMEOUT_MS", "180000")
+    env = _bash_timeout_env()
+    assert env["BASH_DEFAULT_TIMEOUT_MS"] == "90000"
+    assert env["BASH_MAX_TIMEOUT_MS"] == "180000"
 
 
 def test_is_max_turns() -> None:

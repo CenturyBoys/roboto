@@ -45,6 +45,16 @@ async def guarded_events(
             event = await asyncio.wait_for(it.__anext__(), timeout)
         except StopAsyncIteration:
             return
+        except TimeoutError:
+            # watchdog disparou: FECHA o gerador do motor antes de propagar. Sem o aclose(), o
+            # subprocesso do CLI (e o Bash pendurado dentro dele) ficava ÓRFÃO vivo — consumindo
+            # cota/rate-limit e, no pior caso, segurando o repo. aclose() joga GeneratorExit no
+            # `async for message in query(...)` → o SDK encerra o subprocesso. Best-effort.
+            try:
+                await it.aclose()  # type: ignore[attr-defined]
+            except Exception:  # noqa: BLE001 — limpeza best-effort; o FAILED do chamador prevalece
+                pass
+            raise
         yield event
 
 

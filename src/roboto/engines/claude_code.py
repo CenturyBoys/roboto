@@ -13,6 +13,7 @@ tipo evita acoplar à forma exata das classes do SDK.
 from __future__ import annotations
 
 import asyncio
+import os
 from collections.abc import AsyncIterator
 from typing import TYPE_CHECKING
 
@@ -36,6 +37,19 @@ def _is_max_turns(subtype: str, result: str) -> bool:
 def _over_token_budget(tokens_in: int, tokens_out: int, budget: int) -> bool:
     """Estourou o budget de tokens do run? (#242 Fatia 2) — budget<=0 desliga. Pura/testável."""
     return budget > 0 and (tokens_in + tokens_out) > budget
+
+
+def _bash_timeout_env() -> dict[str, str]:
+    """Env que CAPA o tempo de cada Bash tool-call do CLI (anti-stall, determinístico).
+
+    O Claude Code respeita BASH_DEFAULT_TIMEOUT_MS (teto padrão por comando) e BASH_MAX_TIMEOUT_MS
+    (teto máximo que o modelo pode pedir). Mantemos os dois ABAIXO do watchdog de inatividade
+    (ROBOTO_ENGINE_IDLE_TIMEOUT, default 300s): assim o CLI mata um comando pendurado e devolve o
+    erro ao modelo (que se adapta) ANTES do idle-timeout abortar o turno e deixar um subprocesso
+    órfão. Configurável; lido em call-time (vale a troca ao vivo)."""
+    default_ms = os.environ.get("ROBOTO_BASH_DEFAULT_TIMEOUT_MS", "120000") or "120000"
+    max_ms = os.environ.get("ROBOTO_BASH_MAX_TIMEOUT_MS", "240000") or "240000"
+    return {"BASH_DEFAULT_TIMEOUT_MS": default_ms, "BASH_MAX_TIMEOUT_MS": max_ms}
 
 
 class ClaudeCodeEngine:
@@ -154,6 +168,11 @@ class ClaudeCodeEngine:
         # auth por-run (trilha O): o modelo por-run do spec tem precedência sobre o fixo; o prefixo
         # pode apontar p/ uma conta Anthropic (assinatura/API direta) → bypass do ccr via env.
         engine_model, engine_env = self._resolve_auth((self._spec.model or self._model) or "")
+        # guard-rail determinístico de STALL: o CLI respeita BASH_*_TIMEOUT_MS; com o teto ABAIXO do
+        # watchdog de inatividade, um Bash que pendura (dev server / `watch` / espera stdin) é morto
+        # pelo próprio CLI e o controle volta ao modelo — ANTES do idle-timeout matar o turno e
+        # vazar o subprocesso. Prevenir > remediar (não gastar o gerente num processo travado à toa)
+        engine_env = {**_bash_timeout_env(), **engine_env}  # auth vence em conflito (não há)
 
         resume_id = self._spec.resume_session_id or None
         prompt = self._spec.prompt
