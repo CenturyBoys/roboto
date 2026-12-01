@@ -184,7 +184,12 @@ async def ensure_run_worktree(
     # monorepo resolvem p/ o código VELHO (bug do #289). Instalamos aqui: rápido pelo store já
     # populado. Best-effort (se falhar, o CI local pega e a escada do gerente cobre).
     if os.environ.get("ROBOTO_WORKTREE_INSTALL", "1").lower() not in ("0", "off", "false", "no"):
-        erro = await _install_node_deps(wt, token)
-        if erro:
-            print(f"[worktree] install de deps falhou (run {run_id}): {erro}", flush=True)
+        cmd = await asyncio.to_thread(_node_install_cmd, wt)
+        if cmd:
+            print(f"[worktree] run {run_id}: subindo deps ({cmd[0]})…", flush=True)
+            erro = await _install_node_deps(wt, token)
+            print(
+                f"[worktree] run {run_id}: deps {'FALHOU: ' + erro if erro else 'ok ✓'}",
+                flush=True,
+            )
     return Ok(wt)
