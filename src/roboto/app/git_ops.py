@@ -7,6 +7,14 @@ from __future__ import annotations
 
 import asyncio
 
+# filtro de mensagem p/ `filter-branch --msg-filter`: lê a mensagem no stdin e escreve LIMPA no
+# stdout (sem co-autor de IA / rodapé de ferramenta — mesma regra do commit_hygiene). `|| true`
+# cobre a mensagem que ficaria vazia (grep -v retorna 1 quando TODAS as linhas casaram).
+_MSG_STRIP_FILTER = (
+    "grep -viE '^[[:space:]]*co-authored-by:.*(claude|noreply@anthropic\\.com)"
+    "|generated with .*claude|🤖 generated with' || true"
+)
+
 
 class GitError(RuntimeError):
     """Falha de um comando git que NÃO pode ser engolida (ex.: push) — o ciclo precisa saber."""
@@ -93,6 +101,20 @@ class SubprocessGit:
             return str(exc)  # pre-commit VERMELHO na base (pré-existente)
         await self._git("reset", "--hard", "HEAD~1")  # passou → desfaz o commit-probe
         return ""
+
+    async def strip_coauthors(self, base: str) -> None:
+        """GARANTIA do harness (determinística): reescreve os commits de ``origin/base..HEAD``
+        removendo trailers de co-autor de IA / rodapé de ferramenta, ANTES do push. Não depende do
+        ``core.hooksPath`` do alvo (que o repo sobrescreve com `.githooks`) nem do hook (que
+        `--no-verify` burla) — fecha a regra 'sem co-autor'. No-op se não há commit à frente."""
+        ahead = await self._git_out("rev-list", "--count", f"origin/{base}..HEAD")
+        if not ahead.strip().isdigit() or int(ahead.strip()) == 0:
+            return
+        # msg-filter só reescreve a MENSAGEM (não toca a árvore). O aviso de deprecação do
+        # filter-branch vai p/ stderr e o rc é 0 (não quebra o _git_checked).
+        await self._git_checked(
+            "filter-branch", "-f", "--msg-filter", _MSG_STRIP_FILTER, f"origin/{base}..HEAD",
+        )
 
     async def push(self, name: str) -> None:
         # push NÃO pode falhar em silêncio: branch que não sobe vira 422 confuso no open_pr.

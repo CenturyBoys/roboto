@@ -31,6 +31,47 @@ async def test_push_raises_when_remote_missing(tmp_path: Path) -> None:
     assert "push" in str(exc.value)  # mensagem aponta o comando que falhou
 
 
+def _git(cwd: Path, *args: str) -> str:
+    return subprocess.run(
+        ["git", "-C", str(cwd), *args], capture_output=True, text=True, check=False,
+    ).stdout
+
+
+def _repo_with_remote_on_main(tmp_path: Path) -> Path:
+    """Repo com origin (bare) em `main`, 1 commit base pushado. Sync (fora do corpo async)."""
+    bare = tmp_path / "remote.git"
+    subprocess.run(["git", "init", "--bare", "-q", "-b", "main", str(bare)], check=True)
+    repo = tmp_path / "repo"
+    _init_repo(repo)
+    _git(repo, "branch", "-M", "main")
+    _git(repo, "remote", "add", "origin", str(bare))
+    _git(repo, "push", "-q", "origin", "main")
+    return repo
+
+
+def _commit_with_coauthor(repo: Path) -> None:
+    (repo / "b.txt").write_text("y")
+    _git(repo, "add", "-A")
+    _git(repo, "commit", "-qm", "feat: x\n\nCo-Authored-By: Claude 4.6 <noreply@anthropic.com>")
+
+
+async def test_strip_coauthors_remove_trailer_de_ia(tmp_path: Path) -> None:
+    # GARANTIA anti-co-autor do harness: reescreve origin/base..HEAD tirando o Co-Authored-By de IA.
+    repo = _repo_with_remote_on_main(tmp_path)
+    _commit_with_coauthor(repo)
+    await SubprocessGit(str(repo)).strip_coauthors("main")
+    msg = _git(repo, "log", "-1", "--pretty=%B")
+    assert "Co-Authored-By" not in msg and "Claude" not in msg  # trailer de IA removido
+    assert "feat: x" in msg  # resto preservado
+
+
+async def test_strip_coauthors_noop_sem_commit_a_frente(tmp_path: Path) -> None:
+    repo = _repo_with_remote_on_main(tmp_path)
+    head_antes = _git(repo, "rev-parse", "HEAD").strip()
+    await SubprocessGit(str(repo)).strip_coauthors("main")  # nada à frente → no-op
+    assert _git(repo, "rev-parse", "HEAD").strip() == head_antes  # não reescreveu nada
+
+
 async def test_checkout_remote_raises_when_branch_absent(tmp_path: Path) -> None:
     # fetch de uma branch remota inexistente (sem origin) → levanta, não segue no estado errado
     _init_repo(tmp_path)

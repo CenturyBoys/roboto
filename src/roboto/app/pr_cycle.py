@@ -120,6 +120,7 @@ class GitOps(Protocol):
     async def reset_to_base(self, base: str) -> None: ...  # limpa /work p/ a base (isolamento #225)
     async def checkout_remote(self, name: str) -> None: ...  # entra na branch REMOTA do PR (B)
     async def commit_all(self, message: str) -> None: ...
+    async def strip_coauthors(self, base: str) -> None: ...  # garante 'sem co-autor' antes do push
     async def push(self, name: str) -> None: ...
     # mensagens dos commits da branch vs base — vira a "história da implementação" no corpo do PR
     async def log_since(self, base: str) -> str: ...
@@ -992,6 +993,7 @@ async def run_pr_cycle(
             await git.commit_all(f"{title} (worktree validado localmente, #281)")
         except GitError:
             pass  # hook já passou antes; re-commit defensivo é best-effort
+        await git.strip_coauthors(base)  # garante 'sem co-autor' (independe do hook do alvo)
         await git.push(branch)
         if "pr" not in state:
             # idempotência contra PR vivo: reaproveita o PR aberto do branch, se houver
@@ -1139,12 +1141,21 @@ async def manager_rescue_to_pr(
             text="🚩 gerente também não produziu mudança — precisa de humano (PR não sai).",
         )
         return False
+    await git.strip_coauthors(base)  # garante 'sem co-autor' no PR do gerente também
     await git.push(branch)
     existing = await github.find_open_pr(run.repo, branch)
     if isinstance(existing, Ok) and existing.value is not None:
         number = existing.value
     else:
-        body = f"Implementado pelo GERENTE (escada worker→gerente) para a issue #{run.issue_id}."
+        _files = "\n".join(f"- `{f}`" for f in changed[:30])
+        _mais = f"\n…e mais {len(changed) - 30} arquivo(s)." if len(changed) > 30 else ""
+        body = (
+            f"Fecha #{run.issue_id}.\n\n"
+            "Implementado pela escada **worker→gerente**: o worker não concluiu antes do PR; o "
+            "gerente (motor forte) assumiu e levou a task ao fim pela spec da issue.\n\n"
+            f"### Arquivos alterados ({len(changed)})\n{_files}{_mais}\n\n"
+            "> Resumo completo das mudanças na mensagem do commit. Review + merge humanos."
+        )
         opened = await github.open_pr(
             run.repo, title=issue_title, body=body, head=branch, base=base
         )
@@ -1670,6 +1681,7 @@ async def process_correct_tick(
         leak = await _guard_secrets(git, base, store=store, run=run, now=moment)  # H: antes do push
         if leak:
             raise SecretLeakError(leak)  # correção vazou segredo → bloqueia (push nunca sai sujo)
+        await git.strip_coauthors(base)  # garante 'sem co-autor' na correção também
         await git.push(branch)  # force-push atualiza o MESMO PR
 
         again = await _review_now(previas=list(verdict.issues))

@@ -137,4 +137,13 @@ async def ensure_run_worktree(
         return Err(Error("git", f"worktree add falhou: {_redact(err, token)[:200]}"))
     for key, value in (("user.name", git_name), ("user.email", git_email)):
         await _git_rc(wt, "config", key, value)
+    # anti-co-autor NO WORKTREE: o repo-alvo sobrescreve core.hooksPath (ex.: `.githooks` do husky)
+    # → o hook GLOBAL não roda nos commits do motor. Instala o stripper no hooksPath efetivo do
+    # worktree (cada worktree tem o seu .githooks). Belt-and-suspenders com o strip no push.
+    from roboto.app.commit_hygiene import install_repo_hook
+
+    try:
+        await asyncio.to_thread(install_repo_hook, wt)
+    except Exception:  # noqa: BLE001 — best-effort; o strip_coauthors no push é a garantia real
+        pass
     return Ok(wt)

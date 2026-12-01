@@ -96,7 +96,7 @@ class _FakeGH:
         return Ok(self._existing)
 
     async def open_pr(self, repo: str, *, title: str, body: str, head: str, base: str):  # type: ignore[no-untyped-def]
-        self.opened.append({"title": title, "head": head, "base": base})
+        self.opened.append({"title": title, "head": head, "base": base, "body": body})
         return Ok(_PR(123))
 
 
@@ -111,6 +111,9 @@ class _FakeGit:
 
     async def changed_files(self, base: str) -> list[str]:
         return self._changed
+
+    async def strip_coauthors(self, base: str) -> None:
+        self.stripped = True
 
     async def push(self, name: str) -> None:
         self.pushed.append(name)
@@ -138,7 +141,10 @@ async def test_rescue_abre_pr_quando_gerente_produz_mudanca(monkeypatch) -> None
     )
     assert ok is True
     assert git.pushed == ["roboto/run-7"]  # empurrou a branch do run
+    assert git.stripped is True  # garantiu 'sem co-autor' ANTES do push
     assert gh.opened and gh.opened[0]["base"] == "develop"  # abriu o PR na base certa
+    _body = gh.opened[0]["body"]
+    assert "Fecha #288" in _body and "Arquivos alterados" in _body  # corpo RICO, não stub
     assert any("abriu o PR #123" in e for e in store.events)
 
 
