@@ -705,7 +705,19 @@ def console_routes(
         native = await issues.native_issue_links(repo, [r.number for r in raws])
         native_edges = native.value if isinstance(native, Ok) else []  # Err → degrada p/ só nossas
         graph = build_graph(raws, native_edges)
-        return JSONResponse(_graph_dict(repo, graph))
+        payload = _graph_dict(repo, graph)
+        # driver no mapa (pedido do dono): autonomia (liga/desliga o auto-advance) + issues com run
+        # ATIVO agora → o front acende o ▶ driver no épico que está sendo avançado.
+        _active = {RunState.QUEUED, RunState.RUNNING, RunState.VERIFYING}
+        _runs = await store.list_runs(tenant, 300)
+        payload["driver"] = {
+            "autonomy": os.environ.get("ROBOTO_AUTONOMY", "free"),
+            "active_issues": sorted(
+                {int(r.issue_id) for r in _runs
+                 if r.repo == repo and r.issue_id.isdigit() and r.state in _active}
+            ),
+        }
+        return JSONResponse(payload)
 
     async def issue_detail(request: Request) -> JSONResponse:
         # Corpo da issue + check de DoR (determinístico, sem LLM) — base do refino (Fatia 6).

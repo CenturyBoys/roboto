@@ -201,6 +201,8 @@ export interface IssueGraph {
   has_cycle: boolean
   note?: string
   error?: string
+  // driver: autonomia atual + issues com run ATIVO (acende o ▶ driver no épico sendo avançado).
+  driver?: { autonomy: string; active_issues: number[] }
 }
 
 export interface Terminal {
