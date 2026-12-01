@@ -24,9 +24,16 @@ _LABEL = "roboto.run"
 
 
 def _docker(args: list[str]) -> tuple[int, str]:
-    p = subprocess.run(  # noqa: S603,S607 — args fixos do harness, não input do modelo
-        ["docker", *args], capture_output=True, text=True, timeout=120,
-    )
+    try:
+        p = subprocess.run(  # noqa: S603,S607 — args fixos do harness, não input do modelo
+            ["docker", *args], capture_output=True, text=True, timeout=120,
+        )
+    except FileNotFoundError:
+        # SEM docker no container (ex.: imagem do fleet sem docker-in-docker): degrada em vez de
+        # CRASHAR o run inteiro. `provision` vê rc!=0 → não sobe serviço → o ciclo segue (o teste
+        # roda sem os efêmeros; o CI do GitHub é o gate obrigatório). Antes: FileNotFoundError mata
+        # o run no provisionamento (só o gerente passava, por pular a fase de CI).
+        return 127, "docker não encontrado no container (provisionamento de serviços pulado)"
     return p.returncode, (p.stdout or "") + (p.stderr or "")
 
 

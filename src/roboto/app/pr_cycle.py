@@ -864,6 +864,12 @@ async def run_pr_cycle(
                                 text="⏳ serviços efêmeros demoraram a aceitar conexão; "
                                 "o setup/test ainda tenta.",
                             )
+                    elif store is not None and now is not None:  # pediu serviço mas nada subiu
+                        await store.append_session_event(
+                            run.tenant, run.id, "message", now,
+                            text="⚠️ não subi os serviços efêmeros (sem docker ou falha) — o teste "
+                            "roda sem eles; o CI do GitHub é o gate obrigatório.",
+                        )
                 try:
                     ci = await asyncio.to_thread(_run_ci)
                     ci_tries = 0

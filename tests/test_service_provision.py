@@ -2,8 +2,23 @@
 
 from __future__ import annotations
 
-from roboto.app.service_provision import provision, sweep_orphans, teardown
+from roboto.app import service_provision
+from roboto.app.service_provision import _docker, provision, sweep_orphans, teardown
 from roboto.app.target_env import CiService, parse_ci_services
+
+
+def test_docker_ausente_degrada_sem_crashar(monkeypatch) -> None:  # type: ignore[no-untyped-def]
+    # sem docker no container, subprocess.run levanta FileNotFoundError → _docker devolve (127,...)
+    # em vez de propagar e matar o run inteiro (só o gerente passava antes, por pular a fase de CI).
+    def _raise(*_a, **_k):  # type: ignore[no-untyped-def]
+        raise FileNotFoundError(2, "No such file or directory: 'docker'")
+
+    monkeypatch.setattr(service_provision.subprocess, "run", _raise)
+    rc, out = _docker(["ps"])
+    assert rc == 127 and "docker" in out.lower()
+    # e provision degrada p/ [] (nenhum serviço sobe) — o ciclo segue, não crasha
+    svc = CiService(name="postgres", image="postgres:16", env={})
+    assert provision([svc], run_id=1, self_container="self") == []
 
 _CI = """
 jobs:
