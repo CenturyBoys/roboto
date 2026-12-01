@@ -33,6 +33,8 @@ RUN if [ "$WITH_ENGINE" = "1" ]; then \
       && curl -fsSL https://deb.nodesource.com/setup_20.x | bash - \
       && apt-get install -y --no-install-recommends nodejs \
       && corepack enable \
+      && curl -fsSL https://download.docker.com/linux/static/stable/x86_64/docker-27.3.1.tgz \
+         | tar -xz -C /usr/local/bin --strip-components=1 docker/docker \
       && npm install -g @anthropic-ai/claude-code \
       && pip install claude-agent-sdk \
       && pip install pipx && PIPX_HOME=/opt/pipx PIPX_BIN_DIR=/usr/local/bin pipx install aider-chat \

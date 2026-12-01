@@ -46,6 +46,14 @@ services:
       # SEM isto, recriar o container (todo rebuild) APAGAVA trabalho em andamento — branch local não
       # pushada some, run vira zumbi. Com o volume, trabalho sobrevive a restart/rebuild.
       - work:/work
+      # socket do docker do HOST: o service_provision sobe os serviços efêmeros do CI do alvo
+      # (postgres/redis) como containers IRMÃOS → o CI local roda COMPLETO (o teste de integração
+      # tem banco). Sem isto, os testes com `services:` falhavam por falta de DB (bug do #289/test).
+      - /var/run/docker.sock:/var/run/docker.sock
+    # o daemon roda como `roboto` (não-root); p/ acessar o socket (660 root:docker), entra no grupo
+    # do socket. DOCKER_GID = GID do grupo `docker` do HOST (stat -c %g /var/run/docker.sock).
+    group_add:
+      - "${DOCKER_GID:-117}"
     ports:
       # porta dedicada do projeto no HOST = 8088 (8080/8090 são de outros serviços); container é 8080.
       # configurável: COCKPIT_PORT=9000 docker compose up  ->  http://localhost:9000
