@@ -32,6 +32,7 @@ RUN if [ "$WITH_ENGINE" = "1" ]; then \
       && apt-get install -y --no-install-recommends curl ca-certificates gnupg \
       && curl -fsSL https://deb.nodesource.com/setup_20.x | bash - \
       && apt-get install -y --no-install-recommends nodejs \
+      && corepack enable \
       && npm install -g @anthropic-ai/claude-code \
       && pip install claude-agent-sdk \
       && pip install pipx && PIPX_HOME=/opt/pipx PIPX_BIN_DIR=/usr/local/bin pipx install aider-chat \

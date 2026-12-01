@@ -82,6 +82,38 @@ def run_worktree_path(repo: str, run_id: int, workdir_root: str = "/work") -> st
     return f"{workdir_root.rstrip('/')}/.worktrees/{repo}/run-{run_id}"
 
 
+def _node_install_cmd(wt: str) -> tuple[str, ...]:
+    """Comando de install Node pelo lockfile presente no worktree (vazio = sem deps Node). Puro/
+    testável. prefer-offline usa o store/cache já populado pelo clone principal → rápido."""
+    if os.path.isfile(os.path.join(wt, "pnpm-lock.yaml")):
+        return ("pnpm", "install", "--frozen-lockfile", "--prefer-offline")
+    if os.path.isfile(os.path.join(wt, "package-lock.json")):
+        return ("npm", "ci", "--prefer-offline", "--no-audit")
+    if os.path.isfile(os.path.join(wt, "yarn.lock")):
+        return ("yarn", "install", "--frozen-lockfile")
+    return ()
+
+
+async def _install_node_deps(wt: str, token: str) -> str:
+    """Instala as deps Node NO WORKTREE (pnpm/npm/yarn pelo lockfile). Monorepos pnpm EXIGEM isto:
+    os pacotes internos (@org/x) têm de resolver p/ os `packages/` do PRÓPRIO worktree, senão o
+    código novo não enxerga seus próprios exports. Devolve "" (ok/nada a fazer) ou o erro redigido —
+    best-effort: o chamador NÃO derruba o worktree por causa disto."""
+    cmd = await asyncio.to_thread(_node_install_cmd, wt)
+    if not cmd:
+        return ""
+    try:
+        proc = await asyncio.create_subprocess_exec(
+            *cmd, cwd=wt, stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.PIPE,
+        )
+        _, err = await asyncio.wait_for(proc.communicate(), timeout=600)
+    except (OSError, TimeoutError) as exc:
+        return _redact(str(exc) or type(exc).__name__, token)[:200]
+    if (proc.returncode or 0) != 0:
+        return _redact(err.decode(errors="replace"), token)[:300]
+    return ""
+
+
 async def _git_rc(cwd: str, *args: str) -> tuple[int, str]:
     proc = await asyncio.create_subprocess_exec(
         "git", "-C", cwd, *args,
@@ -146,4 +178,13 @@ async def ensure_run_worktree(
         await asyncio.to_thread(install_repo_hook, wt)
     except Exception:  # noqa: BLE001 — best-effort; o strip_coauthors no push é a garantia real
         pass
+    # DEPS NO WORKTREE (isolado + correto): o worktree nasce sem node_modules (gitignored) e a
+    # target_env PULA o install (trata como "deps já instaladas"). No clone compartilhado valia; no
+    # worktree QUEBRA — o modelo improvisa symlink pro clone principal e os pacotes internos do
+    # monorepo resolvem p/ o código VELHO (bug do #289). Instalamos aqui: rápido pelo store já
+    # populado. Best-effort (se falhar, o CI local pega e a escada do gerente cobre).
+    if os.environ.get("ROBOTO_WORKTREE_INSTALL", "1").lower() not in ("0", "off", "false", "no"):
+        erro = await _install_node_deps(wt, token)
+        if erro:
+            print(f"[worktree] install de deps falhou (run {run_id}): {erro}", flush=True)
     return Ok(wt)

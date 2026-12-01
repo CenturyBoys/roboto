@@ -9,6 +9,7 @@ import subprocess
 import pytest
 
 from roboto.app.workspace import (
+    _node_install_cmd,
     _redact,
     clone_url,
     ensure_repo_cloned,
@@ -48,6 +49,27 @@ async def test_sem_token_falha_claro(tmp_path: object) -> None:
 
 
 # --- worktree isolado por-run (anti-contenção) — integração com git real -------------------------
+
+def test_node_install_cmd_por_lockfile(tmp_path: object) -> None:
+    # o install do worktree é escolhido pelo lockfile presente (pnpm > npm > yarn); vazio = sem deps
+    root = str(tmp_path)
+    assert _node_install_cmd(root) == ()  # sem lockfile → nada a instalar
+    open(os.path.join(root, "pnpm-lock.yaml"), "w").close()
+    assert _node_install_cmd(root) == ("pnpm", "install", "--frozen-lockfile", "--prefer-offline")
+
+
+def test_node_install_cmd_npm_e_yarn(tmp_path: object) -> None:
+    import os as _os
+
+    npm = str(tmp_path / "npm")
+    yarn = str(tmp_path / "yarn")
+    _os.makedirs(npm)
+    _os.makedirs(yarn)
+    open(os.path.join(npm, "package-lock.json"), "w").close()
+    open(os.path.join(yarn, "yarn.lock"), "w").close()
+    assert _node_install_cmd(npm) == ("npm", "ci", "--prefer-offline", "--no-audit")
+    assert _node_install_cmd(yarn) == ("yarn", "install", "--frozen-lockfile")
+
 
 def test_run_worktree_path_fora_do_clone_principal() -> None:
     p = run_worktree_path("owner/repo", 7, workdir_root="/work")
