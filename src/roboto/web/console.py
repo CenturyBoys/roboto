@@ -9,6 +9,7 @@ O terminal tmux (ttyd/Wetty) é infra à parte; aqui só devolvemos a URL config
 from __future__ import annotations
 
 import asyncio
+import hashlib
 import json
 import os
 from collections.abc import AsyncIterator, Awaitable, Callable
@@ -175,8 +176,12 @@ _MANIFEST_JSON = (
 
 # O service worker cacheia SÓ o shell (navegação) p/ abrir offline; dados/API vão SEMPRE à rede —
 # carregam o bearer e nunca podem ser cacheados. Ter um handler de fetch é o que torna instalável.
+# AUTO-UPDATE (#): `SHELL` carrega o hash do BUILD (``__SHELL_VERSION__`` → hash do index.html). A
+# cada deploy novo o conteúdo do sw.js MUDA → o browser detecta um SW novo → install re-cacheia o
+# shell fresco → activate apaga o velho → clients.claim + o front recarrega (controllerchange). Sem
+# isso o `v1` fixo nunca mudava e a aba ficava presa no shell em cache (bug do "carregando…").
 _SERVICE_WORKER_JS = """\
-const SHELL='potter-shell-v1';
+const SHELL='potter-shell-__SHELL_VERSION__';
 self.addEventListener('install',e=>{e.waitUntil(caches.open(SHELL).then(c=>c.add('/')));
  self.skipWaiting();});
 self.addEventListener('activate',e=>{e.waitUntil(caches.keys().then(ks=>Promise.all(
@@ -184,6 +189,16 @@ self.addEventListener('activate',e=>{e.waitUntil(caches.keys().then(ks=>Promise.
 self.addEventListener('fetch',e=>{ if(e.request.mode==='navigate'){
  e.respondWith(fetch(e.request).catch(()=>caches.match('/'))); } });
 """
+
+
+def _sw_version() -> str:
+    """Versão do shell = hash do index.html BUILDADO. Muda a cada build (os assets re-hasheiam) →
+    o sw.js muda → o browser detecta SW novo e auto-atualiza. ``dev`` quando não há build."""
+    try:
+        content = _SPA_INDEX.read_bytes() if _SPA_INDEX.is_file() else b"dev"
+    except OSError:
+        content = b"dev"
+    return hashlib.sha256(content).hexdigest()[:12]
 
 
 def _graph_dict(repo: str, graph: IssueGraph) -> dict[str, object]:
@@ -283,7 +298,12 @@ async def _manifest(request: Request) -> Response:  # PWA (público; não expõe
 
 
 async def _service_worker(request: Request) -> Response:  # PWA (público)
-    return Response(_SERVICE_WORKER_JS, media_type="text/javascript")
+    sw = _SERVICE_WORKER_JS.replace("__SHELL_VERSION__", _sw_version())
+    # no-cache: o browser SEMPRE revalida o sw.js (senão serviria o SW velho em cache e o
+    # auto-update nunca dispararia). O conteúdo versionado faz o resto.
+    return Response(
+        sw, media_type="text/javascript", headers={"Cache-Control": "no-cache, max-age=0"}
+    )
 
 
 def shell_routes() -> list[BaseRoute]:

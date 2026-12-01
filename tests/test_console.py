@@ -94,6 +94,24 @@ async def test_pwa_manifest_and_service_worker_are_public() -> None:
         assert sw.status_code == 200
         assert "javascript" in sw.headers["content-type"]
         assert "addEventListener('fetch'" in sw.text  # handler = pré-requisito de instalável
+        # AUTO-UPDATE: versão do shell injetada (não o `v1` fixo) + no-cache p/ o browser revalidar.
+        assert "__SHELL_VERSION__" not in sw.text  # o placeholder foi substituído
+        assert "potter-shell-" in sw.text and "potter-shell-v1" not in sw.text
+        assert "no-cache" in sw.headers.get("cache-control", "")
+
+
+def test_sw_version_muda_com_o_conteudo_do_build(tmp_path, monkeypatch) -> None:  # type: ignore[no-untyped-def]
+    from pathlib import Path
+
+    from roboto.web import console as _con
+
+    idx = tmp_path / "index.html"
+    idx.write_text("<html>build-A</html>")
+    monkeypatch.setattr(_con, "_SPA_INDEX", Path(idx))
+    v1 = _con._sw_version()
+    idx.write_text("<html>build-B (assets re-hasheados)</html>")
+    v2 = _con._sw_version()
+    assert v1 != v2 and len(v1) == 12  # hash curto, muda quando o build muda
 
 
 async def test_served_page_references_pwa_manifest() -> None:
