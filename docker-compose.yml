@@ -5,6 +5,7 @@
 services:
   db:
     image: postgres:16
+    restart: unless-stopped   # sem isto o db morria (Exit 255) e o app ficava em crash-loop sem db
     environment:
       POSTGRES_USER: roboto
       POSTGRES_PASSWORD: dev-only-change-me   # dev; em prod vem do ansible-vault (D4)
