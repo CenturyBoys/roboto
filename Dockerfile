@@ -29,13 +29,13 @@ RUN useradd --create-home roboto
 ARG WITH_ENGINE=0
 RUN if [ "$WITH_ENGINE" = "1" ]; then \
       apt-get update \
-      && apt-get install -y --no-install-recommends curl ca-certificates gnupg \
+      && apt-get install -y --no-install-recommends curl ca-certificates gnupg gettext-base \
       && curl -fsSL https://deb.nodesource.com/setup_20.x | bash - \
       && apt-get install -y --no-install-recommends nodejs \
       && corepack enable \
       && curl -fsSL https://download.docker.com/linux/static/stable/x86_64/docker-27.3.1.tgz \
          | tar -xz -C /usr/local/bin --strip-components=1 docker/docker \
-      && npm install -g @anthropic-ai/claude-code \
+      && npm install -g @anthropic-ai/claude-code @musistudio/claude-code-router \
       && pip install claude-agent-sdk \
       && pip install pipx && PIPX_HOME=/opt/pipx PIPX_BIN_DIR=/usr/local/bin pipx install aider-chat \
       && rm -rf /var/lib/apt/lists/* ; \
@@ -48,10 +48,16 @@ RUN mkdir -p /work && chown roboto:roboto /work
 COPY --chown=roboto:roboto pyproject.toml ./
 COPY --chown=roboto:roboto src ./src
 COPY --chown=roboto:roboto migrations ./migrations
+# ccr (template do router → OpenRouter) + entrypoint que o sobe antes do daemon.
+COPY --chown=roboto:roboto docker/ccr.config.json ./docker/ccr.config.json
+COPY docker/engine-entrypoint.sh /usr/local/bin/engine-entrypoint.sh
+RUN chmod +x /usr/local/bin/engine-entrypoint.sh
 # SPA buildado no estágio `ui` (não versionado; gerado no build).
 COPY --from=ui --chown=roboto:roboto /app/src/roboto/web/static ./src/roboto/web/static
 RUN pip install -e .
 
 USER roboto
+# Entrypoint sobe o ccr (se WITH_ENGINE + OPENROUTER_API_KEY) e então roda o CMD via exec.
+ENTRYPOINT ["/usr/local/bin/engine-entrypoint.sh"]
 # Sobe o daemon: servidor ASGI (cockpit web + webhook) + laços.
 CMD ["python", "-m", "roboto"]
