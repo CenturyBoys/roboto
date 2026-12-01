@@ -18,9 +18,12 @@ if command -v ccr >/dev/null 2>&1 && [ -n "${OPENROUTER_API_KEY:-}" ]; then
     sleep 1
     i=$((i + 1))
   done
-  # aponta o motor Claude Code para o ccr (ANTHROPIC_API_KEY é ignorada pelo ccr — a real é a OR)
+  # aponta o motor Claude Code para o ccr. CLI p/ endpoint CUSTOM usa ANTHROPIC_AUTH_TOKEN (bearer,
+  # sem validar formato); ANTHROPIC_API_KEY é a chave Anthropic REAL (o CLI valida → "Not logged in"
+  # com um valor noop). Então: seta AUTH_TOKEN e TIRA API_KEY/OAUTH (a auth real é a OPENROUTER no ccr).
   export ANTHROPIC_BASE_URL="${ANTHROPIC_BASE_URL:-http://127.0.0.1:3456}"
-  export ANTHROPIC_API_KEY="${ANTHROPIC_API_KEY:-sk-ccr-noop}"
+  export ANTHROPIC_AUTH_TOKEN="${ANTHROPIC_AUTH_TOKEN:-sk-ccr-noop}"
+  unset ANTHROPIC_API_KEY CLAUDE_CODE_OAUTH_TOKEN
   echo "[ccr] no ar em $ANTHROPIC_BASE_URL — motor Claude Code → OpenRouter"
 fi
 
