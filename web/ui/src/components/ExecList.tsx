@@ -49,15 +49,23 @@ export function ExecList({ auto, onSelect }: { auto: boolean; onSelect: (id: num
     return () => clearInterval(t)
   }, [auto, load])
 
+  // Um run com sessão viva (co-piloto/resolução) fica state="queued", mas é ATIVO de fato — então
+  // conta como "Ativos", NÃO como "Na fila" (senão a conversa viva se esconde na fila e engana).
+  const inBucket = (r: Execution, b: (typeof BUCKETS)[number]) => {
+    if (!b.states.length) return true // "Todos"
+    if (b.key === 'ativos') return !!r.live || b.states.includes(r.state)
+    if (b.key === 'fila') return b.states.includes(r.state) && !r.live
+    return b.states.includes(r.state)
+  }
+
   const counts = useMemo(() => {
     const c: Record<string, number> = {}
-    for (const b of BUCKETS)
-      c[b.key] = b.states.length ? rows.filter((r) => b.states.includes(r.state)).length : rows.length
+    for (const b of BUCKETS) c[b.key] = rows.filter((r) => inBucket(r, b)).length
     return c
   }, [rows])
 
   const active = BUCKETS.find((b) => b.key === bucket) ?? BUCKETS[0]
-  const filtered = active.states.length ? rows.filter((r) => active.states.includes(r.state)) : rows
+  const filtered = rows.filter((r) => inBucket(r, active))
 
   if (loading) return <TableSkeleton rows={6} cols={5} />
   if (error) return <ErrorState message={error} onRetry={() => void load()} />
@@ -113,7 +121,7 @@ export function ExecList({ auto, onSelect }: { auto: boolean; onSelect: (id: num
                 className="rounded-xl border border-border bg-surface p-3 text-left hover:border-accent"
               >
                 <div className="flex items-center justify-between gap-2">
-                  <StatePill state={r.state} />
+                  <StatePill state={r.state} live={r.live} />
                   <span className="text-xs text-muted">{timeAgo(r.updated_at)}</span>
                 </div>
                 <div className="mt-1.5 text-sm">
@@ -146,7 +154,7 @@ export function ExecList({ auto, onSelect }: { auto: boolean; onSelect: (id: num
                     className="cursor-pointer border-t border-border hover:bg-background/40"
                   >
                     <Td>
-                      <StatePill state={r.state} />
+                      <StatePill state={r.state} live={r.live} />
                     </Td>
                     <Td>
                       <span className="font-medium">#{r.issue_id}</span>

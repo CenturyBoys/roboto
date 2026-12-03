@@ -469,7 +469,14 @@ def console_routes(
         if _unauthorized(request):
             return JSONResponse({"error": "unauthorized"}, status_code=401)
         runs = await store.list_runs(tenant, 100)
-        return JSONResponse({"executions": [_run_dict(r) for r in runs]})
+        # "ao vivo": a sessão interativa (co-piloto/resolução) é rastreada pelo hub, não pela
+        # máquina de estado do run — que fica "queued". Expõe o sinal p/ a UI mostrar "ao vivo".
+        items = []
+        for r in runs:
+            d = _run_dict(r)
+            d["live"] = hub is not None and hub.get(r.id) is not None
+            items.append(d)
+        return JSONResponse({"executions": items})
 
     async def execution_detail(request: Request) -> JSONResponse:
         if _unauthorized(request):

@@ -10,6 +10,7 @@ export interface Execution {
   attempt: number
   created_at: string
   updated_at: string
+  live?: boolean // sessão interativa viva (co-piloto/resolução) — mostra "ao vivo" em vez de "queued"
 }
 
 export interface Session {

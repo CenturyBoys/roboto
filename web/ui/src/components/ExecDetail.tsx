@@ -207,7 +207,7 @@ export function ExecDetail({
           <Row k="agente" v={e.agent} />
           <dt className="text-muted">estado</dt>
           <dd>
-            <StatePill state={e.state} />
+            <StatePill state={e.state} live={data.live} />
           </dd>
           <Row k="tentativa" v={String(e.attempt)} />
           <Row k="criado" v={e.created_at} />

@@ -615,6 +615,20 @@ async def test_list_and_detail() -> None:
         assert detail["interactions"][0]["prompt"] == "Redis ou DB?"
 
 
+async def test_list_marks_live_from_hub() -> None:
+    # Um run com sessão interativa viva (rastreada pelo hub) fica state="queued" na máquina de
+    # estados, mas a listagem deve marcá-lo live=True p/ a UI mostrar "ao vivo" em vez de "queued".
+    store = InMemoryStore()
+    run_id = await _seed(store)
+    hub = SessionHub()
+    async with _client_hub(store, hub) as c:
+        antes = (await c.get("/executions", headers=_AUTH)).json()["executions"]
+        assert antes[0]["live"] is False  # sem sessão → não é "ao vivo"
+        hub.open(run_id)
+        depois = (await c.get("/executions", headers=_AUTH)).json()["executions"]
+        assert depois[0]["live"] is True  # sessão viva → "ao vivo"
+
+
 async def test_tenant_isolation_returns_404() -> None:
     store = InMemoryStore()
     other = await _seed(store, tenant="other", key="k2")  # run de outra empresa

@@ -13,15 +13,20 @@ const STYLES: Record<string, string> = {
   queued: 'text-muted border-border',
 }
 
-export function StatePill({ state }: { state: string }) {
+// `live`: o run tem uma sessão interativa viva (co-piloto/resolução) rastreada pelo hub. A máquina
+// de estados do run fica "queued" nesse caso — mas mostrar "queued" engana (a sessão está ATIVA,
+// conversando). Quando live, a pill mostra "🟢 ao vivo" (verde) por cima do estado cru.
+export function StatePill({ state, live = false }: { state: string; live?: boolean }) {
   return (
     <span
       className={cn(
         'inline-block whitespace-nowrap rounded-full border px-2 py-0.5 text-[11px] font-bold',
-        STYLES[state] ?? 'text-muted border-border',
+        live
+          ? 'text-green-300 border-green-700 bg-green-950/40'
+          : STYLES[state] ?? 'text-muted border-border',
       )}
     >
-      {state}
+      {live ? '🟢 ao vivo' : state}
     </span>
   )
 }
