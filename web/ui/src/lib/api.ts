@@ -98,6 +98,10 @@ export type DriveResult = {
 }
 export const driveEpic = (n: number) =>
   api<DriveResult>(`/epics/${n}/drive`, { method: 'POST' })
+// Resolver uma needs-human CONVERSANDO com o motor: abre uma sessão viva (agent='resolve') ancorada
+// na issue e devolve o run_id p/ o cockpit abrir o Chat. Não é harness — é problem-solving com o motor.
+export const resolveIssue = (n: number) =>
+  api<{ run_id: number }>(`/issues/${n}/resolve`, { method: 'POST' })
 // Breakdown de épico (#203): PROPÕE sub-issues esqueleto — não cria nada. 409 se não parece épico.
 export const proposeBreakdown = (n: number, transcript: [string, string][]) =>
   api<BreakdownStep>(`/issues/${n}/breakdown`, {

@@ -1180,6 +1180,33 @@ def console_routes(
             "budget_blocked": res.budget_blocked,
         })
 
+    async def issue_resolve_action(request: Request) -> JSONResponse:
+        # RESOLUÇÃO conversacional de uma needs-human (trilha O): abre uma SESSÃO VIVA do motor
+        # (agent='resolve', persona de PARCEIRO) ancorada na issue p/ o humano RESOLVER conversando.
+        # NÃO é harness, é problem-solving com o motor. O cockpit abre o Chat nesse run.
+        if _unauthorized(request):
+            return JSONResponse({"error": "unauthorized"}, status_code=401)
+        repo = request.query_params.get("repo") or default_repo
+        number = int(request.path_params["number"])
+        if not repo:
+            return JSONResponse({"error": "repo não configurado"}, status_code=409)
+        if start_session is None:
+            return JSONResponse(
+                {"error": "sessão viva indisponível (sem motor claude_code)"}, status_code=409
+            )
+        when = datetime.now(UTC)
+        ev = GithubEvent(
+            tenant=tenant, repo=repo, issue_id=str(number), agent="resolve",
+            idempotency_key=f"resolve:{repo}:{number}:{when.isoformat()}",
+        )
+        run, _ = await store.insert_run_if_absent(ev, when)
+        await start_session(
+            run,
+            "Vamos resolver esta issue juntos. O fleet não conseguiu verificar — me ajude a "
+            "entender as opções (device farm, QA manual, mock, adiar), decidir e registrar.",
+        )
+        return JSONResponse({"run_id": run.id})
+
     async def correct_pr_action(request: Request) -> JSONResponse:
         # B: corrigir um PR JÁ ABERTO conforme o review. Enfileira um run `agent='correct'` que o
         # `process_correct_tick` pega (checkout da branch do PR → review → corrige → force-push →
@@ -1379,6 +1406,7 @@ def console_routes(
         Route("/issues/{number:int}/refine-engine", refine_with_engine, methods=["POST"]),
         Route("/issues/{number:int}/implement", implement_with_engine, methods=["POST"]),
         Route("/epics/{number:int}/drive", drive_epic_action, methods=["POST"]),
+        Route("/issues/{number:int}/resolve", issue_resolve_action, methods=["POST"]),
         Route("/issues/{number:int}/breakdown", issue_breakdown_propose, methods=["POST"]),
         Route("/issues/{number:int}/breakdown/apply", issue_breakdown_apply, methods=["POST"]),
         Route(

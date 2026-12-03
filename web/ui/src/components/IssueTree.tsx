@@ -1,9 +1,10 @@
 import { useEffect, useMemo, useState, type ReactNode } from 'react'
-import { driveEpic, getIssueTree, type DriveResult } from '@/lib/api'
+import { driveEpic, getIssueTree, resolveIssue, type DriveResult } from '@/lib/api'
 import { autonomyMeta } from '@/lib/autonomy'
 import type { IssueGraph } from '@/types'
 import { Card } from './ui/card'
 import { Button } from './ui/button'
+import { useToast } from './ui/toast'
 
 // Mapa de issues (árvore/DAG): cruza as NOSSAS deps (épico→filha, depende-de) com as NATIVAS do
 // GitHub (sub-issues/tracked/xref). Renderiza a HIERARQUIA indentada (épico → filha → folha) e, em
@@ -20,9 +21,30 @@ function stateDot(isEpic: boolean, blocked: boolean, state: string | null): stri
   return 'bg-green-400' // aberta e livre
 }
 
-export function IssueTree({ onSelect }: { onSelect: (n: number) => void }) {
+export function IssueTree({
+  onSelect,
+  onOpenExec,
+}: {
+  onSelect: (n: number) => void
+  onOpenExec?: (runId: number) => void
+}) {
   const [graph, setGraph] = useState<IssueGraph | null>(null)
   const [error, setError] = useState<string | null>(null)
+  const [resolving, setResolving] = useState<number | null>(null)
+  const toast = useToast()
+
+  async function doResolve(n: number) {
+    setResolving(n)
+    try {
+      const { run_id } = await resolveIssue(n)
+      toast('Sessão de resolução aberta — converse com o motor 💬', 'success')
+      onOpenExec?.(run_id) // leva pro Chat da execução
+    } catch {
+      toast('Erro ao abrir a sessão (token?).', 'error')
+    } finally {
+      setResolving(null)
+    }
+  }
   // driver de épico: por épico, 'loading' enquanto roda, ou o resultado (prontas/despachadas/etc).
   const [drive, setDrive] = useState<Record<number, 'loading' | DriveResult>>({})
 
@@ -207,6 +229,20 @@ export function IssueTree({ onSelect }: { onSelect: (n: number) => void }) {
           <span className="min-w-0 text-sm">
             {node.title.replace(/^\[needs-human\]\s*/, '')}
           </span>
+          {node.title.startsWith('[needs-human]') && onOpenExec && (
+            <button
+              type="button"
+              disabled={resolving === node.number}
+              onClick={(e) => {
+                e.stopPropagation()
+                void doResolve(node.number)
+              }}
+              className="shrink-0 rounded-md border border-accent/60 px-2 py-0.5 text-[11px] font-medium text-accent transition hover:bg-accent/10 disabled:opacity-50"
+              title="Abre uma sessão viva do motor pra vocês resolverem isto conversando"
+            >
+              {resolving === node.number ? 'abrindo…' : '💬 Resolver com o motor'}
+            </button>
+          )}
           {node.labels.map((l) => (
             <span
               key={l}

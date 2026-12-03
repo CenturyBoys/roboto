@@ -46,7 +46,8 @@ export function ViewRouter({
         onOpenRun={openRunFromIssue}
       />
     )
-  if (view === 'mapa') return <IssueTree onSelect={openIssueFromMap} />
+  if (view === 'mapa')
+    return <IssueTree onSelect={openIssueFromMap} onOpenExec={openRunFromIssue} />
   if (view === 'monitor') return <FleetMonitor />
   if (view === 'interactions') return <Interactions />
   if (view === 'costs') return <Costs />

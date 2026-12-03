@@ -50,6 +50,19 @@ def _now() -> datetime:
     return datetime.now(UTC)
 
 
+# Persona do agente de RESOLUÇÃO (needs-human): parceiro de decisão, não implementador.
+_RESOLVE_PERSONA = (
+    "Você é um PARCEIRO DE RESOLUÇÃO. Esta issue foi encaminhada pro humano porque o fleet NÃO "
+    "consegue VERIFICÁ-LA sozinho (device físico real, QA manual ou decisão de produto). Seu "
+    "objetivo NÃO é implementar — é ajudar o humano a DECIDIR e DOCUMENTAR: pesquise alternativas "
+    "(device farm, BrowserStack, QA manual, mock, adiar), exponha trade-offs claros, rascunhe o "
+    "plano. Se a solução tiver parte VERIFICÁVEL (ex.: um e2e), proponha-a como issue nova pro "
+    "fleet executar (via gh). Ao fim, quando decidirem: poste a decisão como comentário na issue "
+    "(gh), e FECHE a needs-human (gh issue close) OU abra o follow-up. Você NÃO encosta no "
+    "irredutível (não há celular físico aqui) — ajuda a escolher o caminho e registra."
+)
+
+
 def _probe_chromium() -> bool:
     """Sobe o chromium do Playwright headless e confere que ele RESPONDE (binário existe + libs de
     sistema OK). True = saudável. Determinístico, sem rede. Chamado 1x no boot (preflight)."""
@@ -115,9 +128,11 @@ async def _run_daemon(config: Config, store: Store) -> None:
         hub.open(run.id)  # abre já: a próxima mensagem do chat acha a LiveSession (sem corrida)
         # refino é read-only (lê p/ fundamentar, não implementa) — vale nos dois drivers
         read_only = run.agent == "refine"
-        # busca web (Tavily) só no refino (H): fundamentar a issue com fontes externas (#203)
+        # busca web (Tavily): refino (fundamentar issue, #203) E resolução (pesquisar alternativas:
+        # device farm/QA/workaround p/ o handoff). Web = agente que DECIDE, não que implementa.
+        web = run.agent in ("refine", "resolve")
         mcp: dict[str, object] | None = build_mcp_servers(
-            code_intel=config.code_intel, tavily_key=config.tavily_api_key, web=read_only
+            code_intel=config.code_intel, tavily_key=config.tavily_api_key, web=web
         )
 
         # injeta o contexto da issue (repo + #N + corpo) ANTES da mensagem do humano — senão o
@@ -132,6 +147,11 @@ async def _run_daemon(config: Config, store: Store) -> None:
                     f"(cwd {f'/work/{run.repo}'}).\nTítulo: {title}\nCorpo atual:\n{body}\n\n"
                     f"Mensagem do humano: {initial_prompt}"
                 )
+        # PERSONA de RESOLUÇÃO (trilha O): a needs-human não se implementa — se RESOLVE conversando.
+        # O motor é PARCEIRO (decidir+documentar), não implementador: pode comentar/fechar a issue e
+        # abrir follow-up VERIFICÁVEL (gh), mas NÃO encosta no irredutível (device físico).
+        if run.agent == "resolve":
+            prompt = _RESOLVE_PERSONA + "\n\n" + prompt
 
         async def _drive() -> None:
             try:
