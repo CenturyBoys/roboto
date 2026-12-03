@@ -38,4 +38,16 @@ if command -v ccr >/dev/null 2>&1 && [ -n "${OPENROUTER_API_KEY:-}" ]; then
   echo "[ccr] no ar em $ROBOTO_CCR_BASE_URL — settings.json→/dev/null (anti-sequestro); roteamento por-run"
 fi
 
+# gh (GitHub CLI): o motor em sessão de RESOLUÇÃO usa `gh` p/ REGISTRAR a decisão (comentar/fechar a
+# needs-human, abrir follow-up verificável). gh lê o token de GH_TOKEN — herdamos do GITHUB_API_TOKEN
+# do fleet (mesma conta do ciclo). NUNCA ecoamos o segredo; só sinalizamos presença/ausência.
+if command -v gh >/dev/null 2>&1; then
+  if [ -n "${GH_TOKEN:-}" ] || [ -n "${GITHUB_API_TOKEN:-}" ]; then
+    export GH_TOKEN="${GH_TOKEN:-$GITHUB_API_TOKEN}"
+    echo "[gh] autenticado via GH_TOKEN (registro da decisão na sessão de resolução)"
+  else
+    echo "[gh] sem GITHUB_API_TOKEN — gh instalado mas NÃO autenticado"
+  fi
+fi
+
 exec "$@"

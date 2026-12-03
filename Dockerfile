@@ -39,6 +39,8 @@ RUN if [ "$WITH_ENGINE" = "1" ]; then \
       && corepack enable \
       && curl -fsSL https://download.docker.com/linux/static/stable/x86_64/docker-27.3.1.tgz \
          | tar -xz -C /usr/local/bin --strip-components=1 docker/docker \
+      && curl -fsSL https://github.com/cli/cli/releases/download/v2.63.2/gh_2.63.2_linux_amd64.tar.gz \
+         | tar -xz -C /usr/local/bin --strip-components=2 gh_2.63.2_linux_amd64/bin/gh \
       && npm install -g @anthropic-ai/claude-code @musistudio/claude-code-router \
          @playwright/mcp playwright \
       && npx playwright install --with-deps chromium \
