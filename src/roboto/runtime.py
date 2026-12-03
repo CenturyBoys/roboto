@@ -170,6 +170,7 @@ async def _run_daemon(config: Config, store: Store) -> None:
                     await drive_session(
                         store, hub, run=run, chat_id=config.chat_id,
                         workdir=f"/work/{run.repo}", now=_now,
+                        accounts=adapters.accounts,  # MESMA auth do motor (OAuth assinatura/ccr)
                         mcp_servers=mcp, initial_prompt=prompt,
                     )
             except Exception:  # noqa: BLE001 — task de fundo: loga e encerra limpo
