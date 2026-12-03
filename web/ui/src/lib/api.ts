@@ -91,6 +91,7 @@ export type DriveResult = {
   to_subdivide: number[]
   dispatched: number[]
   subdivided: number[]
+  epic_subdividido: number[] // sub-issues criadas destrinchando o épico-raiz (▶ auto-breakdown)
   spent_usd: number
   budget_usd: number
   budget_blocked: boolean
@@ -227,6 +228,18 @@ export const setAutonomy = (level: string) =>
     headers: { 'content-type': 'application/json' },
     body: JSON.stringify({ level }),
   })
+// Flags booleanas do fleet (ao vivo). close_minors = polir menores; auto_merge = mergear PR
+// aprovado+CI verde (inverte D7 "merge humano"; default off).
+export type FleetFlags = { close_minors: boolean; auto_merge: boolean }
+export const getFlags = () => api<FleetFlags>('/flags')
+export const setFlag = (flag: Partial<FleetFlags>) =>
+  api<FleetFlags>(`/flags`, {
+    method: 'PUT',
+    headers: { 'content-type': 'application/json' },
+    body: JSON.stringify(flag),
+  })
+export const setCloseMinors = (close_minors: boolean) => setFlag({ close_minors })
+export const setAutoMerge = (auto_merge: boolean) => setFlag({ auto_merge })
 export const getSetupStatus = () => api<SetupStatus>('/setup/status')
 export const saveSetup = (values: Record<string, string>) =>
   api<SetupStatus & { saved: string[] }>('/setup', {

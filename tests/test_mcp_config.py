@@ -37,3 +37,15 @@ def test_web_so_entra_quando_pedido() -> None:
 def test_tudo_desligado_retorna_none() -> None:
     assert build_mcp_servers(code_intel=False) is None
     assert build_mcp_servers(code_intel=False, tavily_key="k", web=True) is not None
+
+
+def test_browser_adiciona_playwright() -> None:
+    # browser=True → MCP Playwright (headless chromium) p/ o motor subir o serviço e navegar nele.
+    servers = build_mcp_servers(code_intel=True, browser=True)
+    assert servers is not None and "playwright" in servers
+    pw = servers["playwright"]
+    assert isinstance(pw, dict)
+    args = pw["args"]
+    assert "@playwright/mcp" in args and "--headless" in args and "--no-sandbox" in args
+    # default (sem browser=) NÃO adiciona — não força o MCP em quem não pediu
+    assert "playwright" not in (build_mcp_servers(code_intel=True) or {})

@@ -27,15 +27,22 @@ RUN useradd --create-home roboto
 # (motor Claude, assinatura via CLAUDE_CODE_OAUTH_TOKEN) + aider (open-source, litellm, via pipx).
 # ANTES do COPY src de propósito: independe do código → fica em CACHE (mudar .py não reinstala tudo).
 ARG WITH_ENGINE=0
+# Browsers do Playwright num path COMPARTILHADO e world-readable: o engine roda como `roboto` (não
+# root), mas o `playwright install` roda como root no build — sem isto os browsers iriam p/ /root e
+# o roboto não leria. O MCP (@playwright/mcp) e o preflight leem daqui via PLAYWRIGHT_BROWSERS_PATH.
+ENV PLAYWRIGHT_BROWSERS_PATH=/opt/ms-playwright
 RUN if [ "$WITH_ENGINE" = "1" ]; then \
       apt-get update \
       && apt-get install -y --no-install-recommends curl ca-certificates gnupg gettext-base \
-      && curl -fsSL https://deb.nodesource.com/setup_20.x | bash - \
+      && curl -fsSL https://deb.nodesource.com/setup_24.x | bash - \
       && apt-get install -y --no-install-recommends nodejs \
       && corepack enable \
       && curl -fsSL https://download.docker.com/linux/static/stable/x86_64/docker-27.3.1.tgz \
          | tar -xz -C /usr/local/bin --strip-components=1 docker/docker \
       && npm install -g @anthropic-ai/claude-code @musistudio/claude-code-router \
+         @playwright/mcp playwright \
+      && npx playwright install --with-deps chromium \
+      && chmod -R a+rX /opt/ms-playwright \
       && pip install claude-agent-sdk \
       && pip install pipx && PIPX_HOME=/opt/pipx PIPX_BIN_DIR=/usr/local/bin pipx install aider-chat \
       && rm -rf /var/lib/apt/lists/* ; \

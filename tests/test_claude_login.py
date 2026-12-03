@@ -51,3 +51,15 @@ def test_acha_o_token_oat() -> None:
 
 def test_sem_token_devolve_vazio() -> None:
     assert find_token("código inválido, tente de novo") == ""
+
+
+def test_prefere_oat_quando_ha_access_token_antes() -> None:
+    # REGRESSÃO: o setup-token cospe um access token (sk-ant-at…) ANTES do durável (sk-ant-oat…).
+    # O parser tem de pegar o DURÁVEL — o access token responde "Not logged in" no motor.
+    out = (
+        "Logged in.\n"
+        "access token: sk-ant-at01-SHORTxxxxxxxxxxxxxxxxxx\n"
+        "Your long-lived token:\n"
+        "sk-ant-oat01-DURABLEyyyyyyyyyyyyyyyyyy\n"
+    )
+    assert find_token(out) == "sk-ant-oat01-DURABLEyyyyyyyyyyyyyyyyyy"

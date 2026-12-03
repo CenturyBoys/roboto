@@ -54,6 +54,13 @@ class LiveAccounts:
     def get(self, account_id: str) -> ProviderAccount | None:
         return self._accounts.get(account_id)
 
+    def engine_subscription(self) -> ProviderAccount | None:
+        """Primeira conta de ASSINATURA Anthropic (p/ o auto-refresh sincronizar o oauth)."""
+        for acc in self._accounts.values():
+            if acc.kind is ProviderKind.ANTHROPIC_SUBSCRIPTION:
+                return acc
+        return None
+
     def _extras(self) -> list[ProviderAccount]:
         """Contas a persistir: todas menos a default (que vem do OPENROUTER_API_KEY)."""
         return [a for a in self._accounts.values() if a.id != self._default_id]

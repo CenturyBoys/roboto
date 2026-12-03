@@ -40,9 +40,15 @@ export function IssueTree({ onSelect }: { onSelect: (n: number) => void }) {
   }
 
   useEffect(() => {
-    getIssueTree()
-      .then(setGraph)
-      .catch(() => setError('erro ao carregar (token correto?)'))
+    // auto-refresh (igual Monitor/Custos/Execuções): o mapa é vivo — issue fechada/nova aparece sem
+    // F5. Antes buscava 1x ao montar → épico fechado continuava no mapa até sair e voltar.
+    const load = () =>
+      getIssueTree()
+        .then(setGraph)
+        .catch(() => setError('erro ao carregar (token correto?)'))
+    void load()
+    const t = setInterval(() => void load(), 8000)
+    return () => clearInterval(t)
   }, [])
 
   // índices derivados do grafo (hierarquia, bloqueios, xref) — memoizados por grafo.
@@ -229,12 +235,18 @@ export function IssueTree({ onSelect }: { onSelect: (n: number) => void }) {
                 </span>
               ) : (
                 <span>
+                  {r.epic_subdividido?.length > 0 && (
+                    <span className="text-accent">
+                      🧩 destrinchei o épico em {r.epic_subdividido.length} issues (
+                      {r.epic_subdividido.map((n) => `#${n}`).join(', ')}){' · '}
+                    </span>
+                  )}
                   {r.dispatched.length > 0 ? (
                     <span className="text-green-400">
                       ▶ despachei {r.dispatched.map((n) => `#${n}`).join(', ')}
                     </span>
                   ) : (
-                    <span>nada pronto p/ despachar</span>
+                    <span>{r.epic_subdividido?.length > 0 ? 'issues criadas' : 'nada pronto p/ despachar'}</span>
                   )}
                   {r.subdivided.length > 0 && (
                     <span className="text-accent">

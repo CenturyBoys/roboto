@@ -104,6 +104,15 @@ class ClaudeCodeEngine:
         self._interrupt = asyncio.Event()
         self._spec: RunSpec | None = None
         self._session_id = ""
+        # endpoint do ccr em var PRÓPRIA (ROBOTO_CCR_*, setada pelo entrypoint) — o env herdado fica
+        # LIMPO de ANTHROPIC_BASE_URL (senão TODO run ia pro ccr, inclusive assinatura). Injetamos o
+        # ccr POR-RUN só no caminho legado/OpenRouter; a assinatura usa OAuth sem base_url.
+        self._ccr_base_url = os.environ.get("ROBOTO_CCR_BASE_URL", "")
+        self._ccr_auth_token = os.environ.get("ROBOTO_CCR_AUTH_TOKEN", "")
+        # tokens acumulados do run atual, EXPOSTOS p/ o ciclo ler mesmo quando o events() estoura
+        # por stall (sem FINISHED) — senão o custo da falha some do llm_call (anti-burn, custo).
+        self._tokens_in = 0
+        self._tokens_out = 0
 
     def set_approval(self, approval: ApprovalCallback | None) -> None:
         """Liga/desliga o gate por ação neste motor (#271). Com ele, `events()` roda em
@@ -122,18 +131,28 @@ class ClaudeCodeEngine:
     def _resolve_auth(self, model_ref: str) -> tuple[str | None, dict[str, str]]:
         """Modelo efetivo + env por-chamada para autenticar o run (puro, testável sem SDK).
 
-        Sem interceptação (ccr/legado) → (model_ref ou None, {}): herda o ambiente. Com uma conta
-        Anthropic → modelo "pelado" + env mesclado: como ``ClaudeAgentOptions.env`` só SOBREPÕE o
-        ambiente herdado (não deleta), as vars a remover vão como string vazia (neutraliza a
-        precedência de ANTHROPIC_API_KEY sobre o token de assinatura).
+        O ambiente herdado é LIMPO (o entrypoint não exporta mais ANTHROPIC_BASE_URL global — isso
+        sequestrava TODO run pro ccr). Então setamos o endpoint POR-RUN:
+        - caminho legado/OpenRouter (sem conta de motor) → aponta p/ o ccr (ANTHROPIC_BASE_URL +
+          ANTHROPIC_AUTH_TOKEN das vars ROBOTO_CCR_*);
+        - conta Anthropic (assinatura/API direta) → OAuth/API key, SEM base_url (vai p/ anthropic).
 
         Devolve SEMPRE um dict (nunca None): o claude-agent-sdk ≥0.2.189 faz `{**options.env}` ao
-        montar o subprocesso — `env=None` estoura `'NoneType' object is not a mapping`. `{}` herda o
-        ambiente igual (o SDK já mescla com `os.environ`), sem o crash."""
+        montar o subprocesso — `env=None` estoura `'NoneType' object is not a mapping`."""
         auth = resolve_engine_auth(model_ref, self._accounts)
         if not auth.env_set and not auth.env_unset:
-            return (auth.model or None), {}
-        env: dict[str, str] = {**auth.env_set, **{key: "" for key in auth.env_unset}}
+            # legado/OpenRouter: aponta explicitamente pro ccr (env herdado não tem mais o base_url)
+            ccr: dict[str, str] = {}
+            if self._ccr_base_url:
+                ccr["ANTHROPIC_BASE_URL"] = self._ccr_base_url
+                ccr["ANTHROPIC_AUTH_TOKEN"] = self._ccr_auth_token
+            return (auth.model or None), ccr
+        # conta de motor: só a credencial da conta. NÃO emite ANTHROPIC_BASE_URL (herdado já limpo)
+        # — nada de string vazia que o CLI não trata como ausente. Unsets só p/ chaves tóxicas.
+        env: dict[str, str] = dict(auth.env_set)
+        for key in auth.env_unset:
+            if key != "ANTHROPIC_BASE_URL":  # base_url não está no env limpo; "" confundiria o CLI
+                env[key] = ""
         return (auth.model or None), env
 
     @property
@@ -143,6 +162,14 @@ class ClaudeCodeEngine:
     @property
     def session_id(self) -> str:
         return self._session_id
+
+    @property
+    def tokens_in(self) -> int:
+        return self._tokens_in
+
+    @property
+    def tokens_out(self) -> int:
+        return self._tokens_out
 
     @property
     def interrupt_requested(self) -> bool:
@@ -178,6 +205,7 @@ class ClaudeCodeEngine:
         prompt = self._spec.prompt
         resumes_left = self._max_resumes
         tin_acc = tout_acc = 0  # tokens acumulam entre os segmentos (resume)
+        self._tokens_in = self._tokens_out = 0  # espelho exposto (lido pelo ciclo mesmo em stall)
         tool_count = 0  # cap de flailing (#242/#96): total de tool-calls do run; corta MID-STREAM
         while True:
             options = ClaudeAgentOptions(
@@ -237,6 +265,7 @@ class ClaudeCodeEngine:
                     usage = getattr(message, "usage", {}) or {}
                     tin_acc += int(usage.get("input_tokens", 0) or 0)
                     tout_acc += int(usage.get("output_tokens", 0) or 0)
+                    self._tokens_in, self._tokens_out = tin_acc, tout_acc  # espelha p/ o ciclo
                     subtype = str(getattr(message, "subtype", "success"))
                     result_text = str(getattr(message, "result", "") or "")
                     over_budget = _over_token_budget(tin_acc, tout_acc, self._token_budget)

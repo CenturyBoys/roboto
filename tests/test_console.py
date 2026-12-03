@@ -61,6 +61,32 @@ async def test_autonomy_set_valida_e_persiste() -> None:
         assert (await c.put("/autonomy", json={"level": "free"})).status_code == 401
 
 
+async def test_flags_toggles_e_persiste(monkeypatch: pytest.MonkeyPatch) -> None:
+    # pré-seta via monkeypatch p/ AUTO-RESTAURAR no teardown (o handler muta os.environ direto →
+    # sem isto ROBOTO_AUTO_MERGE=1 vazaria p/ os testes do pr_cycle).
+    monkeypatch.setenv("ROBOTO_CLOSE_MINORS", "0")
+    monkeypatch.setenv("ROBOTO_AUTO_MERGE", "0")
+    store = InMemoryStore()
+    hdr = {"authorization": f"Bearer {_TOKEN}"}
+    async with _client(store) as c:
+        # close_minors liga → persiste + reflete no GET (que traz as DUAS flags)
+        on = await c.put("/flags", json={"close_minors": True}, headers=hdr)
+        assert on.status_code == 200 and on.json()["close_minors"] is True
+        assert (await store.get_app_config())["ROBOTO_CLOSE_MINORS"] == "1"
+        got = (await c.get("/flags", headers=hdr)).json()
+        assert got["close_minors"] is True and "auto_merge" in got
+        # auto_merge (o sério) liga independente
+        am = await c.put("/flags", json={"auto_merge": True}, headers=hdr)
+        assert am.json()["auto_merge"] is True
+        assert (await store.get_app_config())["ROBOTO_AUTO_MERGE"] == "1"
+        # desliga close_minors (auto_merge permanece)
+        off = await c.put("/flags", json={"close_minors": False}, headers=hdr)
+        assert off.json()["close_minors"] is False and off.json()["auto_merge"] is True
+        # payload sem flag conhecida → 400; sem token → 401
+        assert (await c.put("/flags", json={"x": 1}, headers=hdr)).status_code == 400
+        assert (await c.put("/flags", json={"close_minors": True})).status_code == 401
+
+
 async def test_healthz_reports_engine() -> None:
     store = InMemoryStore()
     app = build_console(store, tenant="acme", token=_TOKEN, engine="claude_code")

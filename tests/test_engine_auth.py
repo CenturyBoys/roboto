@@ -2,9 +2,12 @@
 
 from __future__ import annotations
 
+import pytest
+
 from roboto.engines.auth import (
     API_KEY_ENV,
     OAUTH_TOKEN_ENV,
+    bypasses_ccr,
     resolve_engine_auth,
 )
 from roboto.engines.claude_code import ClaudeCodeEngine
@@ -70,27 +73,52 @@ def test_conta_sem_credencial_nao_intercepta() -> None:
     assert auth.account_id == ""
 
 
-def test_engine_resolve_auth_neutraliza_env_herdado_com_vazio() -> None:
-    # ClaudeAgentOptions.env só SOBREPÕE o ambiente herdado; as vars a remover viram "" (string
-    # vazia) p/ neutralizar a precedência do API_KEY sobre o token de assinatura.
+def test_bypasses_ccr_so_para_conta_de_motor() -> None:
+    # o guard de modelo (pin_or_fallback) usa isto: conta de motor bypassa o ccr → NÃO validar
+    # contra a lista do ccr (senão "max,sonnet" cairia pro OpenRouter achando o modelo inválido).
+    accts = _accounts()
+    assert bypasses_ccr("max,sonnet", accts) is True  # assinatura
+    assert bypasses_ccr("anthropic,claude-sonnet-4.6", accts) is True  # API direta
+    assert bypasses_ccr("openrouter,qwen/qwen3-coder", accts) is False  # ccr
+    assert bypasses_ccr("qwen/qwen3-coder", accts) is False  # sem prefixo → ccr
+    assert bypasses_ccr("vazia,claude-x", accts) is False  # conta sem credencial → ccr
+
+
+def test_engine_resolve_auth_assinatura_nao_seta_base_url(monkeypatch: pytest.MonkeyPatch) -> None:
+    # assinatura: seta só o OAuth (+ neutraliza API_KEY). NÃO emite ANTHROPIC_BASE_URL — o env
+    # herdado já está LIMPO (entrypoint não exporta mais o ccr global), e "" confundiria o CLI
+    # (era a causa de TODO run cair no ccr → 401). Ver claude_code._resolve_auth.
+    monkeypatch.delenv("ROBOTO_CCR_BASE_URL", raising=False)
     engine = ClaudeCodeEngine(model="max,claude-sonnet-4.6", accounts=_accounts())
     model, env = engine._resolve_auth("max,claude-sonnet-4.6")
     assert model == "claude-sonnet-4.6"
-    assert env is not None
     assert env[OAUTH_TOKEN_ENV] == "oauth-t"
     assert env[API_KEY_ENV] == ""  # neutralizada
-    assert env["ANTHROPIC_BASE_URL"] == ""
+    assert "ANTHROPIC_BASE_URL" not in env  # NÃO forçamos base_url vazio
 
 
-def test_engine_resolve_auth_legado_nao_mexe_no_env() -> None:
+def test_engine_resolve_auth_legado_sem_ccr_nao_mexe(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.delenv("ROBOTO_CCR_BASE_URL", raising=False)
     engine = ClaudeCodeEngine(model="qwen/qwen3-coder", accounts=_accounts())
     model, env = engine._resolve_auth("qwen/qwen3-coder")
     assert model == "qwen/qwen3-coder"
-    # {} (não None): herda o ambiente (ccr) IGUAL, mas sem o crash do SDK ≥0.2.189 em `{**None}`.
-    assert env == {}
+    assert env == {}  # sem ccr configurado → herda o ambiente, sem crash do SDK
 
 
-def test_engine_sem_contas_e_passthrough() -> None:
+def test_engine_resolve_auth_legado_injeta_ccr_por_run(monkeypatch: pytest.MonkeyPatch) -> None:
+    # com o ccr no ar, o caminho legado/OpenRouter aponta EXPLICITAMENTE pro ccr (o env herdado não
+    # tem mais o base_url global) — é o que faz o OpenRouter continuar funcionando por-run.
+    monkeypatch.setenv("ROBOTO_CCR_BASE_URL", "http://127.0.0.1:3456")
+    monkeypatch.setenv("ROBOTO_CCR_AUTH_TOKEN", "sk-ccr-noop")
+    engine = ClaudeCodeEngine(model="openrouter,qwen/qwen3-coder", accounts=_accounts())
+    model, env = engine._resolve_auth("openrouter,qwen/qwen3-coder")
+    assert model == "openrouter,qwen/qwen3-coder"
+    assert env["ANTHROPIC_BASE_URL"] == "http://127.0.0.1:3456"
+    assert env["ANTHROPIC_AUTH_TOKEN"] == "sk-ccr-noop"
+
+
+def test_engine_sem_contas_e_passthrough(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.delenv("ROBOTO_CCR_BASE_URL", raising=False)
     engine = ClaudeCodeEngine(model="max,claude")  # sem accounts configuradas
     model, env = engine._resolve_auth("max,claude")
     assert model == "max,claude" and env == {}

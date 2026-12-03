@@ -67,6 +67,7 @@ class Config:
     trigger_label: str = "roboto"  # opt-in por label (ROBOTO_TRIGGER_LABEL); vazio = reage a tudo
     bot_login: str = ""  # opt-in por assignee (ROBOTO_BOT_LOGIN)
     code_intel: bool = True  # liga o MCP code-intel (ide_cc) no motor — economia de token (F)
+    browser: bool = True  # liga o MCP Playwright (sobe serviço + navega headless) — ROBOTO_BROWSER
     ttyd_base: str = ""  # URL do terminal web (ttyd/tmux) p/ o console; vazio = botão desabilitado
     copilot_mode: str = "sdk"  # co-piloto do chat: "sdk" (ClaudeSDKClient) | "tmux" (CLI em tmux,
     # terminal real anexado + feed via transcript). COPILOT_MODE.
@@ -145,6 +146,7 @@ SETTABLE_KEYS: tuple[str, ...] = (
     "ROBOTO_TRIGGER_LABEL",
     "ROBOTO_BOT_LOGIN",
     "ROBOTO_CODE_INTEL",
+    "ROBOTO_BROWSER",  # liga o MCP Playwright (browser headless) no impl/gerente — reproduzir UI
     "TTYD_BASE",
     "COPILOT_MODE",
     "REFINE_MODEL",
@@ -155,6 +157,11 @@ SETTABLE_KEYS: tuple[str, ...] = (
     "ROBOTO_STRONG_MODEL",  # tier forte / resgate ao travar — switcher ao vivo
     "ROBOTO_MANAGER_MODEL",  # motor-gerente (escada worker→gerente→humano, #322) — forte/agêntico
     "ROBOTO_BUDGET_USD",
+    "ROBOTO_COST_PER_MTOK",  # $/Mtok p/ estimar custo (ajustar ao modelo ativo) — anti-burn
+    "ROBOTO_DRIVER_MAX_FAILS",  # backoff: driver para de re-despachar issue após N falhas (0=off)
+    "ROBOTO_CLOSE_MINORS",  # polir ressalvas MENORES num PR aprovado (toggle cockpit) — 1 passada
+    "ROBOTO_EPIC_AUTOCLOSE",  # review de fechamento: completo→fecha épico; lacuna→abre follow-up
+    "ROBOTO_AUTO_MERGE",  # auto-merge de PR aprovado+CI verde (toggle cockpit) — inverte D7 (off)
     "ROBOTO_WIP_LIMIT",
     "ROBOTO_MAX_TOKENS",
     "ROBOTO_AUTONOMY",  # régua de autonomia (careful/normal/free) — configurável ao vivo (trilha O)
@@ -287,6 +294,7 @@ def load_config(env: Mapping[str, str]) -> Result[Config, Error]:
             trigger_label=env.get("ROBOTO_TRIGGER_LABEL", "roboto"),
             bot_login=env.get("ROBOTO_BOT_LOGIN", ""),
             code_intel=env.get("ROBOTO_CODE_INTEL", "1") not in ("0", "false", "no"),
+            browser=env.get("ROBOTO_BROWSER", "1") not in ("0", "false", "no"),
             ttyd_base=env.get("TTYD_BASE", ""),
             copilot_mode=env.get("COPILOT_MODE", "sdk"),
             refine_model=env.get("REFINE_MODEL", ""),

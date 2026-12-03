@@ -2,6 +2,8 @@ import { useCallback, useEffect, useState } from 'react'
 import { getOverview } from '@/lib/api'
 import type { Overview } from '@/types'
 import { AutonomyControl } from './AutonomyControl'
+import { MinorsToggle } from './MinorsToggle'
+import { AutoMergeToggle } from './AutoMergeToggle'
 import { Card } from './ui/card'
 import { Stat } from './ui/stat'
 import { Td, TableWrap, Th } from './ui/table'
@@ -34,6 +36,8 @@ export function FleetMonitor() {
   return (
     <div className="space-y-4" data-testid="fleet-monitor">
       <AutonomyControl />
+      <MinorsToggle />
+      <AutoMergeToggle />
       {/* saúde num golpe: ativos / fila / falhas / dead-letters */}
       <div className="grid grid-cols-2 gap-2 sm:grid-cols-4 sm:max-w-2xl">
         <Stat

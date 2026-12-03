@@ -11,9 +11,16 @@ from roboto.app.epic_driver import (
     ready_issues,
 )
 from roboto.app.loops import process_driver_tick
-from roboto.orchestrator.model import Error
+from roboto.orchestrator.model import Error, GithubEvent, RunState
 from roboto.orchestrator.store import InMemoryStore
 from roboto.result import Ok, Result
+
+# DoR completo: passa em check_issue_readiness → o driver despacha IMPL (não refine).
+_READY_BODY = (
+    "Parte do épico #73\n"
+    "## Contexto\nqualquer\n## Escopo\nqualquer\n"
+    "## Critérios de aceite\n- [ ] faz X\n## DoD\n- testes verdes\n"
+)
 
 _T0 = datetime(2026, 11, 25, tzinfo=UTC)
 
@@ -187,3 +194,59 @@ async def test_drive_epic_nao_duplica_run_ativo() -> None:
     )
     assert res.dispatched == []
     assert res.plan.ready == [10]  # estava pronta, mas já rodando → não redispara
+
+
+async def _seed_failed_impl(store: InMemoryStore, n: int) -> None:
+    ev = GithubEvent(
+        tenant="acme", repo="acme/app", issue_id="287", agent="impl",
+        idempotency_key=f"impl:acme/app:287:fail{n}",
+    )
+    run, _ = await store.insert_run_if_absent(ev, _T0)
+    await store.set_state(run.id, RunState.FAILED, _T0)
+
+
+def _backoff_github() -> _FakeEpicGithub:
+    issues = [
+        (73, "Épico: Matchmaking", "", [], "open"),
+        (287, "Implementar quórum", _READY_BODY, [], "open"),
+    ]
+    bodies = {73: ("Épico: Matchmaking", ""), 287: ("Implementar quórum", _READY_BODY)}
+    return _FakeEpicGithub(issues, bodies)  # type: ignore[arg-type]
+
+
+async def _impl_runs_287(store: InMemoryStore) -> list:
+    return [
+        r for r in await store.list_runs("acme", 50)
+        if r.issue_id == "287" and r.agent == "impl"
+    ]
+
+
+async def test_driver_backoff_para_de_redispachar_apos_n_falhas(monkeypatch) -> None:  # type: ignore[no-untyped-def]
+    # ANTI-BURN: #287 pronta p/ impl, mas já falhou 3x (teto) → o driver NÃO re-despacha (precisa
+    # de humano). Era a causa do "15 runs da mesma issue queimando". Teto configurável.
+    monkeypatch.setenv("ROBOTO_DRIVER_MAX_FAILS", "3")
+    store = InMemoryStore()
+    for i in range(3):
+        await _seed_failed_impl(store, i)
+    await process_driver_tick(
+        store, _backoff_github(), tenant="acme", repos=["acme/app"],
+        now=lambda: _T0, autonomy="free",
+    )
+    impl = await _impl_runs_287(store)
+    assert len(impl) == 3  # nenhum run NOVO: continua só os 3 que falharam
+    assert all(r.state is RunState.FAILED for r in impl)
+
+
+async def test_driver_redispacha_abaixo_do_teto(monkeypatch) -> None:  # type: ignore[no-untyped-def]
+    # controle: abaixo do teto (2 < 3 falhas) o driver AINDA re-despacha impl (não travou à toa).
+    monkeypatch.setenv("ROBOTO_DRIVER_MAX_FAILS", "3")
+    store = InMemoryStore()
+    for i in range(2):
+        await _seed_failed_impl(store, i)
+    await process_driver_tick(
+        store, _backoff_github(), tenant="acme", repos=["acme/app"],
+        now=lambda: _T0, autonomy="free",
+    )
+    impl = await _impl_runs_287(store)
+    assert len(impl) == 3  # os 2 que falharam + 1 NOVO despachado
+    assert any(r.state is RunState.QUEUED for r in impl)

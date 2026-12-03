@@ -81,6 +81,7 @@ from roboto.app.tiering import precisa_forte
 from roboto.app.transient import is_transient
 from roboto.app.verify import VerifyResult, arquivos_ts, secao_verify, verificar
 from roboto.app.workspace import ensure_run_worktree, remove_run_worktree
+from roboto.engines.auth import bypasses_ccr
 from roboto.engines.port import CodingEngine, EngineEventKind, RunSpec
 from roboto.github.app import IssueRef
 from roboto.llm.decide import Decider
@@ -92,7 +93,10 @@ from roboto.persona import anchor_line
 from roboto.result import Err, Ok, Result
 
 _log = logging.getLogger(__name__)
-_COST_PER_MTOK = 0.4  # custo aprox. Qwen/OpenRouter ($/milhão de tokens) — medir/afinar (L)
+# custo aprox. ($/milhão de tokens) — CONFIGURÁVEL via ROBOTO_COST_PER_MTOK. Default 0.4 (Qwen),
+# mas com o motor em Sonnet/OpenRouter o custo é ~10x: subestimar deixa o budget-guard CEGO (o teto
+# nunca dispara). Afinar por modelo ativo no cockpit (L). Lido no boot via config→os.environ.
+_COST_PER_MTOK = float(os.environ.get("ROBOTO_COST_PER_MTOK", "0.4") or "0.4")
 _MAX_RUN_ATTEMPTS = 3  # teto de re-tentativas em erro transitório (B) antes de FAILED terminal
 _STALL_RETRY_LIMIT = 1  # motor travado (idle-timeout): quantas re-tentativas AUTOMÁTICAS (decisão do dono)  # noqa: E501
 
@@ -145,6 +149,9 @@ class GithubPrOps(Protocol):
     async def get_pr_diff(self, repo: str, number: int) -> Result[str, Error]: ...
 
     async def comment_pr(self, repo: str, number: int, body: str) -> Result[None, Error]: ...
+
+    # auto-merge (toggle ROBOTO_AUTO_MERGE): mergeia o PR aprovado + CI verde. Default off (D7).
+    async def merge_pr(self, repo: str, number: int) -> Result[bool, Error]: ...
 
     # resumo dos checks que FALHARAM no head do PR (erro REAL da CI p/ alimentar a correção, #233)
     async def check_failures(self, repo: str, number: int) -> Result[str, Error]: ...
@@ -353,7 +360,11 @@ async def run_pr_cycle(
     # guard (determinismo-primeiro): se o id forte não está registrado no ccr, ele responde
     # `unrecognized_model` e o run morre em ~3s SEM motivo (run #1039). Validamos ANTES e caímos no
     # base; gravamos o porquê no feed p/ o operador não ver só "failed". Fail-open se o ccr não lê.
-    modelo_forte, _mf_reason = pin_or_fallback(modelo_forte, registered=registered_models())
+    # EXCETO conta de motor (assinatura/API direta, ex.: "max,sonnet"): bypassa o ccr → o guard do
+    # ccr não se aplica (senão cairia pro OpenRouter achando o modelo inválido — bug da assinatura).
+    _mf_reason: str | None = None
+    if not bypasses_ccr(modelo_forte, getattr(engine, "_accounts", {})):
+        modelo_forte, _mf_reason = pin_or_fallback(modelo_forte, registered=registered_models())
     if _mf_reason:
         print(f"[tier] {_mf_reason}")
         if store is not None and now is not None:
@@ -603,12 +614,20 @@ async def run_pr_cycle(
                 coder["hash"] = config_hash
                 if session is not None and store is not None and now is not None:
                     await store.set_native_session(session.id, nid, now)
-        if store is not None and now is not None:
-            await store.record_llm_call(
-                tenant=run.tenant, run_id=run.id, provider="openrouter",
-                model="qwen/qwen3-coder", tier="frontier", tokens_in=tin, tokens_out=tout,
-                cost_usd=(tin + tout) / 1_000_000 * _COST_PER_MTOK, now=now,
-            )
+            # registra o custo SEMPRE — inclusive se o events() estourou por stall (sem FINISHED
+            # → tin/tout=0 → cai no acumulado EXPOSTO pelo motor). Antes só gravava no sucesso:
+            # a falha torrava token SEM aparecer no llm_call, o budget-guard nunca via o gasto, e o
+            # driver re-despachava cego (os 15 runs do #289). Modelo REAL (não mais hardcoded).
+            if not (tin or tout):
+                tin = getattr(engine, "tokens_in", 0) or 0
+                tout = getattr(engine, "tokens_out", 0) or 0
+            if (tin or tout) and store is not None and now is not None:
+                await store.record_llm_call(
+                    tenant=run.tenant, run_id=run.id, provider="openrouter",
+                    model=modelo_efetivo or "openrouter", tier="frontier",
+                    tokens_in=tin, tokens_out=tout,
+                    cost_usd=(tin + tout) / 1_000_000 * _COST_PER_MTOK, now=now,
+                )
 
     async def implement(feedback: list[str]) -> PullRequest:
         prompt = base_prompt
@@ -793,7 +812,10 @@ async def run_pr_cycle(
             store is not None and now is not None
             and os.environ.get("ROBOTO_REUSE_METRIC", "1") not in ("0", "false", "no")
         ):
-            rs = reuse_stat(diff_atual, workdir)
+            # FORA do event-loop: reuse_stat faz N `git grep` BLOQUEANTES (1 por símbolo). Num diff
+            # grande (ex.: #290, 131 símbolos) isso CONGELAVA o loop → cockpit "offline" + watchdog
+            # derrubava o run. asyncio.to_thread tira o bloqueio do loop (a métrica é só KPI).
+            rs = await asyncio.to_thread(reuse_stat, diff_atual, workdir)
             if rs.total:
                 await store.append_session_event(
                     run.tenant, run.id, "message", now,
@@ -1090,6 +1112,20 @@ async def run_pr_cycle(
                     "polimento (depois aceita o que sobrar; menor não bloqueia).",
                 )
             return ReviewVerdict(approved=False, issues=menores, summary=body[:200])
+        # AUTO-MERGE (toggle ROBOTO_AUTO_MERGE, default OFF — decisão do dono): aprovado (0
+        # bloqueador) + CI verde (o implement chegou até o review) → mergeia o PR (squash). Inverte
+        # a invariante D7 ("merge humano") SÓ quando ligado. Co-autor já tirado no push.
+        if aprovado and os.environ.get("ROBOTO_AUTO_MERGE", "0") in ("1", "true", "yes"):
+            merged = await github.merge_pr(run.repo, pr.number)
+            if store is not None and now is not None:
+                ok = isinstance(merged, Ok) and merged.value
+                txt = (
+                    "🤖 auto-merge: review aprovou + CI verde → PR MERGEADO (squash)."
+                    if ok
+                    else "⚠️ auto-merge falhou (mergeie manual): "
+                    + (merged.error.message if isinstance(merged, Err) else "recusado")
+                )
+                await store.append_session_event(run.tenant, run.id, "message", now, text=txt)
         return ReviewVerdict(approved=aprovado, issues=issues, summary=body[:200])
 
     return await correction_cycle(implement=implement, review=review, max_attempts=max_attempts)
@@ -1626,8 +1662,13 @@ async def process_correct_tick(
         _forte_default = "openrouter,anthropic/claude-sonnet-4.6"
         modelo_forte = os.environ.get("ROBOTO_STRONG_MODEL", _forte_default)
         # mesmo guard do ciclo de impl: id forte ausente do ccr → fallback p/ base (senão a 2ª
-        # correção morreria com unrecognized_model em vez de convergir).
-        modelo_forte, _corr_reason = pin_or_fallback(modelo_forte, registered=registered_models())
+        # correção morreria com unrecognized_model). Conta de motor bypassa o ccr → pula o guard.
+        _corr_reason: str | None = None
+        _accts = getattr(engine, "_accounts", {})
+        if not bypasses_ccr(modelo_forte, _accts):
+            modelo_forte, _corr_reason = pin_or_fallback(
+                modelo_forte, registered=registered_models()
+            )
         if _corr_reason:
             await store.append_session_event(
                 run.tenant, run.id, "message", moment, text="⚠️ " + _corr_reason,
@@ -1644,23 +1685,31 @@ async def process_correct_tick(
             )
         )
         tin = tout = 0
-        async for event in guarded_events(engine.events()):  # feed ao vivo no cockpit
-            if event.kind is EngineEventKind.MESSAGE and event.text:
-                await store.append_session_event(
-                    run.tenant, run.id, "message", moment, text=event.text
+        try:
+            async for event in guarded_events(engine.events()):  # feed ao vivo no cockpit
+                if event.kind is EngineEventKind.MESSAGE and event.text:
+                    await store.append_session_event(
+                        run.tenant, run.id, "message", moment, text=event.text
+                    )
+                elif event.kind is EngineEventKind.TOOL_CALL:
+                    await store.append_session_event(
+                        run.tenant, run.id, "tool_call", moment, tool=event.tool
+                    )
+                elif event.kind is EngineEventKind.FINISHED:
+                    tin, tout = event.tokens_in, event.tokens_out
+        finally:
+            # custo do coder da correção (L): registra SEMPRE (inclusive em stall → acumulado do
+            # motor), com o modelo REAL — sem isto o run de correct aparecia com custo 0 no cockpit.
+            if not (tin or tout):
+                tin = getattr(engine, "tokens_in", 0) or 0
+                tout = getattr(engine, "tokens_out", 0) or 0
+            if tin or tout:
+                await store.record_llm_call(
+                    tenant=run.tenant, run_id=run.id, provider="openrouter",
+                    model=model_corr or "openrouter", tier="frontier",
+                    tokens_in=tin, tokens_out=tout,
+                    cost_usd=(tin + tout) / 1_000_000 * _COST_PER_MTOK, now=moment,
                 )
-            elif event.kind is EngineEventKind.TOOL_CALL:
-                await store.append_session_event(
-                    run.tenant, run.id, "tool_call", moment, tool=event.tool
-                )
-            elif event.kind is EngineEventKind.FINISHED:
-                tin, tout = event.tokens_in, event.tokens_out
-        # custo do coder da correção (L): sem isto o run de correct aparecia com custo 0 no cockpit
-        await store.record_llm_call(
-            tenant=run.tenant, run_id=run.id, provider="openrouter", model="qwen/qwen3-coder",
-            tier="frontier", tokens_in=tin, tokens_out=tout,
-            cost_usd=(tin + tout) / 1_000_000 * _COST_PER_MTOK, now=moment,
-        )
 
         # commit resiliente ao prettier (mesmo motivo do run_pr_cycle): o correct tick tem commit
         # próprio e, sem isto, o pre-commit `prettier --check` barra os arquivos que a correção

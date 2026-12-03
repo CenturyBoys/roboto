@@ -37,7 +37,7 @@ from roboto.app.budget import assess as assess_budget
 from roboto.app.claude_login import ClaudeLogin
 from roboto.app.comment_poll import BOT_MARKER
 from roboto.app.deps import blocking_labels
-from roboto.app.epic_driver import drive_epic
+from roboto.app.epic_driver import drive_epic, plan_epic
 from roboto.app.issue_graph import IssueGraph, RawIssue, build_graph
 from roboto.app.jev_guard import assess as assess_risk
 from roboto.app.jev_guard import files_from_diff
@@ -368,6 +368,32 @@ def console_routes(
         os.environ["ROBOTO_AUTONOMY"] = level
         await store.set_app_config({"ROBOTO_AUTONOMY": level}, datetime.now(UTC))
         return JSONResponse({"autonomy": level})
+
+    # flags booleanas do fleet, ao vivo (env → chave de app_config). close_minors = polir menores;
+    # auto_merge = mergear PR aprovado+CI verde (inverte D7; default off).
+    _FLAGS = {"close_minors": "ROBOTO_CLOSE_MINORS", "auto_merge": "ROBOTO_AUTO_MERGE"}
+
+    def _flag_on(env_key: str) -> bool:
+        return os.environ.get(env_key, "0") in ("1", "true", "yes")
+
+    async def flags_get(request: Request) -> JSONResponse:
+        if _unauthorized(request):
+            return JSONResponse({"error": "unauthorized"}, status_code=401)
+        return JSONResponse({name: _flag_on(env) for name, env in _FLAGS.items()})
+
+    async def flags_set(request: Request) -> JSONResponse:
+        # persiste no app_config + aplica no os.environ (os laços leem por-run/por-tick).
+        if _unauthorized(request):
+            return JSONResponse({"error": "unauthorized"}, status_code=401)
+        payload = await request.json()
+        if not isinstance(payload, dict) or not any(k in payload for k in _FLAGS):
+            return JSONResponse({"error": f"flag inválida (use {list(_FLAGS)})"}, status_code=400)
+        for name, env in _FLAGS.items():
+            if name in payload:
+                val = "1" if bool(payload.get(name)) else "0"
+                os.environ[env] = val
+                await store.set_app_config({env: val}, datetime.now(UTC))
+        return JSONResponse({name: _flag_on(env) for name, env in _FLAGS.items()})
 
     async def costs(request: Request) -> JSONResponse:
         if _unauthorized(request):
@@ -1131,6 +1157,15 @@ def console_routes(
             applied = await materialize_breakdown(issues, repo, n, step.value.breakdown)
             return [c.number for c in applied.value] if isinstance(applied, Ok) else []
 
+        # AUTO-BREAKDOWN do épico-RAIZ (▶ cria as issues): épico sem filhas → destrincha ELE MESMO
+        # antes de drivar (senão o ▶ num épico cru não tinha o que despachar). Só no ▶ MANUAL (1
+        # épico) — NUNCA no tick autônomo (destrincharia TODOS de uma vez). Idempotente: só total=0.
+        # Se o breakdown pedir pergunta (épico raso), volta [] (sem efeito).
+        raiz_subdividida: list[int] = []
+        _plan0 = plan_epic(epic, await _list_full(repo))
+        if _plan0.total == 0:
+            raiz_subdividida = await _subdivide(epic)
+
         res = await drive_epic(
             repo=repo, epic=epic, list_full=_list_full, is_active=_is_active,
             dispatch=_dispatch, wip_limit=wip_limit, budget_usd=budget_usd,
@@ -1140,6 +1175,7 @@ def console_routes(
             "epic": epic, "total": res.plan.total, "ready": res.plan.ready,
             "waiting": res.plan.waiting, "to_subdivide": res.plan.to_subdivide,
             "dispatched": res.dispatched, "subdivided": res.subdivided,
+            "epic_subdividido": raiz_subdividida,  # sub-issues criadas destrinchando o épico-raiz
             "spent_usd": round(res.spent_usd, 4), "budget_usd": res.budget_usd,
             "budget_blocked": res.budget_blocked,
         })
@@ -1362,6 +1398,8 @@ def console_routes(
         Route("/models", models_list),
         Route("/models", models_update, methods=["PUT"]),
         Route("/autonomy", autonomy_set, methods=["PUT"]),
+        Route("/flags", flags_get),
+        Route("/flags", flags_set, methods=["PUT"]),
         Route("/accounts", accounts_list),
         Route("/accounts", accounts_save, methods=["POST"]),
         Route("/accounts/oauth/start", oauth_start, methods=["POST"]),

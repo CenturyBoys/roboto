@@ -8,6 +8,8 @@ não derruba o laço.
 from __future__ import annotations
 
 import asyncio
+import logging
+import os
 from collections.abc import Awaitable, Callable
 from datetime import datetime
 from typing import Protocol
@@ -286,6 +288,10 @@ async def process_driver_tick(
     moment = now()
     runs = await store.list_runs(tenant, 300)
     active = {RunState.QUEUED, RunState.RUNNING, RunState.VERIFYING}
+    # BACKOFF (anti-burn): não re-despacha pra sempre uma issue que FALHA. Passou de N falhas de
+    # impl, o driver PARA de re-tentar — precisa de humano. Era a causa do "15 runs da mesma issue
+    # queimando sem fechar". ROBOTO_DRIVER_MAX_FAILS (0 = sem limite). O ▶ manual ignora o backoff.
+    _max_fails = int(os.environ.get("ROBOTO_DRIVER_MAX_FAILS", "3") or "3")
 
     async def _subdivide(_n: int) -> list[int]:
         return []  # auto-subdividir cria issue nova → ação maior; fica no ▶ manual
@@ -310,6 +316,19 @@ async def process_driver_tick(
             )
 
         async def _dispatch(n: int, _repo: str = repo) -> bool:
+            # BACKOFF: issue que já falhou demais → não re-despacha (para o burn; chama humano).
+            if _max_fails > 0:
+                fails = sum(
+                    1 for x in runs
+                    if x.agent == "impl" and x.repo == _repo and x.issue_id == str(n)
+                    and x.state is RunState.FAILED
+                )
+                if fails >= _max_fails:
+                    logging.getLogger(__name__).warning(
+                        "driver: #%s falhou %dx — backoff, não re-despacho (precisa de humano)",
+                        n, fails,
+                    )
+                    return False
             # mesma régua do botão: esqueleto (DoR incompleto) → refine; pronta → impl.
             agent = "impl"
             got = await github.get_issue(_repo, n)

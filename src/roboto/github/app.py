@@ -903,6 +903,32 @@ class GithubAppClient:
             if owns:
                 await client.aclose()
 
+    async def merge_pr(self, repo: str, number: int) -> Result[bool, Error]:
+        """Mergeia o PR (PUT .../merge, SQUASH p/ histórico limpo). Usado SÓ pelo auto-merge
+        (toggle ROBOTO_AUTO_MERGE), quando a review aprovou + CI verde. Co-autor já tirado no push.
+        True = mergeado; Err se o GitHub recusar (ex.: conflito, branch protegida)."""
+        owns = self._client is None
+        client = (
+            self._client if self._client is not None else httpx.AsyncClient(timeout=self._timeout)
+        )
+        try:
+            token = await self._installation_token(client)
+            resp = await client.put(
+                f"{self._api}/repos/{repo}/pulls/{number}/merge",
+                headers={
+                    "Authorization": f"Bearer {token}",
+                    "Accept": "application/vnd.github+json",
+                },
+                json={"merge_method": "squash"},
+            )
+            resp.raise_for_status()
+            return Ok(bool(resp.json().get("merged")))
+        except httpx.HTTPError as exc:
+            return Err(Error("github", f"merge_pr {repo} #{number}: {exc}"))
+        finally:
+            if owns:
+                await client.aclose()
+
     async def _installation_token(self, client: httpx.AsyncClient) -> str:
         if self._token:
             return self._token

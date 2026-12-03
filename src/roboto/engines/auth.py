@@ -42,6 +42,15 @@ class EngineAuth:
     via_subscription: bool = False
 
 
+def bypasses_ccr(model_ref: str, accounts: dict[str, ProviderAccount]) -> bool:
+    """O ``model_ref`` usa uma conta de motor (assinatura/API direta) → NÃO passa pelo ccr.
+
+    Usado pelo guard de modelo (``pin_or_fallback``): um id como ``max,sonnet`` nunca estará na
+    lista de modelos do ccr (é OAuth/bypass), então o guard do ccr NÃO se aplica — senão ele cairia
+    pro default do ccr achando que o modelo é inválido (o run iria pro provedor errado, mudo)."""
+    return bool(resolve_engine_auth(model_ref, accounts).account_id)
+
+
 def resolve_engine_auth(
     model_ref: str, accounts: dict[str, ProviderAccount]
 ) -> EngineAuth:

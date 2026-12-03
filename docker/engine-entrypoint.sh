@@ -18,13 +18,24 @@ if command -v ccr >/dev/null 2>&1 && [ -n "${OPENROUTER_API_KEY:-}" ]; then
     sleep 1
     i=$((i + 1))
   done
-  # aponta o motor Claude Code para o ccr. CLI p/ endpoint CUSTOM usa ANTHROPIC_AUTH_TOKEN (bearer,
-  # sem validar formato); ANTHROPIC_API_KEY é a chave Anthropic REAL (o CLI valida → "Not logged in"
-  # com um valor noop). Então: seta AUTH_TOKEN e TIRA API_KEY/OAUTH (a auth real é a OPENROUTER no ccr).
-  export ANTHROPIC_BASE_URL="${ANTHROPIC_BASE_URL:-http://127.0.0.1:3456}"
-  export ANTHROPIC_AUTH_TOKEN="${ANTHROPIC_AUTH_TOKEN:-sk-ccr-noop}"
-  unset ANTHROPIC_API_KEY CLAUDE_CODE_OAUTH_TOKEN
-  echo "[ccr] no ar em $ANTHROPIC_BASE_URL — motor Claude Code → OpenRouter"
+  # guarda o endpoint do ccr em vars PRÓPRIAS (ROBOTO_CCR_*) — NÃO em ANTHROPIC_BASE_URL global.
+  # Exportar ANTHROPIC_BASE_URL globalmente SEQUESTRAVA todo run pro ccr (inclusive os de
+  # assinatura): o "desligar" por-run via options.env só sobrescreve com string vazia, que o CLI
+  # NÃO trata como ausente → continuava falando com o ccr (token interno → 401). Deixando o env
+  # herdado LIMPO, o motor seta o endpoint POR-RUN: ccr só p/ modelo OpenRouter; assinatura = OAuth.
+  export ROBOTO_CCR_BASE_URL="${ROBOTO_CCR_BASE_URL:-http://127.0.0.1:3456}"
+  export ROBOTO_CCR_AUTH_TOKEN="${ROBOTO_CCR_AUTH_TOKEN:-sk-ccr-noop}"
+  unset ANTHROPIC_BASE_URL ANTHROPIC_AUTH_TOKEN ANTHROPIC_API_KEY CLAUDE_CODE_OAUTH_TOKEN
+  # O ccr instala um SEQUESTRO em ~/.claude/settings.json (env.ANTHROPIC_BASE_URL=ccr + apiKeyHelper)
+  # que força TODO `claude` pro ccr — precedência sobre o env, inclusive em runs de ASSINATURA → 401
+  # eterno. E ele REESCREVE o arquivo durante a operação (um `rm` no boot não basta). Solução robusta:
+  # aponta o settings.json pra /dev/null (symlink) — o ccr escreve no vazio, o claude lê vazio → sem
+  # sequestro, PERMANENTE. Roteamos POR-RUN via env (não usamos a integração ccr↔claude; só o proxy).
+  _cdir="${HOME:-/home/roboto}/.claude"
+  mkdir -p "$_cdir"
+  rm -f "$_cdir/settings.json"
+  ln -sf /dev/null "$_cdir/settings.json"
+  echo "[ccr] no ar em $ROBOTO_CCR_BASE_URL — settings.json→/dev/null (anti-sequestro); roteamento por-run"
 fi
 
 exec "$@"

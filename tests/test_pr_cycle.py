@@ -121,6 +121,7 @@ class _FakeGithub:
         self.labels: list[str] = []  # gate de prontidão por label (#1046): status:blocked etc.
         self.created_issues: list[tuple[str, str]] = []  # self-heal (#322): deps auto-abertas
         self.reviews: list[str] = []  # corpos de submit_review (review estruturado, Trilha D)
+        self.merged: list[int] = []  # auto-merge (ROBOTO_AUTO_MERGE): PRs mergeados
         self.ci_errs = ""  # #233: saída de CI vermelha (default = CI verde); testes setam
         self._existing = existing_pr
         self._ready = ready_issue
@@ -169,6 +170,10 @@ class _FakeGithub:
     async def comment_pr(self, repo: str, number: int, body: str) -> Result[None, Error]:
         self.comments.append(body)
         return Ok(None)
+
+    async def merge_pr(self, repo: str, number: int) -> Result[bool, Error]:
+        self.merged.append(number)
+        return Ok(True)
 
     async def check_failures(self, repo: str, number: int) -> Result[str, Error]:
         return Ok(self.ci_errs)  # #233: "" = CI verde; não-vazio = erro real da CI

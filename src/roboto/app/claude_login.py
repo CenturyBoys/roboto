@@ -63,9 +63,16 @@ def find_auth_url(text: str) -> str:
 
 
 def find_token(text: str) -> str:
-    m = TOKEN_RE.search(text)  # PTY largo → token numa linha; sem dewrap (não cola a palavra após)
-    if m:
-        return m.group(0)
+    # o setup-token cospe DOIS sk-ant-… na saída: um access token CURTO (sk-ant-at…) que NÃO
+    # autentica o motor (CLI responde "Not logged in") e o token DURÁVEL (sk-ant-oat…). Como o
+    # access vinha ANTES, o .search() pegava ele — bug que entregava o token errado pela UI.
+    # PREFERE o durável (oat); só cai no genérico se não houver oat.
+    matches = TOKEN_RE.findall(text)  # PTY largo → token numa linha; sem dewrap (não cola o resto)
+    for tok in matches:
+        if tok.startswith("sk-ant-oat"):
+            return tok
+    if matches:
+        return matches[0]
     # fallback tolerante: linha que pareça credencial longa (sem espaço, base64/url-safe). URLs
     # (têm ://,?,&,%) e máscaras (*) não casam o charset → não entram por engano.
     for line in reversed(text.splitlines()):

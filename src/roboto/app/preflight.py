@@ -43,8 +43,10 @@ def check(
     workdir: str,
     min_disk_mb: int = 0,
     disk_free_mb: int | None = None,
+    browser_ok: bool | None = None,
 ) -> PreflightResult:
-    """Avalia as pré-condições. `disk_free_mb=None` pula o check de disco (não medido)."""
+    """Avalia as pré-condições. `disk_free_mb=None` pula o check de disco (não medido). `browser_ok`
+    = resultado do probe do chromium medido pelo chamador (`None` = browser desligado, pula)."""
     checks: list[PreflightCheck] = []
     for k in required_keys:
         present = bool(env.get(k))
@@ -56,5 +58,12 @@ def check(
         enough = disk_free_mb >= min_disk_mb
         checks.append(
             PreflightCheck("disco", enough, f"{disk_free_mb}MB livre (mín {min_disk_mb}MB)")
+        )
+    if browser_ok is not None:
+        checks.append(
+            PreflightCheck(
+                "browser (chromium)", browser_ok,
+                "sobe headless ok" if browser_ok else "chromium NÃO sobe — browser tests degradam",
+            )
         )
     return PreflightResult(checks=checks)

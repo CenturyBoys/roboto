@@ -17,9 +17,12 @@ _CODE_INTEL: dict[str, object] = {"command": "code-intel-mcp"}
 
 
 def build_mcp_servers(
-    *, code_intel: bool, tavily_key: str = "", web: bool = False
+    *, code_intel: bool, tavily_key: str = "", web: bool = False, browser: bool = False
 ) -> dict[str, object] | None:
-    """MCP servers do agente. `web=True` + `tavily_key` → adiciona o Tavily (busca web).
+    """MCP servers do agente. `web=True` + `tavily_key` → Tavily (busca web). `browser=True` →
+    Playwright MCP: o motor SOBE o serviço (dev server pelo shell) e NAVEGA nele (localhost) p/ ver
+    o que acontece — reproduzir bug de browser, checar header, screenshot, console. Headless +
+    chromium + --no-sandbox (roda em container). Empurra a fronteira de verificabilidade.
 
     Sem key, `web` é ignorado silenciosamente (degrada para "sem busca", não quebra o refino).
     Retorna `None` quando nenhum server se aplica (o SDK trata como "sem MCP").
@@ -27,6 +30,15 @@ def build_mcp_servers(
     servers: dict[str, object] = {}
     if code_intel:
         servers["code-intel"] = dict(_CODE_INTEL)
+    if browser:
+        # @playwright/mcp pré-instalado global (Dockerfile) → npx usa o local. chromium vem do
+        # PLAYWRIGHT_BROWSERS_PATH (ENV da imagem, herdado pelo subprocesso do MCP).
+        servers["playwright"] = {
+            "command": "npx",
+            "args": [
+                "-y", "@playwright/mcp", "--headless", "--browser", "chromium", "--no-sandbox",
+            ],
+        }
     if web and tavily_key:
         # `tavily-mcp` é pré-instalado global na imagem (Dockerfile) → npx usa o local, sem baixar
         # em runtime (determinismo: não depende de rede no 1º uso do refino).

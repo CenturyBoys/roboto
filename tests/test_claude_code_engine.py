@@ -176,6 +176,24 @@ async def test_max_turns_without_resume_fails(monkeypatch: pytest.MonkeyPatch) -
     assert len(fake._calls) == 1  # type: ignore[attr-defined]
 
 
+async def test_tokens_expostos_mesmo_na_falha(monkeypatch: pytest.MonkeyPatch) -> None:
+    # ANTI-BURN/custo: um run que FALHA (sem FINISHED) ainda expõe os tokens acumulados via as
+    # propriedades tokens_in/out → o ciclo grava o custo da falha no llm_call (antes sumia e o
+    # driver re-despachava cego). Espelho atualizado no ResultMessage.
+    seg = [
+        AssistantMessage([_Text("trabalhando")]),
+        ResultMessage("s1", "error", "deu ruim", {"input_tokens": 7000, "output_tokens": 300}),
+    ]
+    fake = _fake_sdk([seg])
+    monkeypatch.setitem(sys.modules, "claude_agent_sdk", fake)
+    eng = ClaudeCodeEngine(max_resumes=0)
+    await eng.start(_spec())
+    assert eng.tokens_in == 0 and eng.tokens_out == 0  # antes de rodar: zerado
+    kinds = [e.kind async for e in eng.events()]
+    assert EngineEventKind.FINISHED not in kinds  # NÃO concluiu
+    assert eng.tokens_in == 7000 and eng.tokens_out == 300  # mas o custo ficou EXPOSTO pro ciclo
+
+
 def test_accepts_max_tools() -> None:
     # #96: cap de flailing (tool-calls) — modelo fraco loopa a 3.4M tokens → corta mid-stream
     assert ClaudeCodeEngine(max_tools=80)._max_tools == 80

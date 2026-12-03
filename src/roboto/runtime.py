@@ -50,6 +50,30 @@ def _now() -> datetime:
     return datetime.now(UTC)
 
 
+def _probe_chromium() -> bool:
+    """Sobe o chromium do Playwright headless e confere que ele RESPONDE (binário existe + libs de
+    sistema OK). True = saudável. Determinístico, sem rede. Chamado 1x no boot (preflight)."""
+    import glob
+    import subprocess
+
+    base = os.environ.get("PLAYWRIGHT_BROWSERS_PATH") or os.path.expanduser(
+        "~/.cache/ms-playwright"
+    )
+    # Playwright novo (Chrome for Testing) instala em `chrome-linux64/chrome`; o antigo em
+    # `chrome-linux/chrome`. Glob cobre os dois (senão falso-negativo "chromium não sobe").
+    cands = sorted(glob.glob(f"{base}/chromium-*/chrome-linux*/chrome"))
+    if not cands:
+        return False
+    try:
+        r = subprocess.run(  # noqa: S603 — binário fixo do playwright, args fixos
+            [cands[-1], "--headless", "--no-sandbox", "--disable-gpu", "--version"],
+            capture_output=True, timeout=30,
+        )
+        return r.returncode == 0
+    except (OSError, subprocess.SubprocessError):
+        return False
+
+
 async def _run_daemon(config: Config, store: Store) -> None:
     adapters = build_adapters(config, store)  # router inclui telegram_question
     hub = SessionHub()  # sessões vivas do co-piloto (Fatia 5); o driver interativo as registra
@@ -162,12 +186,17 @@ async def _run_daemon(config: Config, store: Store) -> None:
     from roboto.app.preflight import check as preflight_check
 
     _free_mb = shutil.disk_usage("/").free // (1024 * 1024)
+    # HEALTH do chromium (pedido do dono): sobe o browser headless 1x no boot e confere que ele
+    # RESPONDE — pega "libs faltando / binário ausente" ANTES do motor tentar reproduzir UI e
+    # estourar no meio do run. Só com browser ligado. Em thread (launch bloqueante), best-effort.
+    _browser_ok = await asyncio.to_thread(_probe_chromium) if config.browser else None
     _pf = preflight_check(
         env=os.environ,
         required_keys=("OPENROUTER_API_KEY",),
         workdir=f"/work/{config.default_repo}",
         min_disk_mb=500,
         disk_free_mb=_free_mb,
+        browser_ok=_browser_ok,
     )
     for _c in _pf.checks:
         print(f"[preflight] {'✓' if _c.ok else '✗'} {_c.name}: {_c.detail}")
@@ -230,7 +259,11 @@ async def _run_daemon(config: Config, store: Store) -> None:
             # imagem roda NÃO-root -> bypassPermissions (full-auto: git/pnpm/abrir PR).
             # code-intel (ide_cc) ligado por config -> navegação semântica, menos token (F).
             # impl NÃO recebe busca web (least-privilege, H) — só o refiner (abaixo).
-            mcp: dict[str, object] | None = build_mcp_servers(code_intel=config.code_intel)
+            # impl/gerente ganham o Playwright (browser headless): sobem o serviço e navegam nele
+            # p/ reproduzir/validar UI (header da câmera, e2e). Refino NÃO (least-privilege).
+            mcp: dict[str, object] | None = build_mcp_servers(
+                code_intel=config.code_intel, browser=config.browser
+            )
             # Modelo FIXO (ccr→OpenRouter/Qwen): sem isto o CLI cai no default (claude-opus-*), que
             # o ccr não roteia → a query falha ("selected model may not exist"). O co-piloto já
             # fixava; o batch (impl/refino) precisa do mesmo pino.
@@ -442,6 +475,44 @@ async def _run_daemon(config: Config, store: Store) -> None:
                 budget_usd=_epic_budget, wip_limit=config.wip_limit, autonomy=_autonomy_now,
             )
 
+        async def _run_budget_guard() -> None:
+            # KILL-SWITCH de budget (anti-burn): gasto do MÊS >= teto → PAUSA o fleet (autonomia →
+            # careful, sem novos despachos). Live-config via ROBOTO_BUDGET_USD (0 = sem teto). O
+            # humano religa (free/normal) quando renovar o teto. Era o que faltava p/ não torrar sem
+            # trava. Lê o teto por-tick (configurável no cockpit).
+            from roboto.app.budget import assess as _assess_budget
+
+            cap = float(os.environ.get("ROBOTO_BUDGET_USD", "0") or "0")
+            if cap <= 0:
+                return
+            month0 = _now().replace(day=1, hour=0, minute=0, second=0, microsecond=0)
+            spent = await store.spend_since(config.tenant, month0)
+            if _assess_budget(spent, cap).over and os.environ.get("ROBOTO_AUTONOMY") != "careful":
+                os.environ["ROBOTO_AUTONOMY"] = "careful"
+                await store.set_app_config({"ROBOTO_AUTONOMY": "careful"}, _now())
+                logger.warning(
+                    "budget: gasto US$%.2f >= teto US$%.2f — PAUSEI o fleet (careful)", spent, cap
+                )
+
+        async def _run_token_sync() -> None:
+            # AUTO-REFRESH do token de assinatura, SEM restart: o CLI do HOST mantém o
+            # credentials.json (montado read-only) fresco (renova via refreshToken). Lemos o
+            # accessToken atual e, se mudou, atualizamos a conta no motor via hot-reload
+            # (set_accounts) — resolve o "OAuth token revoked" quando o host renova, sem tocar as
+            # runs em andamento (o token é lido POR-RUN no events()). Ver [[token_sync]].
+            from roboto.app.token_sync import DEFAULT_CREDENTIALS_PATH, read_oauth_token
+
+            acc = live_accounts.engine_subscription()
+            if acc is None:
+                return
+            path = os.environ.get("ROBOTO_CLAUDE_CREDENTIALS_FILE", DEFAULT_CREDENTIALS_PATH)
+            fresh = read_oauth_token(path)
+            if fresh and fresh != acc.oauth_token:
+                await live_accounts.save(
+                    {"id": acc.id, "kind": acc.kind.value, "oauth_token": fresh}
+                )
+                logger.info("token-sync: oauth da assinatura renovado do host (hot-reload)")
+
         async def _run_graph_doctor() -> None:
             # médico do grafo: remove `status:blocked` obsoleto (deps #N já fechadas) → destrava a
             # cadeia do épico sozinho. RODA ANTES do driver (próximo tick já vê a issue pronta).
@@ -453,6 +524,20 @@ async def _run_daemon(config: Config, store: Store) -> None:
             if curados:
                 logger.info("graph-doctor: destravei %s", curados)
 
+        async def _run_epic_closing() -> None:
+            # review de FECHAMENTO de épico: épico cujas filhas TODAS fecharam → valida a meta
+            # ponta a ponta e posta comentário de conclusão (NÃO fecha; gate humano). Idempotente.
+            from roboto.app.epic_closing import process_epic_closing_tick
+
+            # autoclose (decisão do dono): completo+0 lacunas → FECHA o épico; lacuna → abre
+            # follow-up e o driver segue. 0/off = só posta o parecer (gate humano fecha). Live.
+            _autoclose = os.environ.get("ROBOTO_EPIC_AUTOCLOSE", "1") not in ("0", "false", "no")
+            acoes = await process_epic_closing_tick(
+                adapters.github, adapters.gateway, repos=poll_repos, autoclose=_autoclose
+            )
+            if acoes:
+                logger.info("epic-closing: %s", acoes)
+
         tasks.append(run_periodic(_run_impl, 5.0, stop))
         tasks.append(run_periodic(_run_scope, 5.0, stop))
         tasks.append(run_periodic(_run_refine, 5.0, stop))
@@ -463,7 +548,10 @@ async def _run_daemon(config: Config, store: Store) -> None:
         tasks.append(run_periodic(_run_labels, 20.0, stop))
         tasks.append(run_periodic(_close_merged, 15.0, stop))
         tasks.append(run_periodic(_run_graph_doctor, 90.0, stop))  # cura stale blocks (grafo)
+        tasks.append(run_periodic(_run_epic_closing, 300.0, stop))  # parecer de fechamento de épico
         tasks.append(run_periodic(_run_driver, 60.0, stop))  # auto-advance do épico (free/normal)
+        tasks.append(run_periodic(_run_budget_guard, 120.0, stop))  # kill-switch budget (anti-burn)
+        tasks.append(run_periodic(_run_token_sync, 90.0, stop))  # auto-refresh token assinatura (O)
 
     # watchdog do event-loop: se o loop CONGELAR (chamada síncrona bloqueante → cockpit cai, laços
     # param), dumpa o stack de todas as threads pro log — pra achar a linha exata do hang (o freeze
