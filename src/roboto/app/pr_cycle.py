@@ -80,6 +80,7 @@ from roboto.app.task_class import TaskType, classificar_task
 from roboto.app.tiering import precisa_forte
 from roboto.app.transient import is_transient
 from roboto.app.verify import VerifyResult, arquivos_ts, secao_verify, verificar
+from roboto.app.verify_gate import VerifyTier, classify, needs_human_body
 from roboto.app.workspace import ensure_run_worktree, remove_run_worktree
 from roboto.engines.auth import bypasses_ccr
 from roboto.engines.port import CodingEngine, EngineEventKind, RunSpec
@@ -1067,6 +1068,38 @@ async def run_pr_cycle(
             f"[{f.severidade}] {f.titulo} ({f.arquivo}:{f.linha}) — {f.recomendacao}"
             for f in findings
         ]
+        # GATE DE VERIFICABILIDADE (rede de segurança, Verifier's Law): separa o bloqueador que o
+        # fleet VERIFICA (código/esforço → ficam no loop) do IRREDUTÍVEL (humano: device físico, QA
+        # manual, decisão de produto → vira issue needs-human e NÃO barra o PR verificável). Mata o
+        # giro em falso do cluster da câmera (#431). O shift-left completo é no refino (fatia 2).
+        _humano = {
+            f for f in findings
+            if f.severidade == "bloqueador"
+            and classify(f"{f.titulo} {f.recomendacao}") is VerifyTier.HUMANO
+        }
+        if _humano:
+            # verificáveis (código/esforço) AINDA barram; humano não. Feedback exclui o humano.
+            aprovado = not any(
+                f.severidade == "bloqueador" and f not in _humano for f in findings
+            )
+            issues = [
+                i for f, i in zip(findings, issues, strict=True)
+                if not (f.severidade == "bloqueador" and f in _humano)
+            ]
+            if not state.get("needs_human_done") and store is not None and now is not None:
+                _origem = int(run.issue_id) if run.issue_id.isdigit() else 0
+                _txt = [f"{f.titulo} — {f.recomendacao}" for f in _humano]
+                await github.create_issue(
+                    run.repo,
+                    f"[needs-human] #{run.issue_id}: {next(iter(_humano)).titulo}"[:70],
+                    needs_human_body(_origem, _txt),
+                )
+                state["needs_human_done"] = 1
+                await store.append_session_event(
+                    run.tenant, run.id, "message", now,
+                    text=f"🧑‍💼 {len(_humano)} bloqueador(es) IRREDUTÍVEL(is) (device/decisão) → "
+                    "abri issue needs-human; sigo com o verificável.",
+                )
         # #3 visibilidade: surfa o VEREDITO do review no feed a cada tentativa. Sem isto o console
         # só mostrava o lado do implement (CI local) — o operador não via O QUÊ o review reprovou
         # entre as voltas, só o agregado final no encerramento. Agora cada review deixa rastro.

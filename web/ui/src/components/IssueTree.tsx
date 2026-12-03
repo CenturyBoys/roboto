@@ -195,7 +195,18 @@ export function IssueTree({ onSelect }: { onSelect: (n: number) => void }) {
             </Button>
             )
           })()}
-          <span className="min-w-0 text-sm">{node.title}</span>
+          {/* gate de verificabilidade: issue encaminhada pro humano (device físico, decisão, QA) */}
+          {node.title.startsWith('[needs-human]') && (
+            <span
+              className="shrink-0 rounded bg-amber-500/20 px-1.5 py-0.5 text-[11px] font-medium text-amber-300"
+              title="O fleet não consegue verificar isto sozinho (device físico, QA manual ou decisão de produto) — precisa de você"
+            >
+              🧑‍💼 precisa humano
+            </span>
+          )}
+          <span className="min-w-0 text-sm">
+            {node.title.replace(/^\[needs-human\]\s*/, '')}
+          </span>
           {node.labels.map((l) => (
             <span
               key={l}

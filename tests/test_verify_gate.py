@@ -6,8 +6,21 @@ from roboto.app.verify_gate import (
     VerifyTier,
     classify,
     evaluate,
+    extract_criteria,
     needs_human_body,
 )
+
+
+def test_extract_criteria_da_secao() -> None:
+    body = (
+        "## Contexto\nblah\n## Critérios de aceite\n"
+        "- [ ] Implementar o parser de QR\n"
+        "- [x] Testar em iPhone real\n"
+        "## DoD\n- [ ] não conta (outra seção)\n"
+    )
+    crit = extract_criteria(body)
+    assert crit == ["Implementar o parser de QR", "Testar em iPhone real"]
+    assert extract_criteria("## Contexto\nsem critérios") == []
 
 
 def test_classify_humano_device_fisico() -> None:

@@ -219,6 +219,26 @@ async def process_refine_tick(
             "(vale dentro de subtítulos '### ...').\n\nCorpo anterior:\n" + body
         )
 
+    # GATE DE VERIFICABILIDADE shift-left (Verifier's Law): classifica os Critérios de aceite.
+    # Critério IRREDUTÍVEL (device físico real, QA manual, decisão de produto) → abre issue
+    # needs-human JÁ AGORA (antes de gastar impl+correção) e a issue segue só no verificável. Mata o
+    # desperdício do #431 (60k tokens p/ descobrir "precisa de device") na raiz.
+    if body and run.issue_id.isdigit():
+        from roboto.app.verify_gate import evaluate, extract_criteria, needs_human_body
+
+        _gv = evaluate(extract_criteria(body))
+        if _gv.needs_human:
+            await github.create_issue(
+                run.repo,
+                f"[needs-human] #{run.issue_id}: verificação humana",
+                needs_human_body(int(run.issue_id), _gv.humano),
+            )
+            await store.append_session_event(
+                run.tenant, run.id, "message", now(),
+                text=f"🧑‍💼 refino: {len(_gv.humano)} critério(s) IRREDUTÍVEL(is) → "
+                "abri issue needs-human; a issue segue só com o verificável.",
+            )
+
     # refino é TERMINAL após propor (não há PR a verificar): vai a DONE para NÃO segurar o lock
     # (tenant, issue) em 'verifying'/'running' — senão trava a implementação na mesma issue (#165).
     await store.set_state(run.id, RunState.DONE, now())

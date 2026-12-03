@@ -41,6 +41,22 @@ _ESFORCO = re.compile(
 )
 
 
+# seção "Critérios de aceite" do DoR (até o próximo ## ou fim) + os itens "- [ ]" dentro dela.
+_CRIT_SECTION = re.compile(
+    r"#+\s*Crit[ée]rios de aceite(.*?)(?:\n#+\s|\Z)", re.IGNORECASE | re.DOTALL
+)
+_CHECKBOX = re.compile(r"^\s*-\s*\[.?\]\s*(.+?)\s*$", re.MULTILINE)
+
+
+def extract_criteria(body: str) -> list[str]:
+    """Os critérios de aceite ('- [ ] …' sob '## Critérios de aceite') do corpo do DoR. Vazio se não
+    houver a seção — o chamador então não roteia nada (puro, p/ o gate shift-left no refino)."""
+    m = _CRIT_SECTION.search(body or "")
+    if not m:
+        return []
+    return [x.strip() for x in _CHECKBOX.findall(m.group(1)) if x.strip()]
+
+
 def classify(text: str) -> VerifyTier:
     """Tier de verificabilidade de UM critério/bloqueador (heurística determinística)."""
     if _HUMANO.search(text or ""):
