@@ -70,9 +70,9 @@ def find_token(text: str) -> str:
     matches = TOKEN_RE.findall(text)  # PTY largo → token numa linha; sem dewrap (não cola o resto)
     for tok in matches:
         if tok.startswith("sk-ant-oat"):
-            return tok
+            return str(tok)
     if matches:
-        return matches[0]
+        return str(matches[0])
     # fallback tolerante: linha que pareça credencial longa (sem espaço, base64/url-safe). URLs
     # (têm ://,?,&,%) e máscaras (*) não casam o charset → não entram por engano.
     for line in reversed(text.splitlines()):

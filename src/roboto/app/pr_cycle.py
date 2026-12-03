@@ -81,7 +81,13 @@ from roboto.app.task_class import TaskType, classificar_task
 from roboto.app.tiering import precisa_forte
 from roboto.app.transient import is_transient
 from roboto.app.verify import VerifyResult, arquivos_ts, secao_verify, verificar
-from roboto.app.verify_gate import VerifyTier, classify, needs_human_body
+from roboto.app.verify_gate import (
+    VerifyTier,
+    canonical_human_label,
+    classify,
+    human_category,
+    needs_human_body,
+)
 from roboto.app.workspace import ensure_run_worktree, remove_run_worktree
 from roboto.engines.auth import bypasses_ccr
 from roboto.engines.port import CodingEngine, EngineEventKind, RunSpec
@@ -179,6 +185,9 @@ class GithubPrOps(Protocol):
     async def list_open_issues_rich(
         self, repo: str, *, limit: int = 20
     ) -> Result[list[tuple[int, str, list[str]]], Error]: ...
+
+    # gate de verificabilidade: MARCA a issue canônica de needs-human (convergência do dedup)
+    async def add_label(self, repo: str, number: int, label: str) -> Result[None, Error]: ...
 
     # fleet "levanta a mão": self-assign ao pegar a task (#150) — best-effort
     async def add_assignee(
@@ -339,22 +348,62 @@ async def route_human_blockers(
     if not ja_criou:
         origem = int(run.issue_id) if run.issue_id.isdigit() else 0
         txt = [f"{f.titulo} — {f.recomendacao}" for f in humano]
-        await github.create_issue(
-            run.repo, f"[needs-human] #{run.issue_id}: {next(iter(humano)).titulo}"[:70],
-            needs_human_body(origem, txt),
-        )
-        await github.comment_pr(
-            run.repo, pr_number,
-            _NEEDS_HUMAN_MARK + f"\n🧑‍💼 {len(humano)} bloqueador(es) irredutível(is) "
-            "(device físico/QA manual/decisão) → abri issue **needs-human**; sigo no verificável.",
-        )
+        # CATEGORIA do irredutível (device/qa/produto/ux) → converge numa issue CANÔNICA por tipo.
+        categoria = human_category(" ".join(f"{f.titulo} {f.recomendacao}" for f in humano))
+        label = canonical_human_label(categoria)
+        canon = await _canonical_needs_human(github, run.repo, label)
+        if canon is not None:
+            # JÁ EXISTE a canônica (ex.: #439) → NÃO duplica: aponta o PR e a origem pra ela.
+            await github.comment_pr(
+                run.repo, canon,
+                f"🔁 PR #{pr_number} (origem #{run.issue_id}) também aguarda este irredutível "
+                f"({categoria}):\n" + "\n".join(f"- {t}" for t in txt),
+            )
+            pr_msg = (
+                _NEEDS_HUMAN_MARK + f"\n🧑‍💼 {len(humano)} bloqueador(es) irredutível(is) "
+                f"({categoria}) → converge na needs-human canônica #{canon}; sigo no verificável."
+            )
+            ev_msg = (
+                f"🔁 {len(humano)} irredutível(is) ({categoria}) → convergiram na #{canon} "
+                "(sem duplicar); sigo com o verificável."
+            )
+        else:
+            # PRIMEIRA da categoria → cria e MARCA como canônica (próximas convergem aqui).
+            novo = await github.create_issue(
+                run.repo, f"[needs-human] #{run.issue_id}: {next(iter(humano)).titulo}"[:70],
+                needs_human_body(origem, txt),
+            )
+            if isinstance(novo, Ok):
+                await github.add_label(run.repo, novo.value.number, label)
+            pr_msg = (
+                _NEEDS_HUMAN_MARK + f"\n🧑‍💼 {len(humano)} bloqueador(es) irredutível(is) "
+                "(device físico/QA manual/decisão) → abri issue **needs-human**; "
+                "sigo no verificável."
+            )
+            ev_msg = (
+                f"🧑‍💼 {len(humano)} bloqueador(es) IRREDUTÍVEL(is) → needs-human; "
+                "sigo com o verificável."
+            )
+        await github.comment_pr(run.repo, pr_number, pr_msg)
         if store is not None and now is not None:
             await store.append_session_event(
-                run.tenant, run.id, "message", now,
-                text=f"🧑‍💼 {len(humano)} bloqueador(es) IRREDUTÍVEL(is) → needs-human; "
-                "sigo com o verificável.",
+                run.tenant, run.id, "message", now, text=ev_msg,
             )
     return aprov, filtrado
+
+
+async def _canonical_needs_human(
+    github: GithubPrOps, repo: str, label: str
+) -> int | None:
+    """Nº da issue canônica ABERTA de uma categoria de needs-human (marcada por ``label``), ou
+    None. CONVERGÊNCIA do dedup: achando-a, o harness aponta pra ela em vez de criar outra."""
+    got = await github.list_open_issues_rich(repo, limit=100)
+    if not isinstance(got, Ok):
+        return None
+    for num, _title, labels in got.value:
+        if label in labels:
+            return num
+    return None
 
 
 async def run_pr_cycle(

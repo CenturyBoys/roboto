@@ -66,6 +66,39 @@ def classify(text: str) -> VerifyTier:
     return VerifyTier.CODIGO
 
 
+# CATEGORIA do irredutível — p/ CONVERGIR needs-human numa issue canônica por tipo (dedup) em vez de
+# duplicar uma por PR. Ordem = prioridade (device vence qa vence produto vence ux). Determinístico.
+_CATEGORIAS: tuple[tuple[str, re.Pattern[str]], ...] = (
+    ("device", re.compile(
+        r"\b(aparelho|aparelhos|celular|smartphone|iphone|ipad|android|ios|dispositivo real|"
+        r"dispositivos reais|device real|devices reais|físic[oa]s?|hardware real)\b",
+        re.IGNORECASE)),
+    ("qa", re.compile(
+        r"\b(manualmente|qa manual|teste manual|homologa\w*)\b", re.IGNORECASE)),
+    ("produto", re.compile(
+        r"\b(decis[ãa]o de produto|definir (?:o )?fluxo|stakeholder|"
+        r"aprova\w* do (?:cliente|lojista|dono))\b", re.IGNORECASE)),
+    ("ux", re.compile(
+        r"\b(subjetiv\w*|est[ée]tic\w*|\bUX\b|parecer humano|julgamento)\b", re.IGNORECASE)),
+)
+_CANONICAL_LABEL_PREFIX = "needs-human:"
+
+
+def human_category(text: str) -> str:
+    """Categoria estável de um bloqueador IRREDUTÍVEL (device/qa/produto/ux), p/ convergir a
+    needs-human numa issue canônica por tipo. Default 'geral' se humano mas sem categoria clara."""
+    for cat, rx in _CATEGORIAS:
+        if rx.search(text or ""):
+            return cat
+    return "geral"
+
+
+def canonical_human_label(category: str) -> str:
+    """Label que MARCA a issue canônica de uma categoria de needs-human (ex.: 'needs-human:device').
+    O harness procura por ela antes de abrir outra needs-human → converge em vez de duplicar."""
+    return _CANONICAL_LABEL_PREFIX + category
+
+
 @dataclass(frozen=True)
 class GateVerdict:
     """Decisão do gate p/ um conjunto de critérios/bloqueadores.

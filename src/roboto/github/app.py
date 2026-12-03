@@ -853,6 +853,33 @@ class GithubAppClient:
             if owns:
                 await client.aclose()
 
+    async def add_label(self, repo: str, number: int, label: str) -> Result[None, Error]:
+        """ADICIONA uma label à issue (POST — não mexe nas demais, ao contrário do
+        ``set_issue_state_label`` que troca os `status:*`). Usado p/ MARCAR a issue canônica de
+        needs-human (ex.: 'needs-human:device'), ponto de convergência do dedup. GitHub cria a label
+        se não existir; re-adicionar é idempotente (não duplica)."""
+        owns = self._client is None
+        client = (
+            self._client if self._client is not None else httpx.AsyncClient(timeout=self._timeout)
+        )
+        try:
+            token = await self._installation_token(client)
+            resp = await client.post(
+                f"{self._api}/repos/{repo}/issues/{number}/labels",
+                headers={
+                    "Authorization": f"Bearer {token}",
+                    "Accept": "application/vnd.github+json",
+                },
+                json={"labels": [label]},
+            )
+            resp.raise_for_status()
+            return Ok(None)
+        except httpx.HTTPError as exc:
+            return Err(Error("github", f"add_label {repo}#{number}: {exc}"))
+        finally:
+            if owns:
+                await client.aclose()
+
     async def remove_label(self, repo: str, number: int, label: str) -> Result[None, Error]:
         """Remove UMA label da issue (DELETE). O médico do grafo usa p/ tirar o `status:blocked`
         velho. Label ausente (404) = sucesso (idempotente — não havia o que remover)."""

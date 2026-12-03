@@ -4,11 +4,13 @@ from __future__ import annotations
 
 from datetime import UTC, datetime
 
+from roboto.agents.review import Finding
 from roboto.app.git_ops import GitError
 from roboto.app.pr_cycle import (
     _should_polish_minors,
     process_correct_tick,
     process_pr_run_tick,
+    route_human_blockers,
     run_pr_cycle,
 )
 from roboto.engines.port import EngineEvent, EngineEventKind
@@ -120,6 +122,8 @@ class _FakeGithub:
         self.blocker_state = "open"  # gate de dependência (J): estado da issue bloqueadora
         self.labels: list[str] = []  # gate de prontidão por label (#1046): status:blocked etc.
         self.created_issues: list[tuple[str, str]] = []  # self-heal (#322): deps auto-abertas
+        self.added_labels: list[tuple[int, str]] = []  # (número, label) — marca canônica
+        self.open_issues_rich: list[tuple[int, str, list[str]]] = []  # p/ testar convergência
         self.reviews: list[str] = []  # corpos de submit_review (review estruturado, Trilha D)
         self.merged: list[int] = []  # auto-merge (ROBOTO_AUTO_MERGE): PRs mergeados
         self.ci_errs = ""  # #233: saída de CI vermelha (default = CI verde); testes setam
@@ -144,7 +148,11 @@ class _FakeGithub:
     async def list_open_issues_rich(
         self, repo: str, *, limit: int = 20
     ) -> Result[list[tuple[int, str, list[str]]], Error]:
-        return Ok([])  # nada rastreado → self-heal cria
+        return Ok(list(self.open_issues_rich))  # default [] → self-heal/needs-human cria
+
+    async def add_label(self, repo: str, number: int, label: str) -> Result[None, Error]:
+        self.added_labels.append((number, label))
+        return Ok(None)
 
     async def find_open_pr(self, repo: str, head_branch: str) -> Result[int | None, Error]:
         return Ok(self._existing)
@@ -170,6 +178,9 @@ class _FakeGithub:
     async def comment_pr(self, repo: str, number: int, body: str) -> Result[None, Error]:
         self.comments.append(body)
         return Ok(None)
+
+    async def get_pr_comments(self, repo: str, number: int) -> Result[list[str], Error]:
+        return Ok(list(self.comments))  # idempotência do needs-human pela marca no PR
 
     async def merge_pr(self, repo: str, number: int) -> Result[bool, Error]:
         self.merged.append(number)
@@ -198,6 +209,44 @@ async def _run(store: InMemoryStore) -> object:
     )
     run, _ = await store.insert_run_if_absent(event, _T0)
     return run
+
+
+def _device_blocker() -> Finding:
+    return Finding(
+        titulo="Testar leitura de QR em aparelho real",
+        severidade="bloqueador", arquivo="", linha=0, confianca="alta",
+        recomendacao="Validar em iPhone e Android físicos",
+    )
+
+
+async def test_needs_human_cria_e_marca_canonica() -> None:
+    # 1ª needs-human da categoria: cria a issue E a MARCA (label canônica) p/ as próximas convergir.
+    store = InMemoryStore()
+    run = await _run(store)
+    gh = _FakeGithub()  # list_open_issues_rich vazio → não há canônica ainda
+    aprov, _ = await route_human_blockers(
+        [_device_blocker()], ["#x"], True,
+        github=gh, store=store, run=run, pr_number=42, now=_T0,  # type: ignore[arg-type]
+    )
+    assert aprov is True  # irredutível não barra o PR verificável
+    assert len(gh.created_issues) == 1  # criou a needs-human
+    assert gh.added_labels == [(901, "needs-human:device")]  # marcou canônica (901 = 900+1)
+
+
+async def test_needs_human_converge_na_canonica_sem_duplicar() -> None:
+    # JÁ existe a canônica (ex.: #439 marcada) → NÃO cria outra: aponta o PR e a origem pra ela.
+    store = InMemoryStore()
+    run = await _run(store)
+    gh = _FakeGithub()
+    gh.open_issues_rich = [(439, "Testar QR em device", ["needs-human:device"])]
+    aprov, _ = await route_human_blockers(
+        [_device_blocker()], ["#x"], True,
+        github=gh, store=store, run=run, pr_number=42, now=_T0,  # type: ignore[arg-type]
+    )
+    assert aprov is True
+    assert gh.created_issues == []  # NÃO duplicou
+    assert gh.added_labels == []  # não re-marcou
+    assert any("#439" in c for c in gh.comments)  # comentou apontando a canônica
 
 
 async def _cycle(gateway: _SeqGateway, *, max_attempts: int = 3):  # type: ignore[no-untyped-def]
