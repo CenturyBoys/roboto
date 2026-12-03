@@ -19,7 +19,8 @@ export const NAV: NavDef[] = [
   { view: 'monitor', label: 'Monitor', icon: 'monitor' },
   { view: 'execs', label: 'Execuções', icon: 'execs' },
   { view: 'interactions', label: 'Interações', icon: 'bell' },
-  { view: 'issues', label: 'Issues', icon: 'issue' },
+  // 'Issues' saiu do NAV: o Mapa já mostra as issues em árvore e abre o detalhe ao clicar (a view
+  // 'issues' segue existindo p/ o detalhe via openIssueFromMap — só não é mais uma aba redundante).
   { view: 'mapa', label: 'Mapa', icon: 'map' },
   { view: 'costs', label: 'Custos', icon: 'cost' },
   { view: 'reviewpr', label: 'Revisar PR', icon: 'pr' },
