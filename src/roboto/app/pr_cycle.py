@@ -19,6 +19,7 @@ from typing import Protocol
 
 from roboto.agents.refiner import IssueDraft
 from roboto.agents.review import (
+    Finding,
     PullRequest,
     ReviewVerdict,
     check_issue_readiness,
@@ -150,6 +151,9 @@ class GithubPrOps(Protocol):
     async def get_pr_diff(self, repo: str, number: int) -> Result[str, Error]: ...
 
     async def comment_pr(self, repo: str, number: int, body: str) -> Result[None, Error]: ...
+
+    # gate de verificabilidade: lê os comentários do PR p/ a marca de idempotência do needs-human
+    async def get_pr_comments(self, repo: str, number: int) -> Result[list[str], Error]: ...
 
     # auto-merge (toggle ROBOTO_AUTO_MERGE): mergeia o PR aprovado + CI verde. Default off (D7).
     async def merge_pr(self, repo: str, number: int) -> Result[bool, Error]: ...
@@ -305,6 +309,52 @@ def _should_polish_minors(
         aprovado and close_minors and n_minores > 0
         and not minor_done and review_calls < max_attempts
     )
+
+
+_NEEDS_HUMAN_MARK = "<!-- roboto:needs-human -->"
+
+
+async def route_human_blockers(
+    findings: list[Finding], issues: list[str], aprovado: bool, *,
+    github: GithubPrOps, store: Store | None, run: Run, pr_number: int, now: datetime | None,
+) -> tuple[bool, list[str]]:
+    """GATE DE VERIFICABILIDADE (rede de segurança, Verifier's Law) — usado no impl E no correct.
+    Separa o bloqueador que o fleet VERIFICA (código/esforço → ficam no loop) do IRREDUTÍVEL
+    (humano: device físico, QA manual, decisão de produto → vira issue needs-human e NÃO barra o PR
+    verificável). Idempotente pela marca no PR. Devolve (aprovado_sem_humano, issues_sem_humano)."""
+    humano = {
+        f for f in findings
+        if f.severidade == "bloqueador"
+        and classify(f"{f.titulo} {f.recomendacao}") is VerifyTier.HUMANO
+    }
+    if not humano:
+        return aprovado, issues
+    aprov = not any(f.severidade == "bloqueador" and f not in humano for f in findings)
+    filtrado = [
+        i for f, i in zip(findings, issues, strict=True)
+        if not (f.severidade == "bloqueador" and f in humano)
+    ]
+    coms = await github.get_pr_comments(run.repo, pr_number)
+    ja_criou = isinstance(coms, Ok) and any(_NEEDS_HUMAN_MARK in c for c in coms.value)
+    if not ja_criou:
+        origem = int(run.issue_id) if run.issue_id.isdigit() else 0
+        txt = [f"{f.titulo} — {f.recomendacao}" for f in humano]
+        await github.create_issue(
+            run.repo, f"[needs-human] #{run.issue_id}: {next(iter(humano)).titulo}"[:70],
+            needs_human_body(origem, txt),
+        )
+        await github.comment_pr(
+            run.repo, pr_number,
+            _NEEDS_HUMAN_MARK + f"\n🧑‍💼 {len(humano)} bloqueador(es) irredutível(is) "
+            "(device físico/QA manual/decisão) → abri issue **needs-human**; sigo no verificável.",
+        )
+        if store is not None and now is not None:
+            await store.append_session_event(
+                run.tenant, run.id, "message", now,
+                text=f"🧑‍💼 {len(humano)} bloqueador(es) IRREDUTÍVEL(is) → needs-human; "
+                "sigo com o verificável.",
+            )
+    return aprov, filtrado
 
 
 async def run_pr_cycle(
@@ -1068,38 +1118,11 @@ async def run_pr_cycle(
             f"[{f.severidade}] {f.titulo} ({f.arquivo}:{f.linha}) — {f.recomendacao}"
             for f in findings
         ]
-        # GATE DE VERIFICABILIDADE (rede de segurança, Verifier's Law): separa o bloqueador que o
-        # fleet VERIFICA (código/esforço → ficam no loop) do IRREDUTÍVEL (humano: device físico, QA
-        # manual, decisão de produto → vira issue needs-human e NÃO barra o PR verificável). Mata o
-        # giro em falso do cluster da câmera (#431). O shift-left completo é no refino (fatia 2).
-        _humano = {
-            f for f in findings
-            if f.severidade == "bloqueador"
-            and classify(f"{f.titulo} {f.recomendacao}") is VerifyTier.HUMANO
-        }
-        if _humano:
-            # verificáveis (código/esforço) AINDA barram; humano não. Feedback exclui o humano.
-            aprovado = not any(
-                f.severidade == "bloqueador" and f not in _humano for f in findings
-            )
-            issues = [
-                i for f, i in zip(findings, issues, strict=True)
-                if not (f.severidade == "bloqueador" and f in _humano)
-            ]
-            if not state.get("needs_human_done") and store is not None and now is not None:
-                _origem = int(run.issue_id) if run.issue_id.isdigit() else 0
-                _txt = [f"{f.titulo} — {f.recomendacao}" for f in _humano]
-                await github.create_issue(
-                    run.repo,
-                    f"[needs-human] #{run.issue_id}: {next(iter(_humano)).titulo}"[:70],
-                    needs_human_body(_origem, _txt),
-                )
-                state["needs_human_done"] = 1
-                await store.append_session_event(
-                    run.tenant, run.id, "message", now,
-                    text=f"🧑‍💼 {len(_humano)} bloqueador(es) IRREDUTÍVEL(is) (device/decisão) → "
-                    "abri issue needs-human; sigo com o verificável.",
-                )
+        # GATE DE VERIFICABILIDADE (rede de segurança): humano → needs-human, não barra verificável
+        aprovado, issues = await route_human_blockers(
+            findings, issues, aprovado,
+            github=github, store=store, run=run, pr_number=pr.number, now=now,
+        )
         # #3 visibilidade: surfa o VEREDITO do review no feed a cada tentativa. Sem isto o console
         # só mostrava o lado do implement (CI local) — o operador não via O QUÊ o review reprovou
         # entre as voltas, só o agregado final no encerramento. Agora cada review deixa rastro.
@@ -1582,7 +1605,13 @@ async def process_correct_tick(
         issues = [f"[{f.severidade}] {f.titulo} — {f.recomendacao}" for f in findings]
         from roboto.agents.review import aprovado_por_findings
 
-        return ReviewVerdict(approved=aprovado_por_findings(findings), issues=issues)
+        # gate de verificabilidade TAMBÉM no correct (era o furo: as PRs da câmera giravam aqui, sem
+        # o gate). Bloqueador humano → needs-human + sai do loop; verificável segue a correção.
+        aprovado, issues = await route_human_blockers(
+            findings, issues, aprovado_por_findings(findings),
+            github=github, store=store, run=run, pr_number=pr_number, now=moment,
+        )
+        return ReviewVerdict(approved=aprovado, issues=issues)
 
     try:
         head = await github.get_pr_head(run.repo, pr_number)
