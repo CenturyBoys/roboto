@@ -29,6 +29,9 @@ function ToolBurst({ tools }: { tools: string[] }) {
               · {t}
             </li>
           ))}
+          <li className="mt-1 border-t border-border pt-1 not-italic opacity-70">
+            só o nome é guardado — argumentos e resultado não são armazenados
+          </li>
         </ul>
       )}
     </div>
@@ -117,7 +120,7 @@ export function Timeline({
     <Card data-testid="timeline">
       <div className="flex items-center gap-2">
         <CardLabel className="!m-0 flex-1">
-          Conversa com o agente{' '}
+          Thread{' '}
           {live ? (
             <span className="text-success">· ao vivo</span>
           ) : (
@@ -230,6 +233,10 @@ export function Timeline({
           {sending ? '…' : 'Enviar'}
         </Button>
       </div>
+      <p className="mt-1 text-[11px] text-muted">
+        ⓘ fica salvo: suas mensagens, o texto do motor e o nome das ações · não é salvo: o
+        raciocínio e os argumentos/resultado das ações.
+      </p>
     </Card>
   )
 }
