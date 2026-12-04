@@ -123,12 +123,39 @@ async def drive_session(
         if s.native_session_id:
             resume = s.native_session_id  # pega a mais recente (a lista vem em ordem)
 
+    # GATE SELETIVO de destrutivo: onde o Bash é liberado (resolução), NÃO limitamos o poder (ele
+    # consolida/organiza issues via gh), mas EXIGIMOS confirmação antes de FECHAR/EDITAR/DELETAR
+    # (gh/git/rm) — reusa a interação D24 (o humano dá "sim" no chat). Leitura/criação flui livre.
+    # Refino é read-only (Bash bloqueado) → não precisa de gate; segue fluido (bypassPermissions).
+    can_use_tool = None
+    if not read_only:
+        from claude_agent_sdk import PermissionResultAllow, PermissionResultDeny
+
+        from roboto.app.approval_gate import make_approval_callback
+        from roboto.app.resolve_gate import is_destructive
+
+        _approve = make_approval_callback(
+            store=store, live=live, tenant=run.tenant, execution_id=run.id, now=now,
+        )
+
+        async def can_use_tool(
+            tool_name: str, tool_input: dict[str, object], _ctx: object
+        ) -> object:
+            destrutivo, _resumo = is_destructive(tool_name, dict(tool_input or {}))
+            if not destrutivo:
+                return PermissionResultAllow()  # leitura/criação/aditivo → sem fricção
+            decision = await _approve(tool_name, dict(tool_input or {}))  # destrutivo → pede OK
+            if decision.allow:
+                return PermissionResultAllow()
+            return PermissionResultDeny(message=decision.reason or "negado pelo humano")
+
     def _build_options(resume_id: str | None) -> ClaudeAgentOptions:
-        # bypassPermissions: leitura FLUIDA (não trava pedindo aprovação a cada ação, o que deixava
-        # o run em "awaiting" e impedia o interromper). O humano controla por interromper/encerrar.
+        # Sem Bash (refino): bypassPermissions = leitura fluida. Com Bash (resolução): "default" +
+        # can_use_tool → o gate seletivo roda (só o destrutivo pede OK; o resto flui igual).
         return ClaudeAgentOptions(
             cwd=workdir,
-            permission_mode="bypassPermissions",
+            permission_mode="bypassPermissions" if can_use_tool is None else "default",
+            can_use_tool=can_use_tool,
             system_prompt=copilot_system,
             # teto por mensagem: alto o bastante pra uma resposta real (ler pontual + responder) sem
             # empacar, mas ainda um backstop contra runaway. Com `resume`, raramente chega perto.
