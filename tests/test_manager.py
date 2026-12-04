@@ -9,6 +9,7 @@ from roboto.app.manager import manager_prompt, manager_takeover_prompt, run_mana
 from roboto.app.pr_cycle import manager_rescue_to_pr
 from roboto.engines.port import EngineEvent, EngineEventKind, RunSpec
 from roboto.orchestrator.model import Engine, Error, Run, RunState
+from roboto.orchestrator.store import InMemoryStore
 from roboto.result import Err, Ok, Result
 
 
@@ -69,6 +70,19 @@ async def test_run_manager_false_se_motor_nao_inicia() -> None:
     assert ok is False
 
 
+async def test_run_manager_persiste_eventos_com_author_manager() -> None:
+    # com store/execution_id/now, o gerente vira visível no feed da Thread como author="manager"
+    store = InMemoryStore()
+    now = datetime(2026, 12, 4, tzinfo=UTC)
+    ok = await run_manager(
+        lambda: _FakeMgr(), tenant="acme", repo="acme/app", workdir="/w", prompt="resolva",
+        store=store, execution_id=7, now=now,
+    )
+    assert ok is True
+    evs = await store.session_events(7, 0, 10)
+    assert [(e.kind, e.author, e.text) for e in evs] == [("message", "manager", "consertando…")]
+
+
 # --- escada worker→gerente→humano na FALHA de implementação (manager_rescue_to_pr) ---------------
 
 def _run(rid: int = 7) -> Run:
@@ -124,7 +138,9 @@ class _FakeStore:
         self.events: list[str] = []
         self.effects: list[str] = []
 
-    async def append_session_event(self, tenant, run_id, kind, now, *, text="", session_id=None):  # type: ignore[no-untyped-def]
+    async def append_session_event(  # type: ignore[no-untyped-def]
+        self, tenant, run_id, kind, now, *, text="", tool="", session_id=None, author="worker"
+    ):
         self.events.append(text)
 
     async def enqueue_effect(self, tenant, run_id, etype, payload, key, now):  # type: ignore[no-untyped-def]

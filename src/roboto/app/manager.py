@@ -13,9 +13,11 @@ chamador, re-rodando o CI. Assim o guarda-corpo (não abrir PR vermelho) segue v
 from __future__ import annotations
 
 from collections.abc import Callable
+from datetime import datetime
 
 from roboto.app.engine_loop import guarded_events
-from roboto.engines.port import CodingEngine, RunSpec
+from roboto.engines.port import CodingEngine, EngineEventKind, RunSpec
+from roboto.orchestrator.store import Store
 from roboto.result import Err
 
 # fábrica do motor-gerente (modelo FORTE) — injetável (runtime constrói; teste passa um fake)
@@ -71,13 +73,26 @@ def manager_takeover_prompt(issue_title: str, issue_body: str, failure: str) -> 
 async def run_manager(
     make_manager: MakeManager, *, tenant: str, repo: str, workdir: str, prompt: str,
     idle_timeout: float | None = None,
+    store: Store | None = None, execution_id: int | None = None, now: datetime | None = None,
 ) -> bool:
     """Roda o GERENTE no workdir travado até terminar. `True` se o motor arrancou (NÃO é o veredito
-    do gate — quem re-verifica é o chamador, re-rodando o CI). `False` se o motor nem iniciou."""
+    do gate — quem re-verifica é o chamador, re-rodando o CI). `False` se o motor nem iniciou.
+
+    Se ``store``/``execution_id``/``now`` vierem, PERSISTE os eventos do gerente no feed com
+    ``author="manager"`` — assim a Thread mostra o gerente distinto do worker (conversa-frota)."""
     engine = make_manager()
     started = await engine.start(RunSpec(tenant=tenant, repo=repo, workdir=workdir, prompt=prompt))
     if isinstance(started, Err):
         return False
-    async for _ev in guarded_events(engine.events(), idle_timeout):
-        pass  # deixa o gerente editar/rodar/iterar; o watchdog de inatividade corta stall
+    async for ev in guarded_events(engine.events(), idle_timeout):
+        # deixa o gerente editar/rodar/iterar; o watchdog de inatividade corta stall
+        if store is not None and execution_id is not None and now is not None:
+            if ev.kind is EngineEventKind.MESSAGE and ev.text:
+                await store.append_session_event(
+                    tenant, execution_id, "message", now, text=ev.text, author="manager"
+                )
+            elif ev.kind is EngineEventKind.TOOL_CALL:
+                await store.append_session_event(
+                    tenant, execution_id, "tool_call", now, tool=ev.tool, author="manager"
+                )
     return True
