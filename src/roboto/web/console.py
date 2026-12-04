@@ -747,9 +747,9 @@ def console_routes(
             return JSONResponse({"error": "unauthorized"}, status_code=401)
         issue_id = str(request.path_params["number"])
         events = await store.issue_events(tenant, issue_id, 0, 2000)
-        phases: dict[int, str] = {}
+        phases: dict[int, dict[str, str]] = {}
         for r in await store.list_runs(tenant, 200, q=issue_id):
-            phases[r.id] = r.agent
+            phases[r.id] = {"agent": r.agent, "state": str(r.state)}
         items = [{**_event_dict(e), "execution_id": e.execution_id} for e in events]
         return JSONResponse({"events": items, "phases": phases})
 

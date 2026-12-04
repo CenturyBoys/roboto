@@ -42,7 +42,10 @@ export function ExecDetail({
 }) {
   const [data, setData] = useState<ExecutionDetail | null>(null)
   // thread CONTÍNUA da issue (fatia 7): o feed de TODOS os runs da issue (refino→impl→…) + suas msgs
-  const [issueFeed, setIssueFeed] = useState<{ events: FeedEvent[]; phases: Record<string, string> } | null>(null)
+  const [issueFeed, setIssueFeed] = useState<{
+    events: FeedEvent[]
+    phases: Record<string, { agent: string; state: string }>
+  } | null>(null)
   const [term, setTerm] = useState<Terminal | null>(null)
   const [diff, setDiff] = useState<PrDiff | null>(null)
   const [error, setError] = useState<string | null>(null)
