@@ -60,7 +60,14 @@ async function api<T>(path: string, init?: RequestInit): Promise<T> {
   return (await res.json()) as T
 }
 
-export const listExecutions = () => api<{ executions: Execution[] }>('/executions')
+export const listExecutions = (opts?: { limit?: number; offset?: number; issue?: string }) => {
+  const p = new URLSearchParams()
+  if (opts?.limit != null) p.set('limit', String(opts.limit))
+  if (opts?.offset != null) p.set('offset', String(opts.offset))
+  if (opts?.issue) p.set('issue', opts.issue)
+  const qs = p.toString()
+  return api<{ executions: Execution[] }>(`/executions${qs ? `?${qs}` : ''}`)
+}
 export const getExecution = (id: number) => api<ExecutionDetail>(`/executions/${id}`)
 export const getCosts = () => api<Costs>('/costs')
 export const getOverview = () => api<Overview>('/overview')

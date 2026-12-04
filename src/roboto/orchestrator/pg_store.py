@@ -598,12 +598,22 @@ class PostgresStore:
             )
         return row is not None
 
-    async def list_runs(self, tenant: str, limit: int) -> list[Run]:
+    async def list_runs(
+        self, tenant: str, limit: int, *, offset: int = 0, issue: str | None = None
+    ) -> list[Run]:
         async with self._pool.acquire() as conn:
-            rows = await conn.fetch(
-                f"SELECT {_RUN_COLS} FROM run WHERE tenant = $1 ORDER BY id DESC LIMIT $2",
-                tenant, limit,
-            )
+            if issue is not None:
+                rows = await conn.fetch(
+                    f"SELECT {_RUN_COLS} FROM run WHERE tenant = $1 AND issue_id = $2 "
+                    "ORDER BY id DESC LIMIT $3 OFFSET $4",
+                    tenant, issue, limit, offset,
+                )
+            else:
+                rows = await conn.fetch(
+                    f"SELECT {_RUN_COLS} FROM run WHERE tenant = $1 "
+                    "ORDER BY id DESC LIMIT $2 OFFSET $3",
+                    tenant, limit, offset,
+                )
             return [_row_to_run(r) for r in rows]
 
     async def get_run(self, run_id: int) -> Run | None:
