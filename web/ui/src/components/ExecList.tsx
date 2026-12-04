@@ -23,13 +23,13 @@ const BUCKETS: { key: string; label: string; states: string[] }[] = [
 const PAGE = 100 // tamanho da página ("carregar mais" soma +100)
 
 // Lista de execuções (torre de controle). Com `auto`, repõe a cada 4s sem recarregar a página.
-// Busca por issue (server-side, acha em TODOS os runs) + paginação (carregar mais) + filtro de estado.
+// Busca por nº da issue OU da execução (server-side, acha em TODOS os runs) + paginação + filtro.
 export function ExecList({ auto, onSelect }: { auto: boolean; onSelect: (id: number) => void }) {
   const [rows, setRows] = useState<Execution[]>([])
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState<string | null>(null)
   const [bucket, setBucket] = useState('todos')
-  const [issue, setIssue] = useState('') // busca por número da issue (server-side)
+  const [q, setQ] = useState('') // busca por nº da issue OU da execução (server-side)
   // `shown` = quantos runs a tela mostra (cresce com "carregar mais"). O load SEMPRE busca `shown`
   // a partir do offset 0 → o auto-refresh preserva a janela expandida (bug: antes voltava p/ 100).
   const [shown, setShown] = useState(PAGE)
@@ -38,7 +38,7 @@ export function ExecList({ auto, onSelect }: { auto: boolean; onSelect: (id: num
 
   const load = useCallback(async () => {
     try {
-      const d = await listExecutions({ limit: shown, offset: 0, issue: issue.trim() || undefined })
+      const d = await listExecutions({ limit: shown, offset: 0, q: q.trim() || undefined })
       setRows(d.executions)
       setHasMore(d.executions.length === shown) // veio cheio → pode haver mais no servidor
       setError(null)
@@ -47,7 +47,7 @@ export function ExecList({ auto, onSelect }: { auto: boolean; onSelect: (id: num
     } finally {
       setLoading(false)
     }
-  }, [issue, shown])
+  }, [q, shown])
 
   // "carregar mais" só AUMENTA a janela; o load (via dep de `shown`) refaz a busca já com +100.
   function loadMore() {
@@ -58,10 +58,10 @@ export function ExecList({ auto, onSelect }: { auto: boolean; onSelect: (id: num
     setLoadingMore(false)
   }, [rows])
 
-  // trocar a busca por issue volta a janela ao tamanho de 1 página (não herda um "shown" gigante)
+  // trocar a busca volta a janela ao tamanho de 1 página (não herda um "shown" gigante)
   useEffect(() => {
     setShown(PAGE)
-  }, [issue])
+  }, [q])
 
   useEffect(() => {
     void load()
@@ -103,19 +103,19 @@ export function ExecList({ auto, onSelect }: { auto: boolean; onSelect: (id: num
         <Stat label="Falhas" value={counts.falhas} />
       </div>
 
-      {/* busca por issue (server-side) + filtro por estado (chips) */}
+      {/* busca por nº da issue OU execução (server-side) + filtro por estado (chips) */}
       <div className="flex flex-wrap items-center gap-2" data-testid="exec-filters">
         <input
-          value={issue}
-          onChange={(e) => setIssue(e.target.value.replace(/[^0-9]/g, ''))}
+          value={q}
+          onChange={(e) => setQ(e.target.value.replace(/[^0-9]/g, ''))}
           inputMode="numeric"
-          placeholder="buscar nº da issue…"
-          aria-label="buscar execuções por número da issue"
-          className="w-40 rounded-lg border border-border bg-background px-2.5 py-1 text-xs outline-none focus:border-accent"
+          placeholder="buscar nº (issue ou exec)…"
+          aria-label="buscar execuções por número da issue ou da execução"
+          className="w-44 rounded-lg border border-border bg-background px-2.5 py-1 text-xs outline-none focus:border-accent"
         />
-        {issue && (
+        {q && (
           <button
-            onClick={() => setIssue('')}
+            onClick={() => setQ('')}
             aria-label="limpar busca"
             className="rounded-full border border-border px-2 py-1 text-xs text-muted hover:border-accent"
           >
@@ -142,10 +142,10 @@ export function ExecList({ auto, onSelect }: { auto: boolean; onSelect: (id: num
       {!rows.length ? (
         <EmptyState
           icon="⚡"
-          title={issue ? `Nenhuma execução para a issue #${issue}` : 'Nenhuma execução ainda'}
+          title={q ? `Nada encontrado para "${q}"` : 'Nenhuma execução ainda'}
           hint={
-            issue
-              ? 'Confira o número ou limpe a busca.'
+            q
+              ? 'Busca por nº da issue ou da execução. Confira o número ou limpe a busca.'
               : 'Abra uma issue e clique em Refinar ou Implementar — a execução aparece aqui ao vivo.'
           }
         />

@@ -599,14 +599,16 @@ class PostgresStore:
         return row is not None
 
     async def list_runs(
-        self, tenant: str, limit: int, *, offset: int = 0, issue: str | None = None
+        self, tenant: str, limit: int, *, offset: int = 0, q: str | None = None
     ) -> list[Run]:
         async with self._pool.acquire() as conn:
-            if issue is not None:
+            if q is not None:
+                # casa por nº da ISSUE OU nº da EXECUÇÃO (id::text evita erro se q não for numérico)
                 rows = await conn.fetch(
-                    f"SELECT {_RUN_COLS} FROM run WHERE tenant = $1 AND issue_id = $2 "
+                    f"SELECT {_RUN_COLS} FROM run WHERE tenant = $1 "
+                    "AND (issue_id = $2 OR id::text = $2) "
                     "ORDER BY id DESC LIMIT $3 OFFSET $4",
-                    tenant, issue, limit, offset,
+                    tenant, q, limit, offset,
                 )
             else:
                 rows = await conn.fetch(

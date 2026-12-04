@@ -29,14 +29,23 @@ async def test_offset_pagina_sem_repetir() -> None:
     assert {r.id for r in page1}.isdisjoint({r.id for r in page2})
 
 
-async def test_filtro_por_issue() -> None:
+async def test_busca_por_issue() -> None:
     store = InMemoryStore()
     await _mk(store, "468", "a")
     await _mk(store, "469", "b")
     await _mk(store, "468", "c")
-    so_468 = await store.list_runs("acme", 100, issue="468")
+    so_468 = await store.list_runs("acme", 100, q="468")
     assert len(so_468) == 2
     assert all(r.issue_id == "468" for r in so_468)
+
+
+async def test_busca_por_numero_da_execucao() -> None:
+    # o operador digita o nº da EXECUÇÃO (run id) — tem que achar, mesmo que a issue seja outra.
+    store = InMemoryStore()
+    rid = await _mk(store, "999", "a")  # issue 999
+    await _mk(store, "888", "b")
+    achados = await store.list_runs("acme", 100, q=str(rid))
+    assert [r.id for r in achados] == [rid]
 
 
 async def test_sem_offset_nem_issue_e_retrocompativel() -> None:
