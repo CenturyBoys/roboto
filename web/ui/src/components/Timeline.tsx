@@ -13,6 +13,13 @@ import { ToolActivity } from './ui/tool-activity'
 // parseAction mora no ApprovalCard agora; re-exporto p/ compat com quem importa daqui.
 export { parseAction } from './ApprovalCard'
 
+// Autor do turno (conversa-frota, fatia 3): rótulo + cor distintos. você/worker/gerente/sistema.
+// 'human'/'user' é tratado à parte (bolha à direita). Default (worker) = "agente".
+const AUTHOR_LABEL: Record<string, string> = { system: 'sistema', manager: 'gerente' }
+const AUTHOR_CLASS: Record<string, string> = { system: 'text-muted', manager: 'text-warning' }
+const authorLabel = (a?: string) => (a && AUTHOR_LABEL[a]) || 'agente'
+const authorClass = (a?: string) => (a && AUTHOR_CLASS[a]) || 'text-info'
+
 // pílula de ações COLAPSÁVEL: clica → lista os nomes das tools do burst (args não existem no feed
 // resumido; só em aprovações via parseAction). Mantém o ToolActivity como o estado fechado.
 function ToolBurst({ tools }: { tools: string[] }) {
@@ -172,7 +179,10 @@ export function Timeline({
             </div>
           ) : (
             <div key={idx} className="flex flex-col gap-0.5">
-              <span className="px-1 text-[11px] text-muted">agente</span>
+              <span className={'px-1 text-[11px] font-medium ' + authorClass(it.author)}>
+                {authorLabel(it.author)}
+                {it.author === 'manager' && <span className="ml-1 text-muted">· automático</span>}
+              </span>
               <div className="md rounded-lg border border-border bg-background/40 p-3 text-sm">
                 <Markdown remarkPlugins={[remarkGfm]}>{it.text}</Markdown>
               </div>

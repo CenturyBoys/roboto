@@ -261,7 +261,14 @@ def _interaction_dict(it: Interaction) -> dict[str, object]:
 
 
 def _event_dict(e: SessionEvent) -> dict[str, object]:
-    return {"id": e.id, "kind": e.kind, "text": e.text, "tool": e.tool, "at": e.at.isoformat()}
+    return {
+        "id": e.id,
+        "kind": e.kind,
+        "text": e.text,
+        "tool": e.tool,
+        "at": e.at.isoformat(),
+        "author": e.author,
+    }
 
 
 def _llm_dict(c: LlmCall) -> dict[str, object]:
@@ -556,7 +563,9 @@ def console_routes(
         if not text:
             return JSONResponse({"error": "text vazio"}, status_code=400)
         # registra a mensagem do humano no thread (kind "user") — o chat mostra os dois lados
-        await store.append_session_event(run.tenant, run.id, "user", datetime.now(UTC), text=text)
+        await store.append_session_event(
+            run.tenant, run.id, "user", datetime.now(UTC), text=text, author="human"
+        )
         live = hub.get(run.id) if hub is not None else None
         if live is not None:  # sessão já viva: enfileira o steer p/ o próximo turno
             await live.steer(text)
@@ -966,7 +975,8 @@ def console_routes(
         run, _ = await store.insert_run_if_absent(ev, when)
         await store.set_state(run.id, RunState.RUNNING, when)
         await store.append_session_event(
-            tenant, run.id, "message", when, text=f"🔎 Revisando PR #{number} de {author}…"
+            tenant, run.id, "message", when, text=f"🔎 Revisando PR #{number} de {author}…",
+            author="system",
         )
         from roboto.app.metering import MeteredGateway
 

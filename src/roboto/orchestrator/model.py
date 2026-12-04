@@ -183,6 +183,7 @@ class SessionEvent:
     tool: str
     at: datetime
     session_id: int | None = None
+    author: str = "worker"  # worker (motor) | system (harness) | human (steer) | manager (futuro)
 
 
 @dataclass(frozen=True)

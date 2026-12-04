@@ -213,6 +213,7 @@ async def _guard_secrets(
         await store.append_session_event(
             run.tenant, run.id, "message", now,
             text=f"🔒 secret-scan bloqueou o push: possível segredo no diff — {resumo}.",
+            author="system",
         )
     return resumo
 
@@ -387,7 +388,7 @@ async def route_human_blockers(
         await github.comment_pr(run.repo, pr_number, pr_msg)
         if store is not None and now is not None:
             await store.append_session_event(
-                run.tenant, run.id, "message", now, text=ev_msg,
+                run.tenant, run.id, "message", now, text=ev_msg, author="system",
             )
     return aprov, filtrado
 
@@ -671,6 +672,7 @@ async def run_pr_cycle(
                     run.tenant, run.id, "message", now,
                     text="♻️ sessão não retomada: a config do motor mudou (ex.: modelo "
                          "escalonado) — começo sessão nova p/ não herdar contexto incompatível.",
+                    author="system",
                 )
         spec = RunSpec(
             tenant=run.tenant, repo=run.repo, workdir=workdir,
