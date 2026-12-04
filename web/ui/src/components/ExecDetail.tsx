@@ -229,7 +229,7 @@ export function ExecDetail({
       <Card className="flex flex-wrap items-center gap-3">
         <CardLabel className="!m-0">
           Co-piloto{' '}
-          <span className={data.live ? 'text-green-300' : 'text-muted'}>
+          <span className={data.live ? 'text-success' : 'text-muted'}>
             · {data.live ? 'sessão viva' : 'inicie pelo chat'}
           </span>
         </CardLabel>
@@ -316,11 +316,11 @@ export function ExecDetail({
                   key={idx}
                   className={
                     line.startsWith('+') && !line.startsWith('+++')
-                      ? 'text-green-300'
+                      ? 'text-success'
                       : line.startsWith('-') && !line.startsWith('---')
-                        ? 'text-red-300'
+                        ? 'text-destructive'
                         : line.startsWith('@@')
-                          ? 'text-sky-300'
+                          ? 'text-info'
                           : 'text-muted'
                   }
                 >
@@ -393,12 +393,13 @@ function Row({ k, v }: { k: string; v: string }) {
 function RiskBadge({ risk }: { risk: Risk }) {
   if (!risk) return <span className="text-muted">—</span>
   const color =
-    risk.level === 'alto' ? 'text-red-300' : risk.level === 'medio' ? 'text-accent' : 'text-green-300'
-  const dot = risk.level === 'alto' ? '🔴' : risk.level === 'medio' ? '🟡' : '🟢'
+    risk.level === 'alto' ? 'text-destructive' : risk.level === 'medio' ? 'text-accent' : 'text-success'
+  const dotColor =
+    risk.level === 'alto' ? 'bg-destructive' : risk.level === 'medio' ? 'bg-accent' : 'bg-success'
   return (
     <span>
-      <span className={`font-mono font-bold ${color}`}>
-        {dot} {risk.level}
+      <span className={`inline-flex items-center gap-1 font-mono font-bold ${color}`}>
+        <span className={`inline-block size-2 rounded-full ${dotColor}`} aria-hidden /> {risk.level}
       </span>
       {risk.reasons.length > 0 && (
         <span className="text-muted"> · {risk.reasons.join(' · ')}</span>
@@ -414,7 +415,7 @@ function ToolUsageLine({ usage }: { usage: ToolUsage }) {
   const c = usage.by_category
   const eff = usage.efficiency
   const effColor =
-    eff === null ? 'text-muted' : eff >= 0.7 ? 'text-green-300' : eff >= 0.4 ? 'text-accent' : 'text-red-300'
+    eff === null ? 'text-muted' : eff >= 0.7 ? 'text-success' : eff >= 0.4 ? 'text-accent' : 'text-destructive'
   return (
     <>
       <span className={effColor}>

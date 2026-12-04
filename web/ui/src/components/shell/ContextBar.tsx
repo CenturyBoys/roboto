@@ -5,9 +5,9 @@ import type { Connection } from '@/lib/connections'
 import type { HealthState } from '@/components/shell/Sidebar'
 
 const DOT: Record<HealthState, string> = {
-  ok: 'bg-green-400',
+  ok: 'bg-success',
   setup: 'bg-accent',
-  down: 'bg-red-400',
+  down: 'bg-destructive',
   unknown: 'bg-border',
 }
 
@@ -56,7 +56,7 @@ export function ContextBar({
         title="recarrega a lista a cada 4s"
         className="ml-auto flex items-center gap-1.5 text-xs text-muted hover:text-foreground"
       >
-        <span className={cn('inline-block h-2 w-2 rounded-full', auto ? 'bg-green-400' : 'bg-border')} />
+        <span className={cn('inline-block h-2 w-2 rounded-full', auto ? 'bg-success' : 'bg-border')} />
         Auto-refresh {auto ? 'on' : 'off'}
       </button>
     </div>

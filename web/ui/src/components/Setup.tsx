@@ -100,7 +100,7 @@ export function Setup({ token, onReady }: { token: string; onReady: () => void }
             <span className="text-sm">
               {f.label}
               {f.required && <span className="text-accent"> *</span>}
-              {isSet(f.key) && <span className="ml-2 text-xs text-green-300">✓ definido</span>}
+              {isSet(f.key) && <span className="ml-2 text-xs text-success">✓ definido</span>}
             </span>
             <input
               type={f.secret ? 'password' : 'text'}

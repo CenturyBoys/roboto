@@ -158,7 +158,7 @@ function SecretField(props: {
         </button>
       </div>
       {props.value.trim() && (
-        <div className={'mt-1 text-xs ' + (props.wrong ? 'text-amber-400' : 'text-muted')}>
+        <div className={'mt-1 text-xs ' + (props.wrong ? 'text-warning' : 'text-muted')}>
           {props.wrong ? props.wrongHint : `${props.value.trim().length} caracteres`}
         </div>
       )}
@@ -190,7 +190,7 @@ function RoleToggle({
         onClick={onToggle}
         className={
           'relative h-5 w-9 shrink-0 rounded-full transition-colors disabled:opacity-40 ' +
-          (on ? 'bg-green-500/70' : 'bg-muted/30')
+          (on ? 'bg-success/70' : 'bg-muted/30')
         }
       >
         <span className={'absolute top-0.5 h-4 w-4 rounded-full bg-white transition-all ' + (on ? 'left-[18px]' : 'left-0.5')} />
@@ -657,7 +657,7 @@ export function ProvidersPanel() {
                                 <span className="rounded bg-background px-1 text-[10px] uppercase text-muted">
                                   {s.scope === 'engine' ? 'motor' : 'gateway'}
                                 </span>
-                                <span className={s.live ? 'text-[10px] text-green-300' : 'text-[10px] text-accent'}>
+                                <span className={s.live ? 'text-[10px] text-success' : 'text-[10px] text-accent'}>
                                   {s.live ? '· ao vivo' : '· restart'}
                                 </span>
                                 {isDefaultRule && (
@@ -670,7 +670,7 @@ export function ProvidersPanel() {
                                     aria-label="remover regra"
                                     title="voltar ao default (tira a etapa deste provedor)"
                                     onClick={() => setDraft((d) => ({ ...d, [s.key]: '' }))}
-                                    className="text-xs text-muted hover:text-red-300"
+                                    className="text-xs text-muted hover:text-destructive"
                                   >
                                     ✕
                                   </button>
@@ -698,7 +698,7 @@ export function ProvidersPanel() {
                                   onChange={(m) => setRuleModel(s.key, m)}
                                 />
                               </div>
-                              {warn && <div className="mt-1 text-xs text-amber-400">⚠ {warn}</div>}
+                              {warn && <div className="mt-1 text-xs text-warning">⚠ {warn}</div>}
                               <div className="mt-1 text-[11px] text-muted">
                                 efetivo: <span className="font-mono text-foreground">{(draft[s.key] ?? '') || s.default || '(default do motor)'}</span>
                               </div>
@@ -733,9 +733,9 @@ export function ProvidersPanel() {
 
 function StatusDot({ status }: { status: string }) {
   const map: Record<string, { c: string; t: string }> = {
-    ativo: { c: 'bg-green-400', t: 'ativo' },
+    ativo: { c: 'bg-success', t: 'ativo' },
     ocioso: { c: 'bg-muted', t: 'ocioso' },
-    atencao: { c: 'bg-amber-400 animate-pulse', t: 'atenção' },
+    atencao: { c: 'bg-warning animate-pulse', t: 'atenção' },
     vazio: { c: 'bg-muted/40', t: 'sem conta' },
   }
   const s = map[status] ?? map.vazio
@@ -769,11 +769,11 @@ function AccountCard(props: {
       style={{ borderLeftColor: stripe, borderLeftWidth: 3 }}
       className={
         'flex w-full min-w-[260px] max-w-[340px] flex-1 flex-col rounded-lg border border-border bg-background/40 p-3 transition-colors ' +
-        (props.flash ? 'ring-1 ring-green-500/40 ' : '')
+        (props.flash ? 'ring-1 ring-success/40 ' : '')
       }
     >
       {a.blocked && (
-        <div className="-mx-3 -mt-3 mb-2 rounded-t-lg bg-amber-500/15 px-3 py-1 text-[11px] text-amber-300">
+        <div className="-mx-3 -mt-3 mb-2 rounded-t-lg bg-warning/15 px-3 py-1 text-[11px] text-warning">
           🔒 Bloqueada — não entra em nenhum run
         </div>
       )}
@@ -790,7 +790,7 @@ function AccountCard(props: {
             <div className="flex items-center gap-1">
               {props.confirmDel ? (
                 <>
-                  <button disabled={props.busy} onClick={props.onDelete} className="rounded px-1.5 py-0.5 text-xs text-red-300 hover:text-red-200">
+                  <button disabled={props.busy} onClick={props.onDelete} className="rounded px-1.5 py-0.5 text-xs text-destructive hover:text-destructive/80">
                     confirmar
                   </button>
                   <button disabled={props.busy} onClick={props.onCancelDelete} className="rounded px-1.5 py-0.5 text-xs text-muted hover:text-foreground">
@@ -802,7 +802,7 @@ function AccountCard(props: {
                   <button aria-label="editar" disabled={props.busy} onClick={props.onEdit} className="flex h-8 w-8 items-center justify-center rounded text-muted hover:text-foreground">
                     ✎
                   </button>
-                  <button aria-label="remover" disabled={props.busy} onClick={props.onAskDelete} className="flex h-8 w-8 items-center justify-center rounded text-muted hover:text-red-300">
+                  <button aria-label="remover" disabled={props.busy} onClick={props.onAskDelete} className="flex h-8 w-8 items-center justify-center rounded text-muted hover:text-destructive">
                     🗑
                   </button>
                 </>
@@ -837,7 +837,7 @@ function AccountCard(props: {
             type="button"
             disabled={props.busy}
             onClick={props.onToggleBlock}
-            className={'rounded px-2 py-1 text-xs ' + (a.blocked ? 'text-green-300 hover:text-green-200' : 'text-amber-400 hover:text-amber-300')}
+            className={'rounded px-2 py-1 text-xs ' + (a.blocked ? 'text-success hover:text-success/80' : 'text-warning hover:text-warning/80')}
           >
             {a.blocked ? '🔓 Desbloquear' : '🔒 Bloquear conta'}
           </button>

@@ -109,7 +109,7 @@ export function Timeline({
         <CardLabel className="!m-0 flex-1">
           Conversa com o agente{' '}
           {live ? (
-            <span className="text-green-300">· ao vivo</span>
+            <span className="text-success">· ao vivo</span>
           ) : (
             <span className="text-muted">· sessão parada</span>
           )}

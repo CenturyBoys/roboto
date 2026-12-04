@@ -49,14 +49,14 @@ export function AutoMergeToggle() {
         aria-pressed={!!on}
         className={
           'flex w-full items-center justify-between rounded-lg border p-3 text-left transition ' +
-          (on ? 'border-red-500 bg-red-500/10' : 'border-border hover:border-border/70') +
+          (on ? 'border-destructive bg-destructive/10' : 'border-border hover:border-border/70') +
           (busy ? ' opacity-60' : '')
         }
       >
-        <span className={'text-sm font-medium ' + (on ? 'text-red-300' : 'text-foreground')}>
+        <span className={'text-sm font-medium ' + (on ? 'text-destructive' : 'text-foreground')}>
           {on === null ? 'carregando…' : on ? 'LIGADO — fleet mergeia sozinho ⚠️' : 'Desligado (merge é seu)'}
         </span>
-        <span className={'relative h-6 w-11 rounded-full transition ' + (on ? 'bg-red-500' : 'bg-border')}>
+        <span className={'relative h-6 w-11 rounded-full transition ' + (on ? 'bg-destructive' : 'bg-border')}>
           <span
             className={
               'absolute top-0.5 h-5 w-5 rounded-full bg-white transition ' +

@@ -121,7 +121,7 @@ export function ConnectDialog({
           {method !== 'token' && null /* placeholder: campos de login do próximo corte */}
         </div>
 
-        {erro && <p className="mt-3 text-xs text-red-300">{erro}</p>}
+        {erro && <p className="mt-3 text-xs text-destructive">{erro}</p>}
 
         <div className="mt-5 flex items-center justify-end gap-2">
           <Button variant="ghost" size="sm" onClick={onClose}>
