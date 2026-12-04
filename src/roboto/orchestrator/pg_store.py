@@ -70,7 +70,7 @@ def _row_to_session_event(row: Any) -> SessionEvent:
     return SessionEvent(
         id=row["id"], tenant=row["tenant"], execution_id=row["execution_id"],
         session_id=row["session_id"], kind=row["kind"], text=row["text"],
-        tool=row["tool"], at=row["at"],
+        tool=row["tool"], at=row["at"], author=row["author"],
     )
 
 
@@ -820,15 +820,18 @@ class PostgresStore:
         text: str = "",
         tool: str = "",
         session_id: int | None = None,
+        author: str = "worker",
     ) -> SessionEvent:
         async with self._pool.acquire() as conn:
             row = await conn.fetchrow(
                 """
-                INSERT INTO session_event (tenant, execution_id, session_id, kind, text, tool, at)
-                VALUES ($1, $2, $3, $4, $5, $6, $7)
-                RETURNING id, tenant, execution_id, session_id, kind, text, tool, at
+                INSERT INTO session_event
+                    (tenant, execution_id, session_id, kind, text, tool, at, author)
+                VALUES ($1, $2, $3, $4, $5, $6, $7, $8)
+                RETURNING
+                    id, tenant, execution_id, session_id, kind, text, tool, at, author
                 """,
-                tenant, execution_id, session_id, kind, text, tool, now,
+                tenant, execution_id, session_id, kind, text, tool, now, author,
             )
             return _row_to_session_event(row)
 
@@ -837,7 +840,7 @@ class PostgresStore:
     ) -> list[SessionEvent]:
         async with self._pool.acquire() as conn:
             rows = await conn.fetch(
-                "SELECT id, tenant, execution_id, session_id, kind, text, tool, at "
+                "SELECT id, tenant, execution_id, session_id, kind, text, tool, at, author "
                 "FROM session_event WHERE execution_id = $1 AND id > $2 ORDER BY id LIMIT $3",
                 execution_id, after_id, limit,
             )

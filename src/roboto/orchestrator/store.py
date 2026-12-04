@@ -188,6 +188,7 @@ class Store(Protocol):
         text: str = "",
         tool: str = "",
         session_id: int | None = None,
+        author: str = "worker",
     ) -> SessionEvent: ...
 
     async def session_events(
@@ -694,6 +695,7 @@ class InMemoryStore:
         text: str = "",
         tool: str = "",
         session_id: int | None = None,
+        author: str = "worker",
     ) -> SessionEvent:
         event = SessionEvent(
             id=len(self._session_events) + 1,
@@ -704,6 +706,7 @@ class InMemoryStore:
             tool=tool,
             at=now,
             session_id=session_id,
+            author=author,
         )
         self._session_events.append(event)
         return event

@@ -236,4 +236,5 @@ export interface FeedEvent {
   text: string
   tool: string
   at: string
+  author?: string // quem produziu: worker | system | human | manager (default worker no backend)
 }
