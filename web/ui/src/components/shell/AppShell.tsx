@@ -152,6 +152,13 @@ export function AppShell() {
 
   return (
     <div className="flex h-screen overflow-hidden">
+      {/* skip-nav (a11y): 1º Tab pula direto pro conteúdo; só visível quando focado por teclado */}
+      <a
+        href="#main-content"
+        className="sr-only focus:not-sr-only focus:absolute focus:left-2 focus:top-2 focus:z-50 focus:rounded-lg focus:bg-surface focus:px-3 focus:py-2 focus:text-sm focus:ring-2 focus:ring-ring"
+      >
+        Ir para o conteúdo
+      </a>
       {/* sidebar persistente (lg+) */}
       <div className="hidden border-r border-border lg:block">{sidebar(false)}</div>
 
@@ -184,12 +191,14 @@ export function AppShell() {
           </div>
         )}
 
-        {mode === 'loading' && <p className="p-5 text-muted">carregando…</p>}
+        {mode === 'loading' && (
+          <main className="p-5 text-muted">carregando…</main>
+        )}
 
         {mode === 'setup' && active && (
-          <div className="overflow-y-auto p-5">
+          <main className="overflow-y-auto p-5">
             <Setup token={active.token} onReady={() => window.location.reload()} />
-          </div>
+          </main>
         )}
 
         {mode === 'running' && active && (
@@ -201,7 +210,7 @@ export function AppShell() {
               onToggleAuto={() => setAuto((a) => !a)}
               onOpenMenu={() => setDrawerOpen(true)}
             />
-            <main className="flex-1 overflow-y-auto px-4 py-5 pb-20 sm:px-6 lg:pb-5">
+            <main id="main-content" className="flex-1 overflow-y-auto px-4 py-5 pb-20 sm:px-6 lg:pb-5">
               <div className="mx-auto max-w-5xl">
                 {/* h1 acessível da página (a11y: toda página precisa de um <h1>); as telas usam h2+ */}
                 <h1 className="sr-only">Cockpit da frota</h1>
@@ -239,7 +248,7 @@ export function AppShell() {
             </main>
 
             {/* tab bar inferior (celular): 4 views de alta frequência; o resto fica na gaveta */}
-            <nav className="fixed bottom-0 left-0 right-0 z-30 flex h-16 border-t border-border bg-surface pb-[env(safe-area-inset-bottom)] lg:hidden">
+            <nav aria-label="Navegação por abas" className="fixed bottom-0 left-0 right-0 z-30 flex h-16 border-t border-border bg-surface pb-[env(safe-area-inset-bottom)] lg:hidden">
               {MOBILE_TABS.map((v) => {
                 const def = NAV.find((n) => n.view === v)!
                 const on = view === v

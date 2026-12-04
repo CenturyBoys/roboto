@@ -54,10 +54,11 @@ export function ContextBar({
         onClick={onToggleAuto}
         data-testid="auto-refresh"
         title="recarrega a lista a cada 4s"
-        className="ml-auto flex items-center gap-1.5 text-xs text-muted hover:text-foreground"
+        aria-pressed={auto}
+        className="ml-auto flex min-h-11 items-center gap-1.5 px-2 text-xs text-muted hover:text-foreground"
       >
         <span className={cn('inline-block h-2 w-2 rounded-full', auto ? 'bg-success' : 'bg-border')} />
-        Auto-refresh {auto ? 'on' : 'off'}
+        <span aria-live="polite">Auto-refresh {auto ? 'on' : 'off'}</span>
       </button>
     </div>
   )
