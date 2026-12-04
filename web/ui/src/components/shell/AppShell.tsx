@@ -203,6 +203,8 @@ export function AppShell() {
             />
             <main className="flex-1 overflow-y-auto px-4 py-5 pb-20 sm:px-6 lg:pb-5">
               <div className="mx-auto max-w-5xl">
+                {/* h1 acessível da página (a11y: toda página precisa de um <h1>); as telas usam h2+ */}
+                <h1 className="sr-only">Cockpit da frota</h1>
                 {engine === '' && (
                   <div
                     data-testid="no-engine-banner"
