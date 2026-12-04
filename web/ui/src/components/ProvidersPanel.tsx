@@ -471,27 +471,20 @@ export function ProvidersPanel() {
     })
   }
 
-  // auto-derivação (o motor segue o provedor): assinatura é PRESA ao motor-binário. Roda JUNTO do
-  // "Aplicar ao vivo" (não ao escolher a conta) — mantém o modelo edit→aplicar e evita estado
-  // inconsistente se a troca falhar. Varre as regras de etapa 'engine' aplicadas: se alguma aponta
-  // p/ uma assinatura cujo motor difere do salvo, ajusta (ou avisa se duas assinaturas brigam).
-  async function deriveEngineFromSubscriptions() {
-    if (!engine || !stages) return
-    const needs = new Set<string>()
-    for (const s of stages) {
-      if (s.scope !== 'engine') continue
-      const acc = accounts?.find((a) => a.id === prefixOf(draft[s.key] ?? ''))
-      const need = acc ? ENGINE_FOR_SUBSCRIPTION[acc.kind] : undefined
-      if (need) needs.add(need)
-    }
-    if (needs.size > 1) {
-      toast('Assinaturas de motores diferentes em uso (Claude×ChatGPT) — só uma pode rodar por vez.', 'warning')
-      return
-    }
-    const [need] = [...needs]
-    if (need && engine.saved !== need) {
+  // Toggle do papel Motor de um card. O motor-binário SEGUE o provedor automaticamente: ligar Motor
+  // numa ASSINATURA fixa o CLI que ela exige (Claude→Claude Code, ChatGPT→Codex), nos bastidores e
+  // valendo no restart. API key serve qualquer motor → não mexe no binário.
+  async function toggleEngineRole(a: ProviderAccountPublic) {
+    const turningOn = !a.use_engine
+    await patchAccount(a, { use_engine: a.use_engine ? 'false' : 'true' })
+    const need = turningOn ? ENGINE_FOR_SUBSCRIPTION[a.kind] : undefined
+    if (need && engine && engine.saved !== need) {
       const next = await switchEngine(need, true)
-      if (next) toast(`Motor ajustado p/ ${engineLabel(need)} — a assinatura em uso exige esse motor (aplica no restart).`, 'warning')
+      if (next)
+        toast(
+          `Motor ajustado p/ ${engineLabel(need)} — a assinatura "${a.id}" exige esse motor (aplica no restart).`,
+          'warning',
+        )
     }
   }
   function setRuleModel(key: string, model: string) {
@@ -538,8 +531,6 @@ export function ProvidersPanel() {
       setStages(res.stages)
       setDraft(Object.fromEntries(res.stages.map((s) => [s.key, s.value])))
       toast(pendingRestart ? 'Aplicado — etapas de restart valem no próximo boot.' : 'Modelos aplicados ao vivo ⚡', 'success')
-      // o motor segue o provedor: se uma regra de motor passou a apontar p/ assinatura, ajusta o CLI
-      await deriveEngineFromSubscriptions()
     } catch {
       toast('Erro ao aplicar os modelos.', 'error')
     } finally {
@@ -568,57 +559,23 @@ export function ProvidersPanel() {
 
       {/* motor-binário (CLI): quem RODA a implementação. Escolhido no boot; trocar aqui vale no
           próximo restart (como JEV) — o motor em execução já está instanciado. */}
-      {engine && engine.options && (
-        <div className="mb-4 rounded-lg border border-accent/20 bg-background/30 p-3">
-          <div className="mb-2 flex flex-wrap items-center gap-2">
-            <Icon name="gear" className="h-4 w-4 text-muted" />
-            <span className="text-sm font-medium text-foreground">Motor (CLI)</span>
-            {engine.pending_restart && (
-              <span className="inline-flex items-center gap-1 rounded border border-warning/40 bg-warning/10 px-2 py-0.5 text-xs font-medium text-warning">
-                aplica no restart · rodando: {engineLabel(engine.running)}
-              </span>
-            )}
-          </div>
-          {/* ajuda ANTES do controle: setting com consequência (restart) — contexto vem primeiro */}
-          <p className="mb-2 text-xs text-muted">
-            Quem roda a implementação. A troca vale no próximo restart. Assinatura Claude exige Claude
-            Code; assinatura ChatGPT exige Codex; API key (OpenRouter/OpenAI/Anthropic) serve qualquer
-            motor.
-          </p>
-          {/* segmented control (3–4 opções fixas): a opção salva fica destacada; ponto verde = em
-              execução; "sem motor" sinaliza risco (borda destrutiva no hover). */}
-          <div role="radiogroup" aria-label="motor de código (CLI)" className="flex flex-wrap gap-1">
-            {engine.options.map((o) => {
-              const isRunning = o === engine.running
-              const isSaved = o === engine.saved
-              return (
-                <button
-                  key={o || 'none'}
-                  type="button"
-                  role="radio"
-                  aria-checked={isSaved}
-                  disabled={busy}
-                  onClick={() => void switchEngine(o)}
-                  className={
-                    'inline-flex items-center gap-1 rounded-md border px-3 py-1 text-xs font-medium transition-colors disabled:opacity-50 ' +
-                    (isSaved
-                      ? 'border-accent bg-accent/15 text-accent'
-                      : 'border-border text-muted hover:text-foreground') +
-                    (o === '' ? ' hover:border-destructive/50' : '')
-                  }
-                >
-                  {engineLabel(o)}
-                  {isRunning && (
-                    <span className="inline-block h-1.5 w-1.5 rounded-full bg-success" title="em execução" />
-                  )}
-                </button>
-              )
-            })}
-          </div>
-        </div>
-      )}
+      {/* espelho read-only: o que serve GATEWAY e o que serve MOTOR hoje — derivado dos toggles dos
+          cards (o controle é lá). Sem menu de motor: ligou Motor numa conta, ela é o motor da vez. */}
+      <div className="mb-4 grid grid-cols-1 gap-3 sm:grid-cols-2">
+        <RoleSummary
+          title="Gateway"
+          accounts={accounts.filter((a) => a.enabled_gateway)}
+          empty="Nenhuma conta servindo o gateway."
+        />
+        <RoleSummary
+          title="Motor"
+          accounts={accounts.filter((a) => a.enabled_engine)}
+          via={engine?.running}
+          empty="Nenhuma conta servindo o motor."
+        />
+      </div>
 
-      {/* fronteira: acima = setting de instância (motor); abaixo = provedores e suas contas/regras */}
+      {/* fronteira: acima = papéis em uso (resumo); abaixo = provedores e suas contas/regras */}
       <div className="mb-2 text-[11px] font-medium uppercase tracking-wide text-muted">Provedores</div>
       {/* filtro local de provedores (client-side; cresce p/ Alibaba, DeepSeek, Jev, etc.) */}
       <div className="relative mb-3">
@@ -737,7 +694,7 @@ export function ProvidersPanel() {
                           onCancelDelete={() => setConfirmDel(null)}
                           onDelete={() => void remove(a.id)}
                           onToggleGateway={() => void patchAccount(a, { use_gateway: a.use_gateway ? 'false' : 'true' })}
-                          onToggleEngine={() => void patchAccount(a, { use_engine: a.use_engine ? 'false' : 'true' })}
+                          onToggleEngine={() => void toggleEngineRole(a)}
                           onToggleBlock={() => void patchAccount(a, { blocked: a.blocked ? 'false' : 'true' })}
                         />
                       ))}
@@ -860,6 +817,43 @@ export function ProvidersPanel() {
         </div>
       )}
     </Card>
+  )
+}
+
+// Quadro read-only de um PAPEL (Gateway/Motor): quais contas (tipo) o servem hoje. Derivado dos
+// toggles dos cards — é só o espelho de leitura rápida. "Motor" também mostra o CLI em execução.
+function RoleSummary({
+  title, accounts, via, empty,
+}: { title: string; accounts: ProviderAccountPublic[]; via?: string; empty: string }) {
+  return (
+    <div className="rounded-lg border border-border bg-background/30 p-3">
+      <div className="mb-2 flex flex-wrap items-center gap-2">
+        <span className="rounded bg-background px-1.5 text-[10px] font-medium uppercase tracking-wide text-muted">
+          {title}
+        </span>
+        {via && (
+          <span className="text-[11px] text-muted">
+            via <span className="text-foreground">{engineLabel(via)}</span>
+          </span>
+        )}
+      </div>
+      {accounts.length === 0 ? (
+        <p className="text-xs text-muted">{empty}</p>
+      ) : (
+        <div className="flex flex-wrap gap-1.5">
+          {accounts.map((a) => (
+            <span
+              key={a.id}
+              className="inline-flex items-center gap-1 rounded-md border border-border bg-background/40 px-2 py-1 text-xs"
+            >
+              <BrandAvatar slug={brandSlug(a.kind)} size={16} logo={10} />
+              <span className="font-mono text-foreground">{a.id}</span>
+              <span className="text-muted">· {KINDS[a.kind].short}</span>
+            </span>
+          ))}
+        </div>
+      )}
+    </div>
   )
 }
 

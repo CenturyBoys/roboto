@@ -133,18 +133,17 @@ test('o combobox usa o catálogo AO VIVO do provedor quando disponível (em vez 
   expect(await screen.findByText('claude-from-catalog')).toBeTruthy()
 })
 
-test('seletor de motor-binário troca e sinaliza restart (aplica no boot)', async () => {
-  const { engine } = stub()
+test('resumo read-only mostra quais contas servem Gateway e Motor (sem menu de motor)', async () => {
+  stub()
   render(<ProvidersPanel />)
-  // o segmented control fica no topo (global), sempre visível — não precisa expandir seção
-  await screen.findByLabelText('motor de código (CLI)')
-  // o motor salvo (claude_code) começa marcado
-  expect(screen.getByRole('radio', { name: /Claude Code/i }).getAttribute('aria-checked')).toBe('true')
-  // clicar em "Codex" → PUT /engine com engine=codex
-  fireEvent.click(screen.getByRole('radio', { name: /Codex/i }))
-  await waitFor(() => expect(engine).toHaveBeenCalledWith('codex'))
-  // o motor EM EXECUÇÃO continua claude_code → badge "aplica no restart"
-  expect(await screen.findByText(/aplica no restart/)).toBeTruthy()
+  // NÃO existe mais o seletor interativo de motor-binário
+  await screen.findByText('Provedores')
+  expect(screen.queryByLabelText('motor de código (CLI)')).toBeNull()
+  // o quadro "Motor" mostra o CLI em execução (via Claude Code) + as contas com papel motor
+  expect(await screen.findByText(/Claude Code/)).toBeTruthy()
+  // as contas (ids) com papel aparecem nos quadros (fixtures: ambas servem os dois papéis)
+  expect(screen.getAllByText('openrouter').length).toBeGreaterThan(0)
+  expect(screen.getAllByText('anthropic').length).toBeGreaterThan(0)
 })
 
 test('menu ⋯ da conta → Remover pede confirmação (não deleta direto)', async () => {
