@@ -5,8 +5,7 @@ import { FleetMonitor } from '@/components/FleetMonitor'
 import { Interactions } from '@/components/Interactions'
 import { IssuesList } from '@/components/IssuesList'
 import { IssueRefine } from '@/components/IssueRefine'
-import { IssueTree } from '@/components/IssueTree'
-import { ReviewPr } from '@/components/ReviewPr'
+import { MapaPanel } from '@/components/MapaPanel'
 import { ProvidersPanel } from '@/components/ProvidersPanel'
 import type { View } from '@/components/shell/nav'
 
@@ -45,12 +44,19 @@ export function ViewRouter({
         onOpenRun={openRunFromIssue}
       />
     )
-  if (view === 'mapa')
-    return <IssueTree onSelect={openIssueFromMap} onOpenExec={openRunFromIssue} />
+  // 'mapa' e 'reviewpr' agora são a MESMA tela (Mapa, com abas Mapa + PRs abertos). 'reviewpr'
+  // (compat / deep-link) abre direto na aba de PRs.
+  if (view === 'mapa' || view === 'reviewpr')
+    return (
+      <MapaPanel
+        onSelect={openIssueFromMap}
+        onOpenExec={openRunFromIssue}
+        initialTab={view === 'reviewpr' ? 'prs' : 'mapa'}
+      />
+    )
   if (view === 'monitor') return <FleetMonitor />
   if (view === 'interactions') return <Interactions />
   if (view === 'costs') return <Costs />
-  if (view === 'reviewpr') return <ReviewPr />
   // 'models' e 'accounts' agora são a MESMA tela (Contas e modelos, agrupada por provedor)
   if (view === 'models' || view === 'accounts') return <ProvidersPanel />
   return null

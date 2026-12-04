@@ -21,9 +21,10 @@ export const NAV: NavDef[] = [
   { view: 'interactions', label: 'Interações', icon: 'bell' },
   // 'Issues' saiu do NAV: o Mapa já mostra as issues em árvore e abre o detalhe ao clicar (a view
   // 'issues' segue existindo p/ o detalhe via openIssueFromMap — só não é mais uma aba redundante).
+  // 'Mapa' agora reúne o mapa de issues + a lista de PRs abertos em abas internas (a antiga aba
+  // 'Revisar PR' saiu do nav; a view 'reviewpr' segue no union e abre o Mapa já na aba de PRs).
   { view: 'mapa', label: 'Mapa', icon: 'map' },
   { view: 'costs', label: 'Custos', icon: 'cost' },
-  { view: 'reviewpr', label: 'Revisar PR', icon: 'pr' },
   // 'Modelos' e 'Contas' fundiram numa tela só, agrupada por provedor (trilha O). A view 'models'
   // segue no union por compat, mas não é mais uma aba — tudo vive em 'accounts' (ProvidersPanel).
   { view: 'accounts', label: 'Contas e modelos', icon: 'gear' },
