@@ -25,9 +25,11 @@ function stateDot(isEpic: boolean, blocked: boolean, state: string | null): stri
 export function IssueTree({
   onSelect,
   onOpenExec,
+  onOpenEpic,
 }: {
   onSelect: (n: number) => void
   onOpenExec?: (runId: number) => void
+  onOpenEpic?: (n: number) => void
 }) {
   const [graph, setGraph] = useState<IssueGraph | null>(null)
   const [error, setError] = useState<string | null>(null)
@@ -176,6 +178,19 @@ export function IssueTree({
             <span className="rounded-full bg-accent/15 px-2 py-0.5 text-[11px] text-accent">
               📦 épico
             </span>
+          )}
+          {node.is_epic && onOpenEpic && (
+            <button
+              type="button"
+              onClick={(e) => {
+                e.stopPropagation()
+                onOpenEpic(num)
+              }}
+              className="shrink-0 rounded-md border border-border px-2 py-0.5 text-[11px] text-muted hover:border-accent hover:text-foreground"
+              title="abre a thread do épico (progresso do Driver + filhos)"
+            >
+              💬 thread
+            </button>
           )}
           {node.is_epic && (() => {
             const dv = driverByEpic.get(num) ?? { state: 'off' as const, kids: [] as number[] }

@@ -7,6 +7,7 @@ export type View =
   | 'execs'
   | 'interactions'
   | 'issues'
+  | 'epic' // épico-thread (fatia 6): abre do Mapa; não é aba do nav
   | 'mapa'
   | 'costs'
   | 'reviewpr'
@@ -18,7 +19,7 @@ export type NavDef = { view: View; label: string; icon: IconName }
 export const NAV: NavDef[] = [
   { view: 'monitor', label: 'Monitor', icon: 'monitor' },
   { view: 'execs', label: 'Execuções', icon: 'execs' },
-  { view: 'interactions', label: 'Interações', icon: 'bell' },
+  { view: 'interactions', label: 'Inbox', icon: 'bell' },
   // 'Issues' saiu do NAV: o Mapa já mostra as issues em árvore e abre o detalhe ao clicar (a view
   // 'issues' segue existindo p/ o detalhe via openIssueFromMap — só não é mais uma aba redundante).
   // 'Mapa' agora reúne o mapa de issues + a lista de PRs abertos em abas internas (a antiga aba

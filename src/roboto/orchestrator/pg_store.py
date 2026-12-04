@@ -858,6 +858,20 @@ class PostgresStore:
             )
             return [_row_to_session_event(r) for r in rows]
 
+    async def issue_events(
+        self, tenant: str, issue_id: str, after_id: int, limit: int
+    ) -> list[SessionEvent]:
+        async with self._pool.acquire() as conn:
+            rows = await conn.fetch(
+                "SELECT se.id, se.tenant, se.execution_id, se.session_id, se.kind, se.text, "
+                "se.tool, se.at, se.author "
+                "FROM session_event se JOIN run r ON r.id = se.execution_id "
+                "WHERE r.tenant = $1 AND r.issue_id = $2 AND se.id > $3 "
+                "ORDER BY se.id LIMIT $4",
+                tenant, issue_id, after_id, limit,
+            )
+            return [_row_to_session_event(r) for r in rows]
+
     async def last_session_event_at(self, execution_id: int) -> datetime | None:
         async with self._pool.acquire() as conn:
             row = await conn.fetchrow(

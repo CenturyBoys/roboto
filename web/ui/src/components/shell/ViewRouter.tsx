@@ -6,6 +6,7 @@ import { Interactions } from '@/components/Interactions'
 import { IssuesList } from '@/components/IssuesList'
 import { IssueRefine } from '@/components/IssueRefine'
 import { MapaPanel } from '@/components/MapaPanel'
+import { EpicThread } from '@/components/EpicThread'
 import { ProvidersPanel } from '@/components/ProvidersPanel'
 import type { View } from '@/components/shell/nav'
 
@@ -13,11 +14,14 @@ type Props = {
   view: View
   selected: number | null
   selectedIssue: number | null
+  selectedEpic: number | null
   auto: boolean
   setSelected: (id: number | null) => void
   setSelectedIssue: (n: number | null) => void
   openRunFromIssue: (runId: number) => void
   openIssueFromMap: (n: number) => void
+  openEpicFromMap: (n: number) => void
+  backToMapa: () => void
 }
 
 // Roteador das views — corpo idêntico ao que vivia no App.tsx (só re-alojado na casca). As views e
@@ -26,11 +30,14 @@ export function ViewRouter({
   view,
   selected,
   selectedIssue,
+  selectedEpic,
   auto,
   setSelected,
   setSelectedIssue,
   openRunFromIssue,
   openIssueFromMap,
+  openEpicFromMap,
+  backToMapa,
 }: Props) {
   if (view === 'execs' && selected === null) return <ExecList auto={auto} onSelect={setSelected} />
   if (view === 'execs' && selected !== null)
@@ -46,11 +53,14 @@ export function ViewRouter({
     )
   // 'mapa' e 'reviewpr' agora são a MESMA tela (Mapa, com abas Mapa + PRs abertos). 'reviewpr'
   // (compat / deep-link) abre direto na aba de PRs.
-  if (view === 'mapa' || view === 'reviewpr')
+  if (view === 'epic' && selectedEpic !== null)
+    return <EpicThread number={selectedEpic} onBack={backToMapa} onOpenIssue={openIssueFromMap} />
+  if (view === 'mapa' || view === 'reviewpr' || view === 'epic')
     return (
       <MapaPanel
         onSelect={openIssueFromMap}
         onOpenExec={openRunFromIssue}
+        onOpenEpic={openEpicFromMap}
         initialTab={view === 'reviewpr' ? 'prs' : 'mapa'}
       />
     )
