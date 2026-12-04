@@ -56,6 +56,8 @@ export function Timeline({
   cost,
   risk,
   onChange,
+  fill = false,
+  header,
 }: {
   id: number
   interactions: Interaction[]
@@ -63,6 +65,8 @@ export function Timeline({
   cost?: Money
   risk?: Risk
   onChange: () => void
+  fill?: boolean // chat-first: ocupa a altura toda (feed rola internamente) em vez de max-h-60vh
+  header?: React.ReactNode // conteúdo extra no topo (ex.: tira de capítulos / ações da issue)
 }) {
   const events = useEventStream(id)
   const [detailed, setDetailed] = useState(false) // resumido (default) × detalhado (toda ação/msg)
@@ -124,7 +128,7 @@ export function Timeline({
   }
 
   return (
-    <Card data-testid="timeline">
+    <Card data-testid="timeline" className={fill ? 'flex h-full flex-col' : undefined}>
       <div className="flex items-center gap-2">
         <CardLabel className="!m-0 flex-1">
           Thread{' '}
@@ -159,13 +163,18 @@ export function Timeline({
         )}
       </div>
 
+      {header}
+
       <div
         ref={scrollRef}
         onScroll={(e) => {
           const el = e.currentTarget
           setStuck(el.scrollHeight - el.scrollTop - el.clientHeight < 40)
         }}
-        className="relative mt-2 flex max-h-[60vh] flex-col gap-2 overflow-y-auto"
+        className={
+          'relative mt-2 flex flex-col gap-2 overflow-y-auto ' +
+          (fill ? 'min-h-0 flex-1' : 'max-h-[60vh]')
+        }
       >
         {items.length === 0 && interactions.length === 0 && (
           <p className="text-muted">sem eventos ainda…</p>
