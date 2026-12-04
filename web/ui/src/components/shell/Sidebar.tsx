@@ -10,7 +10,7 @@ export type HealthState = 'ok' | 'setup' | 'down' | 'unknown'
 
 const DOT: Record<HealthState, string> = {
   ok: 'bg-success',
-  setup: 'bg-accent',
+  setup: 'bg-warning',
   down: 'bg-destructive animate-pulse', // vermelho pulsa: puxa o olho pro backend quebrado
   unknown: 'bg-border',
 }

@@ -125,7 +125,7 @@ export function ReviewPr() {
             {result.approved ? (
               <span className="font-bold text-success">✅ aprovado</span>
             ) : (
-              <span className="font-bold text-accent">🔁 pediu correções</span>
+              <span className="font-bold text-warning">🔁 pediu correções</span>
             )}
           </CardLabel>
           {/* mostra os achados sempre que houver — inclusive quando APROVOU com ressalvas menores,

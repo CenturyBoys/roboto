@@ -657,7 +657,7 @@ export function ProvidersPanel() {
                                 <span className="rounded bg-background px-1 text-[10px] uppercase text-muted">
                                   {s.scope === 'engine' ? 'motor' : 'gateway'}
                                 </span>
-                                <span className={s.live ? 'text-[10px] text-success' : 'text-[10px] text-accent'}>
+                                <span className={s.live ? 'text-[10px] text-success' : 'text-[10px] text-warning'}>
                                   {s.live ? '· ao vivo' : '· restart'}
                                 </span>
                                 {isDefaultRule && (
@@ -720,7 +720,7 @@ export function ProvidersPanel() {
         <div className="sticky bottom-0 -mx-4 -mb-4 mt-2 flex items-center justify-between gap-3 border-t border-border bg-surface/95 px-4 py-3 backdrop-blur">
           <span className="text-xs text-muted">
             {pendingCount} {pendingCount === 1 ? 'alteração' : 'alterações'} de modelo pendente{pendingCount === 1 ? '' : 's'}
-            {pendingRestart && <span className="ml-1 text-accent">· alguma exige restart</span>}
+            {pendingRestart && <span className="ml-1 text-warning">· alguma exige restart</span>}
           </span>
           <Button variant="default" disabled={busy} onClick={() => void applyModels()}>
             {busy ? 'aplicando…' : 'Aplicar ao vivo'}
