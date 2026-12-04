@@ -1057,6 +1057,7 @@ async def run_pr_cycle(
                             await run_manager(
                                 make_manager, tenant=run.tenant, repo=run.repo, workdir=workdir,
                                 prompt=manager_prompt(ci.which, ci.red, pr_title, contexto),
+                                store=store, execution_id=run.id, now=now,
                             )
                             await autoformat(workdir)
                             try:
@@ -1271,6 +1272,7 @@ async def manager_rescue_to_pr(
     await run_manager(
         make_manager, tenant=run.tenant, repo=run.repo, workdir=workdir,
         prompt=manager_takeover_prompt(issue_title, issue_body, failure),
+        store=store, execution_id=run.id, now=now,
     )
     await autoformat(workdir)
     try:
