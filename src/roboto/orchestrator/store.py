@@ -122,7 +122,9 @@ class Store(Protocol):
 
     async def pending_interactions(self, tenant: str, limit: int) -> list[Interaction]: ...
 
-    async def list_runs(self, tenant: str, limit: int) -> list[Run]: ...
+    async def list_runs(
+        self, tenant: str, limit: int, *, offset: int = 0, issue: str | None = None
+    ) -> list[Run]: ...
 
     async def get_run(self, run_id: int) -> Run | None: ...
 
@@ -552,13 +554,16 @@ class InMemoryStore:
     async def is_secret_allowed(self, run_id: int) -> bool:
         return run_id in self._secret_allowed
 
-    async def list_runs(self, tenant: str, limit: int) -> list[Run]:
+    async def list_runs(
+        self, tenant: str, limit: int, *, offset: int = 0, issue: str | None = None
+    ) -> list[Run]:
         runs = [
             self._runs[i]
             for i in sorted(self._runs, reverse=True)
             if self._runs[i].tenant == tenant
+            and (issue is None or self._runs[i].issue_id == issue)
         ]
-        return runs[:limit]
+        return runs[offset : offset + limit]
 
     async def get_run(self, run_id: int) -> Run | None:
         return self._runs.get(run_id)

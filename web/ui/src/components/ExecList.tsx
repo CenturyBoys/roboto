@@ -20,24 +20,46 @@ const BUCKETS: { key: string; label: string; states: string[] }[] = [
   { key: 'falhas', label: 'Falhas', states: ['failed', 'abandoned'] },
 ]
 
+const PAGE = 100 // tamanho da página ("carregar mais" soma +100)
+
 // Lista de execuções (torre de controle). Com `auto`, repõe a cada 4s sem recarregar a página.
+// Busca por issue (server-side, acha em TODOS os runs) + paginação (carregar mais) + filtro de estado.
 export function ExecList({ auto, onSelect }: { auto: boolean; onSelect: (id: number) => void }) {
   const [rows, setRows] = useState<Execution[]>([])
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState<string | null>(null)
   const [bucket, setBucket] = useState('todos')
+  const [issue, setIssue] = useState('') // busca por número da issue (server-side)
+  const [hasMore, setHasMore] = useState(false)
+  const [loadingMore, setLoadingMore] = useState(false)
 
+  // recarrega a 1ª página (reage à busca). O auto-refresh e a troca de busca passam por aqui.
   const load = useCallback(async () => {
     try {
-      const d = await listExecutions()
+      const d = await listExecutions({ limit: PAGE, offset: 0, issue: issue.trim() || undefined })
       setRows(d.executions)
+      setHasMore(d.executions.length === PAGE)
       setError(null)
     } catch {
       setError('Não consegui carregar as execuções. Verifique o token do console.')
     } finally {
       setLoading(false)
     }
-  }, [])
+  }, [issue])
+
+  // carrega a próxima página e ANEXA (não reinicia) — permite ver além das 100 primeiras.
+  async function loadMore() {
+    setLoadingMore(true)
+    try {
+      const d = await listExecutions({ limit: PAGE, offset: rows.length, issue: issue.trim() || undefined })
+      setRows((prev) => [...prev, ...d.executions])
+      setHasMore(d.executions.length === PAGE)
+    } catch {
+      /* silencioso: mantém o que já tem */
+    } finally {
+      setLoadingMore(false)
+    }
+  }
 
   useEffect(() => {
     void load()
@@ -69,14 +91,6 @@ export function ExecList({ auto, onSelect }: { auto: boolean; onSelect: (id: num
 
   if (loading) return <TableSkeleton rows={6} cols={5} />
   if (error) return <ErrorState message={error} onRetry={() => void load()} />
-  if (!rows.length)
-    return (
-      <EmptyState
-        icon="⚡"
-        title="Nenhuma execução ainda"
-        hint="Abra uma issue e clique em Refinar ou Implementar — a execução aparece aqui ao vivo."
-      />
-    )
 
   return (
     <div className="space-y-4">
@@ -87,8 +101,26 @@ export function ExecList({ auto, onSelect }: { auto: boolean; onSelect: (id: num
         <Stat label="Falhas" value={counts.falhas} />
       </div>
 
-      {/* filtro por estado (chips) */}
+      {/* busca por issue (server-side) + filtro por estado (chips) */}
       <div className="flex flex-wrap items-center gap-2" data-testid="exec-filters">
+        <input
+          value={issue}
+          onChange={(e) => setIssue(e.target.value.replace(/[^0-9]/g, ''))}
+          inputMode="numeric"
+          placeholder="buscar nº da issue…"
+          aria-label="buscar execuções por número da issue"
+          className="w-40 rounded-lg border border-border bg-background px-2.5 py-1 text-xs outline-none focus:border-accent"
+        />
+        {issue && (
+          <button
+            onClick={() => setIssue('')}
+            aria-label="limpar busca"
+            className="rounded-full border border-border px-2 py-1 text-xs text-muted hover:border-accent"
+          >
+            limpar ✕
+          </button>
+        )}
+        <span className="text-border">·</span>
         {BUCKETS.map((b) => (
           <button
             key={b.key}
@@ -105,7 +137,17 @@ export function ExecList({ auto, onSelect }: { auto: boolean; onSelect: (id: num
         ))}
       </div>
 
-      {filtered.length === 0 ? (
+      {!rows.length ? (
+        <EmptyState
+          icon="⚡"
+          title={issue ? `Nenhuma execução para a issue #${issue}` : 'Nenhuma execução ainda'}
+          hint={
+            issue
+              ? 'Confira o número ou limpe a busca.'
+              : 'Abra uma issue e clique em Refinar ou Implementar — a execução aparece aqui ao vivo.'
+          }
+        />
+      ) : filtered.length === 0 ? (
         <EmptyState
           title={`Nenhuma execução em "${active.label.toLowerCase()}"`}
           hint="Troque o filtro acima."
@@ -171,6 +213,19 @@ export function ExecList({ auto, onSelect }: { auto: boolean; onSelect: (id: num
             </table>
           </Card>
         </>
+      )}
+
+      {/* paginação: só quando a última página veio cheia (pode haver mais no servidor) */}
+      {hasMore && rows.length > 0 && (
+        <div className="flex justify-center pt-1">
+          <button
+            onClick={() => void loadMore()}
+            disabled={loadingMore}
+            className="rounded-full border border-border px-4 py-1.5 text-xs text-muted hover:border-accent disabled:opacity-50"
+          >
+            {loadingMore ? 'carregando…' : `Carregar mais (${rows.length} carregadas)`}
+          </button>
+        </div>
       )}
     </div>
   )
