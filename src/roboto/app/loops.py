@@ -380,6 +380,43 @@ async def process_driver_tick(
             )
 
 
+async def process_stall_watchdog(
+    store: Store, *, tenant: str, now: datetime, zombie_timeout_s: float,
+    is_live: Callable[[int], bool], verbose: bool = False,
+) -> list[int]:
+    """Watchdog de RUN ZUMBI (fora do motor). O idle-timeout do motor vive DENTRO do processo; se
+    ele morre calado (crash, OOM, saída sem atualizar estado), ninguém marca o run → fica RUNNING
+    pra sempre. Aqui, do lado do daemon: run RUNNING mudo há > zombie_timeout (e SEM sessão viva no
+    hub, que tem ciclo próprio) = processo morto → dead_letter (marca FAILED + GRAVA o motivo, que
+    vira observável). Devolve os ids reclamados. O silêncio é o heartbeat: motor vivo emite evento,
+    ou o próprio idle-timeout dele mata antes — silêncio longo só acontece com processo morto."""
+    log = logging.getLogger(__name__)
+    mortos: list[int] = []
+    for r in await store.list_runs(tenant, 200):
+        if r.state is not RunState.RUNNING or is_live(r.id):
+            continue
+        last = await store.last_session_event_at(r.id) or r.updated_at
+        silencio = (now - last).total_seconds()
+        if silencio > zombie_timeout_s:
+            motivo = (
+                f"watchdog: run RUNNING sem evento há {int(silencio)}s "
+                f"(> {int(zombie_timeout_s)}s) — processo do motor morto/sumido"
+            )
+            await store.dead_letter_run(r.id, motivo, now)
+            await store.append_session_event(r.tenant, r.id, "message", now, text="⚠️ " + motivo)
+            log.warning(
+                "watchdog: run %s (issue %s) zumbi → FAILED [%ds mudo]",
+                r.id, r.issue_id, int(silencio),
+            )
+            mortos.append(r.id)
+        elif verbose:
+            log.debug(
+                "watchdog: run %s RUNNING ok, %ds de silêncio (limite %ds)",
+                r.id, int(silencio), int(zombie_timeout_s),
+            )
+    return mortos
+
+
 async def poll_tick(
     channel: Channel,
     store: Store,

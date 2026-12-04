@@ -68,6 +68,7 @@ class Config:
     bot_login: str = ""  # opt-in por assignee (ROBOTO_BOT_LOGIN)
     code_intel: bool = True  # liga o MCP code-intel (ide_cc) no motor — economia de token (F)
     browser: bool = True  # liga o MCP Playwright (sobe serviço + navega headless) — ROBOTO_BROWSER
+    verbose: bool = False  # log DEBUG + diagnóstico detalhado (testes locais) — ROBOTO_VERBOSE
     ttyd_base: str = ""  # URL do terminal web (ttyd/tmux) p/ o console; vazio = botão desabilitado
     copilot_mode: str = "sdk"  # co-piloto do chat: "sdk" (ClaudeSDKClient) | "tmux" (CLI em tmux,
     # terminal real anexado + feed via transcript). COPILOT_MODE.
@@ -147,6 +148,8 @@ SETTABLE_KEYS: tuple[str, ...] = (
     "ROBOTO_BOT_LOGIN",
     "ROBOTO_CODE_INTEL",
     "ROBOTO_BROWSER",  # liga o MCP Playwright (browser headless) no impl/gerente — reproduzir UI
+    "ROBOTO_VERBOSE",  # log DEBUG + diagnóstico (testes locais / correção de falhas nossas)
+    "ROBOTO_ZOMBIE_TIMEOUT",  # s sem evento num run RUNNING → watchdog mata (0 = auto: idle*3)
     "TTYD_BASE",
     "COPILOT_MODE",
     "REFINE_MODEL",
@@ -295,6 +298,7 @@ def load_config(env: Mapping[str, str]) -> Result[Config, Error]:
             bot_login=env.get("ROBOTO_BOT_LOGIN", ""),
             code_intel=env.get("ROBOTO_CODE_INTEL", "1") not in ("0", "false", "no"),
             browser=env.get("ROBOTO_BROWSER", "1") not in ("0", "false", "no"),
+            verbose=env.get("ROBOTO_VERBOSE", "0") not in ("0", "false", "no", ""),
             ttyd_base=env.get("TTYD_BASE", ""),
             copilot_mode=env.get("COPILOT_MODE", "sdk"),
             refine_model=env.get("REFINE_MODEL", ""),

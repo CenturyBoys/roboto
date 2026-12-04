@@ -25,6 +25,7 @@ from roboto.app.loops import (
     process_driver_tick,
     process_refine_tick,
     process_run_tick,
+    process_stall_watchdog,
     run_periodic,
 )
 from roboto.app.mcp_config import build_mcp_servers
@@ -88,6 +89,16 @@ def _probe_chromium() -> bool:
 
 
 async def _run_daemon(config: Config, store: Store) -> None:
+    # VERBOSE (ROBOTO_VERBOSE): sobe o logger `roboto` p/ DEBUG — testes locais e correção de falhas
+    # nossas (ver os pontos: claim, stall, watchdog, refresh de token). Garante um handler se o
+    # ambiente não configurou logging (fora do uvicorn). Off = INFO (barulho mínimo em produção).
+    if config.verbose:
+        _root = logging.getLogger("roboto")
+        _root.setLevel(logging.DEBUG)
+        if not logging.getLogger().handlers:
+            logging.basicConfig(level=logging.DEBUG)
+        logger.info("modo VERBOSE ligado (DEBUG) — diagnóstico detalhado")
+
     adapters = build_adapters(config, store)  # router inclui telegram_question
     hub = SessionHub()  # sessões vivas do co-piloto (Fatia 5); o driver interativo as registra
 
@@ -581,6 +592,17 @@ async def _run_daemon(config: Config, store: Store) -> None:
                 )
                 logger.info("token-sync: oauth da assinatura atualizado (hot-reload)")
 
+        async def _run_stall_watchdog() -> None:
+            # WATCHDOG de run zumbi: o idle-timeout vive DENTRO do motor; se o processo morre
+            # calado, ninguém marca o run → fica RUNNING pra sempre (foi o #468/run 176). Aqui, do
+            # lado do daemon: run RUNNING mudo há > zombie_timeout → FAILED + GRAVA o motivo.
+            idle = int(os.environ.get("ROBOTO_ENGINE_IDLE_TIMEOUT", "300") or "300")
+            zt = int(os.environ.get("ROBOTO_ZOMBIE_TIMEOUT", "0") or "0") or max(900, idle * 3)
+            await process_stall_watchdog(
+                store, tenant=config.tenant, now=_now(), zombie_timeout_s=float(zt),
+                is_live=lambda rid: hub.get(rid) is not None, verbose=config.verbose,
+            )
+
         async def _run_graph_doctor() -> None:
             # médico do grafo: remove `status:blocked` obsoleto (deps #N já fechadas) → destrava a
             # cadeia do épico sozinho. RODA ANTES do driver (próximo tick já vê a issue pronta).
@@ -620,6 +642,7 @@ async def _run_daemon(config: Config, store: Store) -> None:
         tasks.append(run_periodic(_run_driver, 60.0, stop))  # auto-advance do épico (free/normal)
         tasks.append(run_periodic(_run_budget_guard, 120.0, stop))  # kill-switch budget (anti-burn)
         tasks.append(run_periodic(_run_token_sync, 90.0, stop))  # auto-refresh token assinatura (O)
+        tasks.append(run_periodic(_run_stall_watchdog, 60.0, stop))  # mata run zumbi + grava motivo
 
     # watchdog do event-loop: se o loop CONGELAR (chamada síncrona bloqueante → cockpit cai, laços
     # param), dumpa o stack de todas as threads pro log — pra achar a linha exata do hang (o freeze

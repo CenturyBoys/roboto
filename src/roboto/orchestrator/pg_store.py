@@ -843,6 +843,14 @@ class PostgresStore:
             )
             return [_row_to_session_event(r) for r in rows]
 
+    async def last_session_event_at(self, execution_id: int) -> datetime | None:
+        async with self._pool.acquire() as conn:
+            row = await conn.fetchrow(
+                "SELECT MAX(at) AS last FROM session_event WHERE execution_id = $1",
+                execution_id,
+            )
+            return row["last"] if row else None
+
     async def tool_counts_for_execution(self, execution_id: int) -> dict[str, int]:
         async with self._pool.acquire() as conn:
             rows = await conn.fetch(
