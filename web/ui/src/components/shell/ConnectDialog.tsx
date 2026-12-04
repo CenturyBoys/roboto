@@ -3,9 +3,9 @@ import { addConnection, type Connection } from '@/lib/connections'
 import { probeHealth, ApiError } from '@/lib/api'
 import { Button } from '@/components/ui/button'
 import { Icon } from '@/components/ui/icon'
-
-const INPUT =
-  'mt-1 w-full rounded-lg border border-border bg-background px-2.5 py-2 text-sm outline-none focus:border-accent'
+import { Dialog, DialogContent, DialogTitle } from '@/components/ui/dialog'
+import { Field } from '@/components/ui/field'
+import { Input } from '@/components/ui/input'
 
 // Conectar a um backend Potter. Hoje: URL + rótulo + token. O `method` já existe pra o próximo
 // corte (login Usuário/Senha e Google) entrar SEM mexer no chrome — o login só emite o token que
@@ -50,21 +50,14 @@ export function ConnectDialog({
   }
 
   return (
-    <div
-      className="fixed inset-0 z-50 grid place-items-center bg-black/60 p-4"
-      onClick={onClose}
-      data-testid="connect-dialog"
+    <Dialog
+      open
+      onOpenChange={(o) => {
+        if (!o) onClose() // Escape / clicar fora / X → fecha (foco volta ao gatilho via Radix)
+      }}
     >
-      <div
-        className="w-[min(92vw,420px)] rounded-2xl border border-border bg-surface p-5 shadow-xl"
-        onClick={(e) => e.stopPropagation()}
-      >
-        <div className="flex items-center justify-between">
-          <h2 className="text-base font-semibold">Conectar a um Potter</h2>
-          <Button variant="ghost" size="icon" aria-label="fechar" onClick={onClose}>
-            <Icon name="close" />
-          </Button>
-        </div>
+      <DialogContent data-testid="connect-dialog">
+        <DialogTitle>Conectar a um Potter</DialogTitle>
 
         {/* segmented control: só o segmento Token por ora (Usuário/Senha e Google no próximo corte) */}
         <div className="mt-3 inline-flex rounded-lg border border-border bg-background p-0.5 text-xs">
@@ -74,38 +67,36 @@ export function ConnectDialog({
         </div>
 
         <div className="mt-4 flex flex-col gap-3">
-          <div>
-            <label className="text-xs text-muted">URL do backend</label>
-            <input
+          <Field label="URL do backend" hint="vazio = este servidor">
+            <Input
               value={url}
               onChange={(e) => setUrl(e.target.value)}
               type="url"
               placeholder="https://potter.exemplo.com"
-              className={INPUT}
               data-testid="connect-url"
             />
-            <p className="mt-1 text-[11px] text-muted">vazio = este servidor</p>
-          </div>
-          <div>
-            <label className="text-xs text-muted">Rótulo</label>
-            <input
+          </Field>
+          <Field label="Rótulo" hint="como você vai chamar este agente">
+            <Input
               value={label}
               onChange={(e) => setLabel(e.target.value)}
               type="text"
               placeholder="produção"
-              className={INPUT}
             />
-            <p className="mt-1 text-[11px] text-muted">como você vai chamar este agente</p>
-          </div>
-          <div>
-            <label className="text-xs text-muted">Token</label>
+          </Field>
+          {/* Token tem adorno (olho); label explícito, pois o controle não é o filho direto do Field */}
+          <div className="flex flex-col gap-1">
+            <label htmlFor="connect-token-input" className="text-xs text-muted">
+              Token
+            </label>
             <div className="relative">
-              <input
+              <Input
+                id="connect-token-input"
                 value={token}
                 onChange={(e) => setToken(e.target.value)}
                 type={show ? 'text' : 'password'}
                 placeholder="CONSOLE_TOKEN"
-                className={INPUT}
+                className="pr-9"
                 data-testid="connect-token"
               />
               <button
@@ -137,7 +128,7 @@ export function ConnectDialog({
             {busy ? 'testando…' : 'Conectar'}
           </Button>
         </div>
-      </div>
-    </div>
+      </DialogContent>
+    </Dialog>
   )
 }
