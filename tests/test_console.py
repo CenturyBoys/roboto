@@ -811,3 +811,95 @@ async def test_pending_interactions_and_terminal() -> None:
         term = (await c.get(f"/executions/{run_id}/terminal", headers=_AUTH)).json()
         # anexa na tmux POR-RUN via ?arg=<sessão> (ttyd -a url-arg)
         assert term["terminal_url"] == f"https://term.acme/?arg=roboto-run-{run_id}"
+
+
+# ─── catálogo de modelos ao vivo (trilha O) ───
+from roboto.app.live_accounts import LiveAccounts  # noqa: E402
+from roboto.app.model_catalog import OPENROUTER_MODELS_URL  # noqa: E402
+from roboto.llm.providers import (  # noqa: E402
+    ProviderAccount,
+    ProviderKind,
+    default_openrouter_account,
+    merge_accounts,
+)
+
+
+def _live_accounts(store: InMemoryStore, *extras: ProviderAccount) -> LiveAccounts:
+    registry = merge_accounts(default_openrouter_account("or-key"), extras)
+    return LiveAccounts(store, lambda: _T0, registry, [])
+
+
+async def test_models_catalog_busca_openrouter_e_usa_cache() -> None:
+    store = InMemoryStore()
+    calls: list[str] = []
+
+    async def fake_get(url: str, headers: dict[str, str]) -> tuple[int, dict[str, object]]:
+        calls.append(url)
+        if "openrouter" in url:
+            return 200, {"data": [{"id": "qwen/qwen3-coder"}, {"id": "z-ai/glm-4.6"}]}
+        return 404, {}
+
+    app = build_console(
+        store, tenant="acme", token=_TOKEN,
+        live_accounts=_live_accounts(store), model_catalog_get=fake_get,
+    )
+    async with httpx.AsyncClient(
+        transport=httpx.ASGITransport(app=app), base_url="http://console"
+    ) as c:
+        data = (await c.get("/models/catalog", headers=_AUTH)).json()
+        assert data["catalog"]["openrouter"] == ["qwen/qwen3-coder", "z-ai/glm-4.6"]
+        assert "anthropic" not in data["catalog"]  # só OpenRouter default → sem conta Anthropic
+        # 2ª chamada vem do cache (TTL): não busca de novo
+        again = (await c.get("/models/catalog", headers=_AUTH)).json()
+        assert again["catalog"]["openrouter"] == ["qwen/qwen3-coder", "z-ai/glm-4.6"]
+        assert calls.count(OPENROUTER_MODELS_URL) == 1
+
+
+async def test_models_catalog_anthropic_api_key_entra_subscription_nao() -> None:
+    store = InMemoryStore()
+
+    async def fake_get(url: str, headers: dict[str, str]) -> tuple[int, dict[str, object]]:
+        if "anthropic" in url:
+            assert headers["x-api-key"] == "sk-ant-xyz"  # usa a chave crua (server-side)
+            return 200, {"data": [{"id": "claude-opus-4-8"}]}
+        return 200, {"data": [{"id": "openai/gpt-5"}]}  # openrouter
+
+    anthropic = ProviderAccount(id="an", kind=ProviderKind.ANTHROPIC_API, api_key="sk-ant-xyz")
+    app = build_console(
+        store, tenant="acme", token=_TOKEN,
+        live_accounts=_live_accounts(store, anthropic), model_catalog_get=fake_get,
+    )
+    async with httpx.AsyncClient(
+        transport=httpx.ASGITransport(app=app), base_url="http://console"
+    ) as c:
+        data = (await c.get("/models/catalog", headers=_AUTH)).json()
+        assert data["catalog"]["anthropic"] == ["claude-opus-4-8"]
+        assert data["catalog"]["openrouter"] == ["openai/gpt-5"]
+
+
+async def test_models_catalog_subscription_so_nao_busca_anthropic() -> None:
+    store = InMemoryStore()
+
+    async def fake_get(url: str, headers: dict[str, str]) -> tuple[int, dict[str, object]]:
+        assert "anthropic" not in url  # assinatura (oauth) não serve o endpoint de catálogo
+        return 200, {"data": [{"id": "qwen/qwen3-coder"}]}
+
+    sub = ProviderAccount(id="max", kind=ProviderKind.ANTHROPIC_SUBSCRIPTION, oauth_token="oauth-x")
+    app = build_console(
+        store, tenant="acme", token=_TOKEN,
+        live_accounts=_live_accounts(store, sub), model_catalog_get=fake_get,
+    )
+    async with httpx.AsyncClient(
+        transport=httpx.ASGITransport(app=app), base_url="http://console"
+    ) as c:
+        data = (await c.get("/models/catalog", headers=_AUTH)).json()
+        assert "anthropic" not in data["catalog"]  # cai no curado do front
+        assert data["catalog"]["openrouter"] == ["qwen/qwen3-coder"]
+
+
+async def test_models_catalog_sem_live_accounts_vazio_e_exige_auth() -> None:
+    store = InMemoryStore()
+    async with _client(store) as c:
+        assert (await c.get("/models/catalog")).status_code == 401
+        data = (await c.get("/models/catalog", headers=_AUTH)).json()
+        assert data == {"catalog": {}}

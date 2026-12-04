@@ -92,13 +92,13 @@ export function IssueRefine({
 
       <Card>
         <CardTitle>{detail ? `#${detail.number} ${detail.title}` : `Issue #${number}`}</CardTitle>
-        {error && <p className="text-xs text-red-300">{error}</p>}
+        {error && <p className="text-xs text-destructive">{error}</p>}
         {detail && (
           <>
             <span
               className={
                 detail.dor.ready
-                  ? 'text-xs font-bold text-green-300'
+                  ? 'text-xs font-bold text-success'
                   : 'text-xs font-bold text-accent'
               }
             >
@@ -140,7 +140,7 @@ export function IssueRefine({
           )}
           {bubbles.map((b, idx) => (
             <div key={idx} className="text-sm">
-              <span className={b.role === 'você' ? 'text-accent' : 'text-sky-300'}>{b.role}:</span>{' '}
+              <span className={b.role === 'você' ? 'text-accent' : 'text-info'}>{b.role}:</span>{' '}
               <span className="whitespace-pre-wrap">{b.text}</span>
             </div>
           ))}

@@ -12,6 +12,7 @@ import asyncio
 import hashlib
 import json
 import os
+import time
 from collections.abc import AsyncIterator, Awaitable, Callable
 from datetime import UTC, datetime
 from pathlib import Path
@@ -44,6 +45,7 @@ from roboto.app.jev_guard import files_from_diff
 from roboto.app.live_accounts import LiveAccounts
 from roboto.app.live_models import LiveModels
 from roboto.app.loops import ISSUE_BODY_END, ISSUE_BODY_START
+from roboto.app.model_catalog import HttpGetter, fetch_models
 from roboto.app.policy import Autonomy
 from roboto.app.session_hub import SessionHub
 from roboto.app.task_class import TaskType, classificar_task, is_single_deliverable
@@ -339,6 +341,8 @@ def console_routes(
     live_models: LiveModels | None = None,  # switcher de modelo por etapa (hot-reload, trilha I)
     live_accounts: LiveAccounts | None = None,  # contas de provedor (multi-provedor, trilha O)
     engine: str = "",  # ROBOTO_ENGINE: ""=sem motor → runs ficam na fila (aviso no cockpit, #277)
+    # getter HTTP do catálogo de modelos (injetável p/ teste); None = httpx real (lazy no boot).
+    model_catalog_get: HttpGetter | None = None,
 ) -> list[BaseRoute]:
     def _unauthorized(request: Request) -> bool:
         return not token or request.headers.get("authorization") != f"Bearer {token}"
@@ -1309,6 +1313,81 @@ def console_routes(
             return JSONResponse({"error": "contas indisponíveis"}, status_code=409)
         return JSONResponse({"accounts": live_accounts.snapshot()})
 
+    # Catálogo de modelos AO VIVO por provedor (trilha O): a tela sugere a lista REAL que cada
+    # provedor publica (OpenRouter é a grande, pública). Cache em memória por slug com TTL — não
+    # martela os endpoints a cada abertura da tela. OpenRouter busca sempre (público); Anthropic/
+    # OpenAI só com conta de API key (x-api-key / Bearer). Best-effort: provedor que falha vira [].
+    _CATALOG_TTL_SECONDS = 3600.0
+    _catalog_cache: dict[str, tuple[float, list[str]]] = {}  # slug → (buscado_em_mono, modelos)
+
+    def _catalog_getter() -> HttpGetter:
+        if model_catalog_get is not None:
+            return model_catalog_get
+
+        async def _httpx_get(url: str, headers: dict[str, str]) -> tuple[int, dict[str, object]]:
+            import httpx  # import tardio: só runtime toca a rede
+
+            async with httpx.AsyncClient(timeout=20.0) as client:
+                resp = await client.get(url, headers=headers)
+                try:
+                    body = resp.json()
+                except ValueError:
+                    body = {}
+                return resp.status_code, body if isinstance(body, dict) else {}
+
+        return _httpx_get
+
+    def _provider_api_key(slug: str) -> str | None:
+        """Chave bruta p/ montar a auth do catálogo deste provedor (NUNCA logada/ecoada). Retorna
+        None quando o provedor exige chave e não há conta de API key habilitada; "" p/ OpenRouter
+        sem chave (busca pública assim mesmo)."""
+        if live_accounts is None:
+            return None
+        found_enabled_openrouter = False
+        for public in live_accounts.snapshot():
+            kind = str(public.get("kind", ""))
+            account_slug = (
+                "anthropic" if kind.startswith("anthropic")
+                else "openai" if kind.startswith("openai")
+                else "openrouter"
+            )
+            if account_slug != slug or public.get("blocked"):
+                continue
+            account = live_accounts.get(str(public.get("id", "")))
+            if account is None:
+                continue
+            if slug == "openrouter":
+                if account.api_key:
+                    return account.api_key  # chave da conta OpenRouter (Bearer opcional)
+                found_enabled_openrouter = True
+            elif account.api_key:
+                return account.api_key  # Anthropic/OpenAI: só conta de API key (x-api-key/Bearer)
+        return "" if (slug == "openrouter" and found_enabled_openrouter) else None
+
+    async def models_catalog(request: Request) -> JSONResponse:
+        if _unauthorized(request):
+            return JSONResponse({"error": "unauthorized"}, status_code=401)
+        if live_accounts is None:
+            return JSONResponse({"catalog": {}})
+        get = _catalog_getter()
+        now_mono = time.monotonic()
+        catalog: dict[str, list[str]] = {}
+        # OpenRouter sempre (público); Anthropic/OpenAI só se houver conta de API key.
+        for slug in ("openrouter", "anthropic", "openai"):
+            api_key = _provider_api_key(slug)
+            if api_key is None:
+                continue  # provedor sem conta elegível → mantém a lista curada do front
+            cached = _catalog_cache.get(slug)
+            if cached is not None and now_mono - cached[0] < _CATALOG_TTL_SECONDS:
+                models = cached[1]
+            else:
+                models = await fetch_models(slug, get=get, api_key=api_key)
+                if models:  # só cacheia sucesso — um tropeço não "congela" vazio por 1h
+                    _catalog_cache[slug] = (now_mono, models)
+            if models:
+                catalog[slug] = models
+        return JSONResponse({"catalog": catalog})
+
     async def accounts_save(request: Request) -> JSONResponse:
         # cria/atualiza conta; segredo ausente preserva o atual (a UI manda redacted). Hot-reload.
         if _unauthorized(request):
@@ -1436,6 +1515,7 @@ def console_routes(
         Route("/flags", flags_get),
         Route("/flags", flags_set, methods=["PUT"]),
         Route("/accounts", accounts_list),
+        Route("/models/catalog", models_catalog),
         Route("/accounts", accounts_save, methods=["POST"]),
         Route("/accounts/oauth/start", oauth_start, methods=["POST"]),
         Route("/accounts/oauth/submit", oauth_submit, methods=["POST"]),
@@ -1457,13 +1537,16 @@ def build_console(
     budget_usd: float = 0.0,
     wip_limit: int = 0,
     live_models: LiveModels | None = None,
+    live_accounts: LiveAccounts | None = None,
     engine: str = "",
+    model_catalog_get: HttpGetter | None = None,
 ) -> Starlette:
     return Starlette(
         routes=console_routes(
             store, tenant=tenant, token=token, ttyd_base=ttyd_base, hub=hub,
             issues=issues, default_repo=default_repo, gateway=gateway,
             start_session=start_session, budget_usd=budget_usd, wip_limit=wip_limit,
-            live_models=live_models, engine=engine,
+            live_models=live_models, live_accounts=live_accounts, engine=engine,
+            model_catalog_get=model_catalog_get,
         )
     )

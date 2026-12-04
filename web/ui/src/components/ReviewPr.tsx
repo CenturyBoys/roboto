@@ -117,13 +117,13 @@ export function ReviewPr() {
         )}
       </div>
 
-      {error && <p className="text-xs text-red-300">{error}</p>}
+      {error && <p className="text-xs text-destructive">{error}</p>}
       {result && (
         <div className="space-y-1">
           <CardLabel>
             PR de <span className="text-accent">{result.author}</span> —{' '}
             {result.approved ? (
-              <span className="font-bold text-green-300">✅ aprovado</span>
+              <span className="font-bold text-success">✅ aprovado</span>
             ) : (
               <span className="font-bold text-accent">🔁 pediu correções</span>
             )}

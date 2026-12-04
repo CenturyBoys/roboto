@@ -60,7 +60,7 @@ export function FleetMonitor() {
           </div>
           <div className="h-2 w-full overflow-hidden rounded-full bg-border">
             <div
-              className={b.over ? 'h-full bg-red-400' : b.alert ? 'h-full bg-accent' : 'h-full bg-green-400'}
+              className={b.over ? 'h-full bg-destructive' : b.alert ? 'h-full bg-accent' : 'h-full bg-success'}
               style={{ width: `${Math.round(Math.min(b.pct, 1) * 100)}%` }}
             />
           </div>

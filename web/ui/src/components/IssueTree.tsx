@@ -16,9 +16,9 @@ const HIERARCHY = new Set(['epic-child', 'subissue-native'])
 
 function stateDot(isEpic: boolean, blocked: boolean, state: string | null): string {
   if (state === 'closed') return 'bg-border' // fechada (pode entrar como bloqueadora)
-  if (blocked) return 'bg-orange-400' // tem bloqueio pendente
+  if (blocked) return 'bg-warning' // tem bloqueio pendente
   if (isEpic) return 'bg-accent' // épico (guarda-chuva)
-  return 'bg-green-400' // aberta e livre
+  return 'bg-success' // aberta e livre
 }
 
 export function IssueTree({
@@ -220,7 +220,7 @@ export function IssueTree({
           {/* gate de verificabilidade: issue encaminhada pro humano (device físico, decisão, QA) */}
           {node.title.startsWith('[needs-human]') && (
             <span
-              className="shrink-0 rounded bg-amber-500/20 px-1.5 py-0.5 text-[11px] font-medium text-amber-300"
+              className="shrink-0 rounded bg-warning/20 px-1.5 py-0.5 text-[11px] font-medium text-warning"
               title="O fleet não consegue verificar isto sozinho (device físico, QA manual ou decisão de produto) — precisa de você"
             >
               🧑‍💼 precisa humano
@@ -252,7 +252,7 @@ export function IssueTree({
             </span>
           ))}
           {blockers.length > 0 && (
-            <span className="text-[11px] text-orange-400" data-testid={`tree-blocked-${num}`}>
+            <span className="text-[11px] text-warning" data-testid={`tree-blocked-${num}`}>
               ⛔ depende de {blockers.map((b) => `#${b}`).join(', ')}
             </span>
           )}
@@ -276,7 +276,7 @@ export function IssueTree({
           return (
             <div className="mb-1 ml-4 rounded border border-border bg-surface/40 px-2 py-1 text-[11px] text-muted">
               {r.budget_blocked ? (
-                <span className="text-orange-400">
+                <span className="text-warning">
                   ⛔ teto de budget estourado — gasto ${r.spent_usd.toFixed(2)} ≥ $
                   {r.budget_usd.toFixed(2)}. Não despachei (decisão humana).
                 </span>
@@ -289,7 +289,7 @@ export function IssueTree({
                     </span>
                   )}
                   {r.dispatched.length > 0 ? (
-                    <span className="text-green-400">
+                    <span className="text-success">
                       ▶ despachei {r.dispatched.map((n) => `#${n}`).join(', ')}
                     </span>
                   ) : (
@@ -334,14 +334,14 @@ export function IssueTree({
           <span className="inline-block h-2 w-2 rounded-full bg-accent" /> épico
         </span>
         <span className="flex items-center gap-1">
-          <span className="inline-block h-2 w-2 rounded-full bg-orange-400" /> bloqueada
+          <span className="inline-block h-2 w-2 rounded-full bg-warning" /> bloqueada
         </span>
         <span className="flex items-center gap-1">
-          <span className="inline-block h-2 w-2 rounded-full bg-green-400" /> livre
+          <span className="inline-block h-2 w-2 rounded-full bg-success" /> livre
         </span>
       </div>
       {graph.has_cycle && (
-        <p className="rounded-lg border border-orange-400/40 bg-orange-400/10 px-3 py-2 text-xs text-orange-300">
+        <p className="rounded-lg border border-warning/40 bg-warning/10 px-3 py-2 text-xs text-warning">
           ⚠️ há um ciclo de dependências — o mapa é best-effort e pode repetir um ramo.
         </p>
       )}

@@ -1,6 +1,7 @@
-import { useEffect, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import {
   deleteAccount,
+  getModelCatalog,
   getModels,
   listAccounts,
   oauthStart,
@@ -59,6 +60,57 @@ const AMBER = 'f59e0b'
 const prefixOf = (v: string) => (v.includes(',') ? v.split(',', 1)[0].trim() : '')
 const modelPartOf = (v: string) => (v.includes(',') ? v.slice(v.indexOf(',') + 1).trim() : v.trim())
 
+// Sugestões CURADAS de modelo por provedor — FALLBACK offline. Em runtime o painel busca o catálogo
+// AO VIVO (/models/catalog) e, havendo lista do provedor, usa ELA; sem catálogo (endpoint fora,
+// provedor sem conta) cai aqui. O combobox SEMPRE aceita texto livre: id desconhecido continua
+// funcionando. Mantenha valores atuais — isto é dica, não lista fechada.
+// Fallback OFFLINE (antes da API key): Anthropic e OpenAI só listam modelos via endpoint
+// AUTENTICADO (/v1/models) — sem endpoint público. Então, enquanto não houver conta com key, o
+// combobox usa esta lista curada de modelos POSSÍVEIS; assim que a conta existir, o catálogo busca
+// a lista REAL e substitui. Aliases curtos (sonnet/opus/haiku) = o que a assinatura (Claude Code)
+// aceita direto. Texto livre sempre vence, então um modelo fora daqui continua digitável.
+const MODEL_SUGGESTIONS: Record<string, string[]> = {
+  // IDs de API ATUAIS (verificados nas docs oficiais, dez/2026). Aliases curtos (sonnet/opus/haiku)
+  // = o que a assinatura (Claude Code) aceita direto. Latest primeiro.
+  anthropic: [
+    'sonnet',
+    'opus',
+    'haiku',
+    'claude-opus-5-5',
+    'claude-sonnet-5-5',
+    'claude-haiku-5-5',
+    'claude-fable-5-2',
+    'claude-opus-5',
+    'claude-sonnet-5',
+    'claude-fable-5',
+    'claude-opus-4-8',
+    'claude-sonnet-4-6',
+    'claude-haiku-4-5',
+  ],
+  openrouter: [
+    'qwen/qwen3-coder',
+    'deepseek/deepseek-r1',
+    'z-ai/glm-4.6',
+    'anthropic/claude-sonnet-5.5',
+    'openai/gpt-5.5',
+    'google/gemini-2.5-pro',
+  ],
+  // OpenAI (docs oficiais, dez/2026): famílias gpt-6.x (astra/sol/terra/luna) e gpt-5.x + oss.
+  openai: [
+    'gpt-6.2-astra',
+    'gpt-6.2-sol',
+    'gpt-6.1-terra',
+    'gpt-6-luna',
+    'gpt-5.5',
+    'gpt-5.5-pro',
+    'gpt-5.4',
+    'gpt-5.4-mini',
+    'gpt-5.2',
+    'gpt-oss-120b',
+    'gpt-oss-20b',
+  ],
+}
+
 // avatar com tint da marca + logo oficial (Simple Icons). Fallback: monograma.
 function BrandAvatar({ slug, size = 32, logo = 18 }: { slug: string; size?: number; logo?: number }) {
   const p = providerBySlug(slug)
@@ -106,7 +158,7 @@ function SecretField(props: {
         </button>
       </div>
       {props.value.trim() && (
-        <div className={'mt-1 text-xs ' + (props.wrong ? 'text-amber-400' : 'text-muted')}>
+        <div className={'mt-1 text-xs ' + (props.wrong ? 'text-warning' : 'text-muted')}>
           {props.wrong ? props.wrongHint : `${props.value.trim().length} caracteres`}
         </div>
       )}
@@ -138,7 +190,7 @@ function RoleToggle({
         onClick={onToggle}
         className={
           'relative h-5 w-9 shrink-0 rounded-full transition-colors disabled:opacity-40 ' +
-          (on ? 'bg-green-500/70' : 'bg-muted/30')
+          (on ? 'bg-success/70' : 'bg-muted/30')
         }
       >
         <span className={'absolute top-0.5 h-4 w-4 rounded-full bg-white transition-all ' + (on ? 'left-[18px]' : 'left-0.5')} />
@@ -152,10 +204,14 @@ const emptyForm = { id: '', kind: 'anthropic_api' as Kind, label: '', base_url: 
 export function ProvidersPanel() {
   const [accounts, setAccounts] = useState<ProviderAccountPublic[] | null>(null)
   const [stages, setStages] = useState<StageModel[] | null>(null)
+  // catálogo de modelos AO VIVO por slug (vazio = ainda não carregou / endpoint fora → usa o curado)
+  const [catalog, setCatalog] = useState<Record<string, string[]>>({})
   const [draft, setDraft] = useState<Record<string, string>>({})
   const [busy, setBusy] = useState(false)
   const [flash, setFlash] = useState('')
   const [confirmDel, setConfirmDel] = useState<string | null>(null)
+  // Mapa de toggles EXPLÍCITOS do usuário (persistido). true = recolhido, false = expandido.
+  // Chave AUSENTE = recolhido por padrão (primeira carga começa tudo fechado).
   const [collapsed, setCollapsed] = useState<Record<string, boolean>>(() => {
     try {
       return JSON.parse(localStorage.getItem('providers.collapsed') ?? '{}') as Record<string, boolean>
@@ -163,6 +219,8 @@ export function ProvidersPanel() {
       return {}
     }
   })
+  // filtro local (client-side) por nome/slug — forward-looking p/ muitos provedores.
+  const [filter, setFilter] = useState('')
   // form inline de conta: provedor-alvo (slug) + id em edição (ou null = criar). Um por vez.
   const [formSlug, setFormSlug] = useState<string | null>(null)
   const [editingId, setEditingId] = useState<string | null>(null)
@@ -192,6 +250,13 @@ export function ProvidersPanel() {
     } catch {
       toast('Erro ao carregar os modelos (token?).', 'error')
     }
+    // catálogo ao vivo: best-effort — se falhar, o combobox só usa as sugestões curadas.
+    try {
+      const { catalog } = await getModelCatalog()
+      setCatalog(catalog ?? {})
+    } catch {
+      // silencioso: catálogo é um plus; o fallback curado cobre.
+    }
   }
   useEffect(() => {
     void load()
@@ -199,7 +264,9 @@ export function ProvidersPanel() {
 
   function toggleCollapse(slug: string) {
     setCollapsed((c) => {
-      const next = { ...c, [slug]: !c[slug] }
+      // ausente = recolhido → o 1º toque EXPANDE. Daí em diante alterna o valor explícito.
+      const wasCollapsed = c[slug] ?? true
+      const next = { ...c, [slug]: !wasCollapsed }
       localStorage.setItem('providers.collapsed', JSON.stringify(next))
       return next
     })
@@ -369,6 +436,14 @@ export function ProvidersPanel() {
     setDraft((d) => ({ ...d, [stageKey]: firstAcc ? `${firstAcc},` : '' }))
     setAddRuleSlug(null)
   }
+  // filtro local: substring case-insensitive sobre nome/slug. Vazio = todos.
+  const filterQ = filter.trim().toLowerCase()
+  const visibleProviders = filterQ
+    ? PROVIDERS.filter((p) => p.name.toLowerCase().includes(filterQ) || p.slug.toLowerCase().includes(filterQ))
+    : PROVIDERS
+  // seção aberta: filtro ativo força expandir o que casou; senão, ausente = recolhido (default).
+  const isSectionOpen = (slug: string) => (filterQ ? true : collapsed[slug] === false)
+
   const dirty = stages?.some((s) => (draft[s.key] ?? '') !== s.value) ?? false
   const pendingRestart = stages?.some((s) => (draft[s.key] ?? '') !== s.value && !s.live) ?? false
   const pendingCount = stages?.filter((s) => (draft[s.key] ?? '') !== s.value).length ?? 0
@@ -413,8 +488,34 @@ export function ProvidersPanel() {
         <span className="font-mono text-foreground">id,modelo</span>.
       </p>
 
+      {/* filtro local de provedores (client-side; cresce p/ Alibaba, DeepSeek, Jev, etc.) */}
+      <div className="relative mb-3">
+        <Icon name="search" className="pointer-events-none absolute left-2 top-1/2 h-4 w-4 -translate-y-1/2 text-muted" />
+        <input
+          type="text"
+          value={filter}
+          placeholder="filtrar provedor por nome…"
+          aria-label="filtrar provedores"
+          onChange={(e) => setFilter(e.target.value)}
+          className="w-full rounded border border-border bg-background px-8 py-1.5 text-sm outline-none focus:border-accent"
+        />
+        {filter && (
+          <button
+            type="button"
+            aria-label="limpar filtro"
+            onClick={() => setFilter('')}
+            className="absolute right-2 top-1/2 -translate-y-1/2 text-muted hover:text-foreground"
+          >
+            <Icon name="close" className="h-4 w-4" />
+          </button>
+        )}
+      </div>
+
       <div className="space-y-3 pb-20">
-        {PROVIDERS.map((p) => {
+        {visibleProviders.length === 0 && (
+          <p className="text-sm text-muted">Nenhum provedor casa com “{filter}”.</p>
+        )}
+        {visibleProviders.map((p) => {
           const provAccounts = accounts.filter((a) => brandSlug(a.kind) === p.slug)
           const provStages = stages.filter((s) => stageSlug(s.key) === p.slug)
           const anyEnabled = provAccounts.some((a) => a.enabled_gateway || a.enabled_engine)
@@ -426,7 +527,7 @@ export function ProvidersPanel() {
           // OpenRouter default sempre serve o gateway → nunca "órfão" nas etapas default
           const isDefaultProvider = p.slug === DEFAULT_ACCOUNT_ID
           const status = orphan && !isDefaultProvider ? 'atencao' : anyEnabled || isDefaultProvider ? 'ativo' : provAccounts.length ? 'ocioso' : 'vazio'
-          const isOpen = !collapsed[p.slug]
+          const isOpen = isSectionOpen(p.slug)
           return (
             <section key={p.slug} className="rounded-lg border border-border bg-background/30">
               {/* header */}
@@ -441,14 +542,17 @@ export function ProvidersPanel() {
                 </button>
                 <BrandAvatar slug={p.slug} />
                 <div className="min-w-0 flex-1">
-                  <div className="flex items-center gap-2">
+                  <div className="flex flex-wrap items-center gap-2">
                     <span className="font-medium text-foreground">{p.name}</span>
                     <StatusDot status={status} />
+                    {/* count badges — a tela recolhida já informa quanto cada provedor tem */}
+                    <span className="rounded-full bg-background px-1.5 text-[10px] text-muted" title={`${provAccounts.length} conta(s)`}>
+                      {provAccounts.length} {provAccounts.length === 1 ? 'conta' : 'contas'}
+                    </span>
+                    <span className="rounded-full bg-background px-1.5 text-[10px] text-muted" title={`${provStages.length} regra(s) de modelo`}>
+                      {provStages.length} {provStages.length === 1 ? 'regra' : 'regras'}
+                    </span>
                   </div>
-                  <span className="text-xs text-muted">
-                    {provAccounts.length} {provAccounts.length === 1 ? 'conta' : 'contas'} · {provStages.length}{' '}
-                    {provStages.length === 1 ? 'etapa' : 'etapas'}
-                  </span>
                 </div>
                 <Button variant="ghost" size="sm" onClick={() => openForm(p.slug)}>
                   <Icon name="plus" className="h-4 w-4" /> conta
@@ -543,6 +647,9 @@ export function ProvidersPanel() {
                           const options = accounts.filter(
                             (a) => brandSlug(a.kind) === p.slug && (s.scope === 'engine' ? a.supports_engine : a.supports_gateway),
                           )
+                          // sugestões escopadas ao provedor que o prefixo aponta (ou a seção atual)
+                          const prefixAcc = accounts.find((a) => a.id === prefixOf(value))
+                          const suggestSlug = prefixAcc ? brandSlug(prefixAcc.kind) : p.slug
                           return (
                             <div key={s.key} className="rounded border border-border bg-background/40 p-2">
                               <div className="flex flex-wrap items-center gap-2">
@@ -550,7 +657,7 @@ export function ProvidersPanel() {
                                 <span className="rounded bg-background px-1 text-[10px] uppercase text-muted">
                                   {s.scope === 'engine' ? 'motor' : 'gateway'}
                                 </span>
-                                <span className={s.live ? 'text-[10px] text-green-300' : 'text-[10px] text-accent'}>
+                                <span className={s.live ? 'text-[10px] text-success' : 'text-[10px] text-accent'}>
                                   {s.live ? '· ao vivo' : '· restart'}
                                 </span>
                                 {isDefaultRule && (
@@ -563,7 +670,7 @@ export function ProvidersPanel() {
                                     aria-label="remover regra"
                                     title="voltar ao default (tira a etapa deste provedor)"
                                     onClick={() => setDraft((d) => ({ ...d, [s.key]: '' }))}
-                                    className="text-xs text-muted hover:text-red-300"
+                                    className="text-xs text-muted hover:text-destructive"
                                   >
                                     ✕
                                   </button>
@@ -583,14 +690,15 @@ export function ProvidersPanel() {
                                     ))}
                                   </select>
                                 )}
-                                <input
+                                <ModelCombobox
                                   value={modelPartOf(value)}
                                   placeholder={`modelo (default: ${s.default || 'do motor'})`}
-                                  onChange={(e) => setRuleModel(s.key, e.target.value)}
-                                  className="w-full rounded border border-border bg-background px-2 py-1 font-mono text-xs outline-none focus:border-accent"
+                                  // catálogo ao vivo do provedor quando houver; senão, o curado.
+                                  suggestions={catalog[suggestSlug] ?? MODEL_SUGGESTIONS[suggestSlug] ?? []}
+                                  onChange={(m) => setRuleModel(s.key, m)}
                                 />
                               </div>
-                              {warn && <div className="mt-1 text-xs text-amber-400">⚠ {warn}</div>}
+                              {warn && <div className="mt-1 text-xs text-warning">⚠ {warn}</div>}
                               <div className="mt-1 text-[11px] text-muted">
                                 efetivo: <span className="font-mono text-foreground">{(draft[s.key] ?? '') || s.default || '(default do motor)'}</span>
                               </div>
@@ -625,9 +733,9 @@ export function ProvidersPanel() {
 
 function StatusDot({ status }: { status: string }) {
   const map: Record<string, { c: string; t: string }> = {
-    ativo: { c: 'bg-green-400', t: 'ativo' },
+    ativo: { c: 'bg-success', t: 'ativo' },
     ocioso: { c: 'bg-muted', t: 'ocioso' },
-    atencao: { c: 'bg-amber-400 animate-pulse', t: 'atenção' },
+    atencao: { c: 'bg-warning animate-pulse', t: 'atenção' },
     vazio: { c: 'bg-muted/40', t: 'sem conta' },
   }
   const s = map[status] ?? map.vazio
@@ -661,11 +769,11 @@ function AccountCard(props: {
       style={{ borderLeftColor: stripe, borderLeftWidth: 3 }}
       className={
         'flex w-full min-w-[260px] max-w-[340px] flex-1 flex-col rounded-lg border border-border bg-background/40 p-3 transition-colors ' +
-        (props.flash ? 'ring-1 ring-green-500/40 ' : '')
+        (props.flash ? 'ring-1 ring-success/40 ' : '')
       }
     >
       {a.blocked && (
-        <div className="-mx-3 -mt-3 mb-2 rounded-t-lg bg-amber-500/15 px-3 py-1 text-[11px] text-amber-300">
+        <div className="-mx-3 -mt-3 mb-2 rounded-t-lg bg-warning/15 px-3 py-1 text-[11px] text-warning">
           🔒 Bloqueada — não entra em nenhum run
         </div>
       )}
@@ -682,7 +790,7 @@ function AccountCard(props: {
             <div className="flex items-center gap-1">
               {props.confirmDel ? (
                 <>
-                  <button disabled={props.busy} onClick={props.onDelete} className="rounded px-1.5 py-0.5 text-xs text-red-300 hover:text-red-200">
+                  <button disabled={props.busy} onClick={props.onDelete} className="rounded px-1.5 py-0.5 text-xs text-destructive hover:text-destructive/80">
                     confirmar
                   </button>
                   <button disabled={props.busy} onClick={props.onCancelDelete} className="rounded px-1.5 py-0.5 text-xs text-muted hover:text-foreground">
@@ -694,7 +802,7 @@ function AccountCard(props: {
                   <button aria-label="editar" disabled={props.busy} onClick={props.onEdit} className="flex h-8 w-8 items-center justify-center rounded text-muted hover:text-foreground">
                     ✎
                   </button>
-                  <button aria-label="remover" disabled={props.busy} onClick={props.onAskDelete} className="flex h-8 w-8 items-center justify-center rounded text-muted hover:text-red-300">
+                  <button aria-label="remover" disabled={props.busy} onClick={props.onAskDelete} className="flex h-8 w-8 items-center justify-center rounded text-muted hover:text-destructive">
                     🗑
                   </button>
                 </>
@@ -729,7 +837,7 @@ function AccountCard(props: {
             type="button"
             disabled={props.busy}
             onClick={props.onToggleBlock}
-            className={'rounded px-2 py-1 text-xs ' + (a.blocked ? 'text-green-300 hover:text-green-200' : 'text-amber-400 hover:text-amber-300')}
+            className={'rounded px-2 py-1 text-xs ' + (a.blocked ? 'text-success hover:text-success/80' : 'text-warning hover:text-warning/80')}
           >
             {a.blocked ? '🔓 Desbloquear' : '🔒 Bloquear conta'}
           </button>
@@ -940,6 +1048,89 @@ function ManualToken(props: {
       <Button variant="default" disabled={props.busy} onClick={props.onSubmit}>
         {props.busy ? 'salvando…' : 'Salvar token'}
       </Button>
+    </div>
+  )
+}
+
+// Combobox de modelo: input de texto LIVRE + dropdown de sugestões filtradas. Nunca trava num
+// conjunto fixo — um id novo/desconhecido sempre vale (é só digitar). Foco abre; digitar filtra
+// (substring, case-insensitive); clicar preenche; Enter/blur mantém o que está digitado; fecha no
+// Escape ou clique fora. Acessível (role=combobox/listbox) e amigável no celular.
+function ModelCombobox(props: {
+  value: string
+  placeholder: string
+  suggestions: string[]
+  onChange: (v: string) => void
+}) {
+  const [open, setOpen] = useState(false)
+  const rootRef = useRef<HTMLDivElement>(null)
+
+  // fecha ao clicar fora
+  useEffect(() => {
+    if (!open) return
+    function onDocDown(e: MouseEvent) {
+      if (rootRef.current && !rootRef.current.contains(e.target as Node)) setOpen(false)
+    }
+    document.addEventListener('mousedown', onDocDown)
+    return () => document.removeEventListener('mousedown', onDocDown)
+  }, [open])
+
+  const q = props.value.trim().toLowerCase()
+  // catálogo pode ter centenas de ids: filtra por substring e CAPA o dropdown (performance + UX).
+  const MAX_SHOWN = 50
+  const filtered = props.suggestions.filter((m) => m.toLowerCase().includes(q) && m !== props.value)
+  const matches = filtered.slice(0, MAX_SHOWN)
+  const overflow = filtered.length - matches.length
+
+  return (
+    <div ref={rootRef} className="relative w-full">
+      <input
+        value={props.value}
+        placeholder={props.placeholder}
+        role="combobox"
+        aria-expanded={open}
+        aria-autocomplete="list"
+        autoComplete="off"
+        spellCheck={false}
+        onChange={(e) => {
+          props.onChange(e.target.value)
+          setOpen(true)
+        }}
+        onFocus={() => setOpen(true)}
+        onKeyDown={(e) => {
+          if (e.key === 'Escape') setOpen(false)
+          if (e.key === 'Enter') setOpen(false)
+        }}
+        className="w-full rounded border border-border bg-background px-2 py-1 font-mono text-xs outline-none focus:border-accent"
+      />
+      {open && matches.length > 0 && (
+        <ul
+          role="listbox"
+          className="absolute z-20 mt-1 max-h-48 w-full overflow-auto rounded border border-border bg-surface py-1 shadow-lg"
+        >
+          {matches.map((m) => (
+            <li key={m} role="option" aria-selected={false}>
+              <button
+                type="button"
+                // mousedown (não click) p/ não perder antes do blur do input
+                onMouseDown={(e) => {
+                  e.preventDefault()
+                  props.onChange(m)
+                  setOpen(false)
+                }}
+                className="block w-full truncate px-2 py-1.5 text-left font-mono text-xs text-foreground hover:bg-accent/15"
+              >
+                {m}
+              </button>
+            </li>
+          ))}
+          {overflow > 0 && (
+            <li className="px-2 py-1 text-[10px] text-muted" aria-hidden>
+              +{overflow} mais — refine a busca
+            </li>
+          )}
+        </ul>
+      )}
     </div>
   )
 }

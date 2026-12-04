@@ -52,7 +52,7 @@ test('aprovar chama onDecide com a opção afirmativa', () => {
 test('risco alto: o "sim" NÃO é o botão amarelo (vira outline vermelho)', () => {
   render1({}, { risk: { level: 'alto', reasons: ['mexe em produção'] } })
   const sim = screen.getByRole('button', { name: '✓ aprovar' })
-  expect(sim.className).toMatch(/text-red-300/)
+  expect(sim.className).toMatch(/text-destructive/)
   expect(sim.className).not.toMatch(/bg-accent/)
   expect(screen.getByText(/mexe em produção/)).toBeInTheDocument()
   expect(screen.getByText(/risco alto/)).toBeInTheDocument()

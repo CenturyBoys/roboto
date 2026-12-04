@@ -120,11 +120,11 @@ export function BreakdownPanel({ number }: { number: number }) {
       )}
 
       {warnings.length > 0 && (
-        <div className="mt-2 rounded-lg border border-amber-500/40 bg-amber-500/10 p-2">
-          <p className="text-xs font-semibold text-amber-600">
+        <div className="mt-2 rounded-lg border border-warning/40 bg-warning/10 p-2">
+          <p className="text-xs font-semibold text-warning">
             Cobertura do destrinchamento — revise antes de criar:
           </p>
-          <ul className="ml-4 mt-1 list-disc text-xs text-amber-700">
+          <ul className="ml-4 mt-1 list-disc text-xs text-warning">
             {warnings.map((w, i) => (
               <li key={i}>{w}</li>
             ))}
@@ -146,7 +146,7 @@ export function BreakdownPanel({ number }: { number: number }) {
                 <button
                   type="button"
                   onClick={() => remove(idx)}
-                  className="text-xs text-red-300 hover:underline"
+                  className="text-xs text-destructive hover:underline"
                 >
                   remover
                 </button>
@@ -177,7 +177,7 @@ export function BreakdownPanel({ number }: { number: number }) {
         <ul className="mt-3 space-y-1 text-sm">
           {created.map((c) => (
             <li key={c.number}>
-              <a href={c.url} target="_blank" rel="noreferrer" className="text-sky-300 hover:underline">
+              <a href={c.url} target="_blank" rel="noreferrer" className="text-info hover:underline">
                 #{c.number}
               </a>{' '}
               — {c.title}

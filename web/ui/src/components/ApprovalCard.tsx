@@ -32,8 +32,8 @@ function deriveLevel(prompt: string): Risk['level'] {
 const RISK = {
   // alto usa um vermelho MAIS claro (red-600) p/ a borda ler "perigo" num golpe — red-800 ficava
   // marrom/indistinguível do âmbar no fundo escuro.
-  alto: { dot: 'bg-red-400', text: 'text-red-300', border: 'border-red-600', word: 'alto' },
-  medio: { dot: 'bg-accent', text: 'text-accent', border: 'border-yellow-800', word: 'médio' },
+  alto: { dot: 'bg-destructive', text: 'text-destructive', border: 'border-destructive/60', word: 'alto' },
+  medio: { dot: 'bg-accent', text: 'text-accent', border: 'border-accent/40', word: 'médio' },
   baixo: { dot: 'bg-border', text: 'text-muted', border: 'border-border', word: 'baixo' },
 } as const
 
@@ -192,7 +192,7 @@ export function ApprovalCard({
               key={opt}
               size="sm"
               variant={approve && !perigoSim ? 'default' : 'outline'}
-              className={perigoSim ? 'border-red-800 text-red-300 hover:border-red-400' : undefined}
+              className={perigoSim ? 'border-destructive/50 text-destructive hover:border-destructive' : undefined}
               disabled={busy}
               onClick={() => onDecide(approve ? opt : reason.trim() || opt)}
             >

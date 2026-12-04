@@ -33,7 +33,7 @@ export function Mermaid({ chart }: { chart: string }) {
   // erro de sintaxe no diagrama → cai pro código cru (não quebra a leitura do resto)
   if (err)
     return (
-      <pre className="overflow-auto whitespace-pre-wrap text-xs text-red-300">{chart}</pre>
+      <pre className="overflow-auto whitespace-pre-wrap text-xs text-destructive">{chart}</pre>
     )
   return <div ref={ref} className="my-2 overflow-auto" />
 }

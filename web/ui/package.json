@@ -9,7 +9,8 @@
     "build": "tsc --noEmit && vite build",
     "typecheck": "tsc --noEmit",
     "preview": "vite preview",
-    "test": "vitest run"
+    "test": "vitest run",
+    "audit": "node scripts/design-audit.mjs"
   },
   "dependencies": {
     "class-variance-authority": "^0.7.1",

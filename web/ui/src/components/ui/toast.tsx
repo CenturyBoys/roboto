@@ -27,8 +27,8 @@ export function ToastProvider({ children }: { children: React.ReactNode }) {
             role="status"
             className={cn(
               'pointer-events-auto max-w-sm rounded-lg border bg-surface px-3 py-2 text-sm shadow-lg',
-              t.variant === 'success' && 'border-green-800 text-green-200',
-              t.variant === 'error' && 'border-red-800 text-red-200',
+              t.variant === 'success' && 'border-success/40 text-success',
+              t.variant === 'error' && 'border-destructive/40 text-destructive',
               t.variant === 'default' && 'border-border text-foreground',
             )}
           >

@@ -138,6 +138,10 @@ export const deleteAccount = (id: string) =>
   api<{ accounts: ProviderAccountPublic[] }>(`/accounts/${encodeURIComponent(id)}`, {
     method: 'DELETE',
   })
+// Catálogo de modelos AO VIVO por provedor (slug→ids): a lista REAL que cada endpoint publica
+// (OpenRouter é a grande). Best-effort no backend; provedor sem conta elegível vem omitido.
+export const getModelCatalog = () =>
+  api<{ catalog: Record<string, string[]> }>(`/models/catalog`)
 // Login mágico de assinatura Claude: start roda `claude setup-token` no backend e devolve o link;
 // submit entrega o código colado e grava o token como conta anthropic_subscription.
 export const oauthStart = () =>

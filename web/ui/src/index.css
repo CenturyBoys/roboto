@@ -2,13 +2,30 @@
 
 /* Tema escuro Potter. Os tokens viram utilitários (bg-surface, text-muted, border-border…). */
 @theme {
+  /* Superfícies e texto (canônicos do tema escuro) */
   --color-background: #0f1115;
-  --color-surface: #171a21;
+  --color-surface: #171a21; /* = `card` no vocabulário shadcn */
   --color-foreground: #e8e9ec;
-  --color-muted: #8a909c;
-  --color-accent: #ffd21e;
+  --color-muted: #8a909c; /* NOTA: hoje usado como COR DE TEXTO (= `muted-foreground`); renomear p/ superfície vs. texto é migração futura (com o gate) */
   --color-border: #272b35;
+
+  /* Marca / ação */
+  --color-accent: #ffd21e; /* amarelo — SINAL (ativo/primário/destaque) */
+  --color-on-accent: #0f1115; /* texto SOBRE amarelo: escuro (branco falha contraste WCAG) */
+  --color-ring: #ffd21e; /* anel de foco visível no dark */
+
+  /* Semântica de estado — ancorada nas cores JÁ usadas nos componentes (migração: fatia 2).
+     Hoje espalhadas como text-red-300/green-300/sky-300/amber-500 etc. */
+  --color-success: #4ade80; /* done / ao vivo */
+  --color-info: #38bdf8; /* running / verifying */
+  --color-warning: #fbbf24; /* waiting / atenção */
+  --color-destructive: #f87171; /* failed / perigo */
 }
+
+/* a11y: o anel de foco (--color-ring) será aplicado nos primitivos na fatia de a11y dedicada,
+   verificado com o subagente design-review (teclado real). NÃO fazer aqui como regra global:
+   o achado "focus-visible" do design-audit.mjs usa foco PROGRAMÁTICO (não dispara :focus-visible)
+   e o Chromium headless não honra outline-color — nenhum dos dois é verificável nesta heurística. */
 
 html,
 body,

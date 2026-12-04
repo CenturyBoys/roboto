@@ -9,9 +9,9 @@ import type { Connection } from '@/lib/connections'
 export type HealthState = 'ok' | 'setup' | 'down' | 'unknown'
 
 const DOT: Record<HealthState, string> = {
-  ok: 'bg-green-400',
+  ok: 'bg-success',
   setup: 'bg-accent',
-  down: 'bg-red-400 animate-pulse', // vermelho pulsa: puxa o olho pro backend quebrado
+  down: 'bg-destructive animate-pulse', // vermelho pulsa: puxa o olho pro backend quebrado
   unknown: 'bg-border',
 }
 const STATUS: Record<HealthState, string> = {
@@ -88,7 +88,7 @@ function ConnectionItem({
           onClick={onRemove}
           aria-label={`remover ${conn.label}`}
           data-testid={`agent-remove-${conn.id}`}
-          className="absolute right-1 top-1/2 -translate-y-1/2 rounded p-1 text-muted opacity-0 hover:text-red-300 group-hover:opacity-100"
+          className="absolute right-1 top-1/2 -translate-y-1/2 rounded p-1 text-muted opacity-0 hover:text-destructive group-hover:opacity-100"
         >
           <Icon name="close" className="h-3.5 w-3.5" />
         </button>
@@ -271,7 +271,7 @@ export function Sidebar({
                 >
                   salvar
                 </Button>
-                {saved && <span className="text-xs text-green-300">ok ✓</span>}
+                {saved && <span className="text-xs text-success">ok ✓</span>}
                 {canInstall && (
                   <Button variant="outline" size="sm" onClick={onInstall}>
                     Instalar app
