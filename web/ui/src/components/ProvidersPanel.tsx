@@ -14,6 +14,12 @@ import { Button } from './ui/button'
 import { Card, CardTitle } from './ui/card'
 import { Icon } from './ui/icon'
 import { useToast } from './ui/toast'
+import {
+  DropdownMenu,
+  DropdownMenuTrigger,
+  DropdownMenuContent,
+  DropdownMenuItem,
+} from './ui/dropdown-menu'
 
 // Tela ÚNICA "Contas e modelos" (trilha O): funde as contas de provedor + o switcher de modelos,
 // AGRUPADOS POR PROVEDOR. Cada provedor é uma seção com suas CONTAS (cards: papéis Gateway/Motor +
@@ -786,29 +792,33 @@ function AccountCard(props: {
             </div>
             {a.label && <span className="text-xs text-muted">{a.label}</span>}
           </div>
-          {!isDefault && (
-            <div className="flex items-center gap-1">
-              {props.confirmDel ? (
-                <>
-                  <button disabled={props.busy} onClick={props.onDelete} className="rounded px-1.5 py-0.5 text-xs text-destructive hover:text-destructive/80">
-                    confirmar
-                  </button>
-                  <button disabled={props.busy} onClick={props.onCancelDelete} className="rounded px-1.5 py-0.5 text-xs text-muted hover:text-foreground">
-                    cancelar
-                  </button>
-                </>
-              ) : (
-                <>
-                  <button aria-label="editar" disabled={props.busy} onClick={props.onEdit} className="flex h-8 w-8 items-center justify-center rounded text-muted hover:text-foreground">
-                    ✎
-                  </button>
-                  <button aria-label="remover" disabled={props.busy} onClick={props.onAskDelete} className="flex h-8 w-8 items-center justify-center rounded text-muted hover:text-destructive">
-                    🗑
-                  </button>
-                </>
-              )}
-            </div>
-          )}
+          {!isDefault &&
+            (props.confirmDel ? (
+              <div className="flex items-center gap-1">
+                <button disabled={props.busy} onClick={props.onDelete} className="rounded px-1.5 py-0.5 text-xs text-destructive hover:text-destructive/80">
+                  confirmar
+                </button>
+                <button disabled={props.busy} onClick={props.onCancelDelete} className="rounded px-1.5 py-0.5 text-xs text-muted hover:text-foreground">
+                  cancelar
+                </button>
+              </div>
+            ) : (
+              <DropdownMenu>
+                <DropdownMenuTrigger
+                  aria-label="ações da conta"
+                  disabled={props.busy}
+                  className="flex h-8 w-8 items-center justify-center rounded text-lg leading-none text-muted hover:text-foreground"
+                >
+                  ⋯
+                </DropdownMenuTrigger>
+                <DropdownMenuContent align="end">
+                  <DropdownMenuItem onSelect={props.onEdit}>Editar</DropdownMenuItem>
+                  <DropdownMenuItem destructive onSelect={props.onAskDelete}>
+                    Remover
+                  </DropdownMenuItem>
+                </DropdownMenuContent>
+              </DropdownMenu>
+            ))}
         </div>
 
         <div className="mt-2 border-t border-border pt-1">
