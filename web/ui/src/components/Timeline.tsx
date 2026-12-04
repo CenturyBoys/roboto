@@ -103,7 +103,7 @@ export function Timeline({
   // thread-por-issue (fatia 7): quando vem, a thread é o feed CONTÍNUO da issue (todos os runs),
   // agrupado por fase (refino→impl→…) com SUAS mensagens em cada fase — em vez do feed de 1 run.
   issueEvents?: FeedEvent[]
-  phases?: Record<string, { agent: string; state: string }>
+  phases?: Record<string, { agent: string; state: string; tokens: number; cost_usd: number }>
 }) {
   const runEvents = useEventStream(id)
   const [detailed, setDetailed] = useState(false) // resumido (default) × detalhado (toda ação/msg)
@@ -132,9 +132,21 @@ export function Timeline({
         implN += 1
         label = `Implementação · tentativa ${implN}`
       }
-      return { runId: g.runId, label, state: ph?.state ?? '', evs: g.evs }
+      return {
+        runId: g.runId,
+        label,
+        state: ph?.state ?? '',
+        tokens: ph?.tokens ?? 0,
+        cost: ph?.cost_usd ?? 0,
+        evs: g.evs,
+      }
     })
   }, [issueEvents, phases])
+  // total da issue (soma das fases) p/ mostrar no topo em modo issue
+  const issueTotal = phaseGroups.reduce(
+    (acc, g) => ({ tokens: acc.tokens + g.tokens, cost: acc.cost + g.cost }),
+    { tokens: 0, cost: 0 },
+  )
   const [steer, setSteer] = useState('')
   const [reason, setReason] = useState<Record<number, string>>({})
   const [busy, setBusy] = useState<number | null>(null)
@@ -222,17 +234,28 @@ export function Timeline({
       <div className="flex items-center gap-2">
         <CardLabel className="!m-0 flex-1">
           Thread{' '}
-          {live ? (
+          {issueMode ? (
+            <span className="text-muted">· issue inteira</span>
+          ) : live ? (
             <span className="text-success">· ao vivo</span>
           ) : (
             <span className="text-muted">· sessão parada</span>
           )}
         </CardLabel>
-        {cost && (
-          <span className="font-mono text-[11px] text-muted" data-testid="timeline-cost">
-            {cost.tokens.toLocaleString()} tok{cost.cost_usd > 0 && ` · $${cost.cost_usd.toFixed(3)}`}
-          </span>
-        )}
+        {/* topo: total da ISSUE (soma das fases) no modo issue; custo do run no modo 1-run */}
+        {issueMode
+          ? issueTotal.tokens > 0 && (
+              <span className="font-mono text-[11px] text-muted" data-testid="timeline-cost">
+                total: {issueTotal.tokens.toLocaleString()} tok
+                {issueTotal.cost > 0 && ` · $${issueTotal.cost.toFixed(3)}`}
+              </span>
+            )
+          : cost && (
+              <span className="font-mono text-[11px] text-muted" data-testid="timeline-cost">
+                {cost.tokens.toLocaleString()} tok
+                {cost.cost_usd > 0 && ` · $${cost.cost_usd.toFixed(3)}`}
+              </span>
+            )}
         {/* no modo issue o toggle é por-card (cada fase tem o seu); aqui só no feed de 1 run */}
         {!issueMode && (
           <SummaryToggle detailed={detailed} onToggle={() => setDetailed((d) => !d)} />
@@ -277,11 +300,16 @@ export function Timeline({
                   id={`phase-${g.runId}`}
                   className="scroll-mt-2 rounded-xl border border-border bg-background/20"
                 >
-                  <div className="flex items-center gap-2 rounded-t-xl border-b border-border bg-surface/60 px-3 py-2">
+                  <div className="flex flex-wrap items-center gap-2 rounded-t-xl border-b border-border bg-surface/60 px-3 py-2">
                     <span className={'inline-block size-2 shrink-0 rounded-full ' + phaseDot(g.state)} />
                     <span className="text-sm font-semibold">{g.label}</span>
                     <span className="font-mono text-[10px] text-muted">#{g.runId}</span>
                     <span className="flex-1" />
+                    {g.tokens > 0 && (
+                      <span className="font-mono text-[10px] text-muted">
+                        {g.tokens.toLocaleString()} tok{g.cost > 0 && ` · $${g.cost.toFixed(4)}`}
+                      </span>
+                    )}
                     <SummaryToggle
                       detailed={cardDetailed}
                       onToggle={() =>
