@@ -1,5 +1,6 @@
 import { afterEach, beforeEach, expect, test, vi } from 'vitest'
 import { fireEvent, render, screen, waitFor, within } from '@testing-library/react'
+import userEvent from '@testing-library/user-event'
 import { ProvidersPanel } from './ProvidersPanel'
 
 const DEFAULT_ACC = {
@@ -122,6 +123,17 @@ test('o combobox usa o catálogo AO VIVO do provedor quando disponível (em vez 
   fireEvent.focus(input)
   // o id vindo SÓ do catálogo ao vivo aparece (prova que a lista veio do /models/catalog)
   expect(await screen.findByText('claude-from-catalog')).toBeTruthy()
+})
+
+test('menu ⋯ da conta → Remover pede confirmação (não deleta direto)', async () => {
+  const user = userEvent.setup()
+  stub()
+  render(<ProvidersPanel />)
+  await expandSection('Anthropic')
+  await user.click(await screen.findByLabelText('ações da conta'))
+  await user.click(await screen.findByText('Remover'))
+  // não deleta na hora — mostra o confirmar inline (safety)
+  expect(await screen.findByText('confirmar')).toBeInTheDocument()
 })
 
 test('bloquear uma conta faz POST com blocked=true', async () => {
