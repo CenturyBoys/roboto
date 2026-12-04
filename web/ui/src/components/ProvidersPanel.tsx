@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from 'react'
 import {
   deleteAccount,
+  getModelCatalog,
   getModels,
   listAccounts,
   oauthStart,
@@ -59,9 +60,10 @@ const AMBER = 'f59e0b'
 const prefixOf = (v: string) => (v.includes(',') ? v.split(',', 1)[0].trim() : '')
 const modelPartOf = (v: string) => (v.includes(',') ? v.slice(v.indexOf(',') + 1).trim() : v.trim())
 
-// Sugestões CURADAS de modelo por provedor (não há catálogo no backend). É só um atalho: o combobox
-// SEMPRE aceita texto livre, então um id novo/desconhecido continua funcionando. Mantenha valores
-// atuais — isto é dica, não lista fechada.
+// Sugestões CURADAS de modelo por provedor — FALLBACK offline. Em runtime o painel busca o catálogo
+// AO VIVO (/models/catalog) e, havendo lista do provedor, usa ELA; sem catálogo (endpoint fora,
+// provedor sem conta) cai aqui. O combobox SEMPRE aceita texto livre: id desconhecido continua
+// funcionando. Mantenha valores atuais — isto é dica, não lista fechada.
 const MODEL_SUGGESTIONS: Record<string, string[]> = {
   anthropic: ['claude-opus-4-8', 'claude-sonnet-4-6', 'claude-haiku-4-5'],
   openrouter: [
@@ -168,6 +170,8 @@ const emptyForm = { id: '', kind: 'anthropic_api' as Kind, label: '', base_url: 
 export function ProvidersPanel() {
   const [accounts, setAccounts] = useState<ProviderAccountPublic[] | null>(null)
   const [stages, setStages] = useState<StageModel[] | null>(null)
+  // catálogo de modelos AO VIVO por slug (vazio = ainda não carregou / endpoint fora → usa o curado)
+  const [catalog, setCatalog] = useState<Record<string, string[]>>({})
   const [draft, setDraft] = useState<Record<string, string>>({})
   const [busy, setBusy] = useState(false)
   const [flash, setFlash] = useState('')
@@ -211,6 +215,13 @@ export function ProvidersPanel() {
       setDraft(Object.fromEntries(stages.map((s) => [s.key, s.value])))
     } catch {
       toast('Erro ao carregar os modelos (token?).', 'error')
+    }
+    // catálogo ao vivo: best-effort — se falhar, o combobox só usa as sugestões curadas.
+    try {
+      const { catalog } = await getModelCatalog()
+      setCatalog(catalog ?? {})
+    } catch {
+      // silencioso: catálogo é um plus; o fallback curado cobre.
     }
   }
   useEffect(() => {
@@ -648,7 +659,8 @@ export function ProvidersPanel() {
                                 <ModelCombobox
                                   value={modelPartOf(value)}
                                   placeholder={`modelo (default: ${s.default || 'do motor'})`}
-                                  suggestions={MODEL_SUGGESTIONS[suggestSlug] ?? []}
+                                  // catálogo ao vivo do provedor quando houver; senão, o curado.
+                                  suggestions={catalog[suggestSlug] ?? MODEL_SUGGESTIONS[suggestSlug] ?? []}
                                   onChange={(m) => setRuleModel(s.key, m)}
                                 />
                               </div>
@@ -1030,7 +1042,11 @@ function ModelCombobox(props: {
   }, [open])
 
   const q = props.value.trim().toLowerCase()
-  const matches = props.suggestions.filter((m) => m.toLowerCase().includes(q) && m !== props.value)
+  // catálogo pode ter centenas de ids: filtra por substring e CAPA o dropdown (performance + UX).
+  const MAX_SHOWN = 50
+  const filtered = props.suggestions.filter((m) => m.toLowerCase().includes(q) && m !== props.value)
+  const matches = filtered.slice(0, MAX_SHOWN)
+  const overflow = filtered.length - matches.length
 
   return (
     <div ref={rootRef} className="relative w-full">
@@ -1074,6 +1090,11 @@ function ModelCombobox(props: {
               </button>
             </li>
           ))}
+          {overflow > 0 && (
+            <li className="px-2 py-1 text-[10px] text-muted" aria-hidden>
+              +{overflow} mais — refine a busca
+            </li>
+          )}
         </ul>
       )}
     </div>

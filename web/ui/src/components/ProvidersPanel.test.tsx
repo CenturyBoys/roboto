@@ -17,7 +17,7 @@ const STAGES = [
   { key: 'FRONTIER_MODEL', label: 'Geração forte', default: 'claude', value: 'anthropic,claude-sonnet', effective: 'anthropic,claude-sonnet', live: true, scope: 'gateway' },
 ]
 
-function stub() {
+function stub(catalog: Record<string, string[]> = {}) {
   const post = vi.fn()
   const put = vi.fn()
   vi.stubGlobal(
@@ -29,7 +29,8 @@ function stub() {
       else if (url.endsWith('/accounts') && method === 'POST') {
         post(JSON.parse(String(init?.body)))
         body = { accounts: [DEFAULT_ACC, ANTHROPIC] }
-      } else if (url.endsWith('/models') && method === 'GET') body = { stages: STAGES }
+      } else if (url.endsWith('/models/catalog') && method === 'GET') body = { catalog }
+      else if (url.endsWith('/models') && method === 'GET') body = { stages: STAGES }
       else if (url.endsWith('/models') && method === 'PUT') {
         put(JSON.parse(String(init?.body)))
         body = { stages: STAGES.map((s) => (s.key === 'FRONTIER_MODEL' ? { ...s, value: 'anthropic,claude-x', effective: 'anthropic,claude-x' } : s)) }
@@ -109,6 +110,18 @@ test('o combobox de modelo mostra sugestões e ainda aceita texto livre', async 
   await waitFor(() =>
     expect(put).toHaveBeenCalledWith({ updates: { FRONTIER_MODEL: 'anthropic,claude-x' } }),
   )
+})
+
+test('o combobox usa o catálogo AO VIVO do provedor quando disponível (em vez do curado)', async () => {
+  // catálogo ao vivo da Anthropic traz um id que NÃO está na lista curada → deve aparecer no dropdown
+  stub({ anthropic: ['claude-from-catalog', 'claude-opus-4-8'] })
+  render(<ProvidersPanel />)
+  await expandSection('Anthropic')
+  const input = (await screen.findByDisplayValue('claude-sonnet')) as HTMLInputElement
+  fireEvent.change(input, { target: { value: '' } })
+  fireEvent.focus(input)
+  // o id vindo SÓ do catálogo ao vivo aparece (prova que a lista veio do /models/catalog)
+  expect(await screen.findByText('claude-from-catalog')).toBeTruthy()
 })
 
 test('bloquear uma conta faz POST com blocked=true', async () => {
