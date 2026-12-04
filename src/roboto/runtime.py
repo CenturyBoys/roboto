@@ -516,23 +516,70 @@ async def _run_daemon(config: Config, store: Store) -> None:
                 )
 
         async def _run_token_sync() -> None:
-            # AUTO-REFRESH do token de assinatura, SEM restart: o CLI do HOST mantém o
-            # credentials.json (montado read-only) fresco (renova via refreshToken). Lemos o
-            # accessToken atual e, se mudou, atualizamos a conta no motor via hot-reload
-            # (set_accounts) — resolve o "OAuth token revoked" quando o host renova, sem tocar as
-            # runs em andamento (o token é lido POR-RUN no events()). Ver [[token_sync]].
-            from roboto.app.token_sync import DEFAULT_CREDENTIALS_PATH, read_oauth_token
+            # AUTO-REFRESH do token de assinatura, SEM restart. Dois caminhos (ver [[token_sync]]):
+            # 1) HOST: o CLI do host renova o credentials.json (montado read-only) — se o host está
+            #    acordado, basta ler o accessToken fresco.
+            # 2) CONTAINER (host-independente): se o host dorme, o token vence e a frota morre de
+            #    madrugada. Então NÓS renovamos via refreshToken contra o endpoint OAuth e
+            #    persistimos num CACHE gravável (/work) — o refreshToken ROTACIONA, tem que durar.
+            # Escolhe a fonte mais FRESCA (host vs cache); se perto de vencer, renova; hot-reload se
+            # o accessToken mudou (o token é lido POR-RUN no events(), então não toca run em curso).
+            import httpx
+
+            from roboto.app.token_sync import (
+                DEFAULT_CREDENTIALS_PATH,
+                Credentials,
+                fresher,
+                needs_refresh,
+                read_credentials,
+                refresh_oauth,
+                write_credentials,
+            )
 
             acc = live_accounts.engine_subscription()
             if acc is None:
                 return
-            path = os.environ.get("ROBOTO_CLAUDE_CREDENTIALS_FILE", DEFAULT_CREDENTIALS_PATH)
-            fresh = read_oauth_token(path)
-            if fresh and fresh != acc.oauth_token:
-                await live_accounts.save(
-                    {"id": acc.id, "kind": acc.kind.value, "oauth_token": fresh}
+            host_path = os.environ.get("ROBOTO_CLAUDE_CREDENTIALS_FILE", DEFAULT_CREDENTIALS_PATH)
+            cache_path = os.environ.get(
+                "ROBOTO_CLAUDE_TOKEN_CACHE", "/work/.roboto-oauth-cache.json"
+            )
+            now_ms = int(_now().timestamp() * 1000)
+            cur = fresher(read_credentials(host_path), read_credentials(cache_path))
+            # sem arquivo nenhum: usa o token que já está na conta (seed) como base de refresh
+            if cur is None and acc.oauth_token:
+                cur = Credentials(access_token=acc.oauth_token)
+
+            if cur is not None and needs_refresh(cur, now_ms) and cur.refresh_token:
+                async def _post(
+                    url: str, payload: dict[str, object]
+                ) -> tuple[int, dict[str, object]]:
+                    async with httpx.AsyncClient(timeout=30.0) as c:
+                        r = await c.post(url, json=payload)
+                        try:
+                            body = r.json()
+                        except ValueError:
+                            body = {}
+                        return r.status_code, body if isinstance(body, dict) else {}
+
+                novo = await refresh_oauth(
+                    cur.refresh_token, now_ms, post=_post,
+                    token_url=os.environ.get("ROBOTO_OAUTH_TOKEN_URL")
+                    or "https://console.anthropic.com/v1/oauth/token",
+                    client_id=os.environ.get("ROBOTO_OAUTH_CLIENT_ID")
+                    or "9d1c250a-e61b-44d9-88ed-5944d1962f5e",
                 )
-                logger.info("token-sync: oauth da assinatura renovado do host (hot-reload)")
+                if novo is not None:
+                    write_credentials(cache_path, novo)  # persiste (refreshToken rotaciona!)
+                    cur = novo
+                    logger.info(
+                        "token-sync: token RENOVADO pelo container (refresh_token, sem host)"
+                    )
+
+            if cur is not None and cur.access_token and cur.access_token != acc.oauth_token:
+                await live_accounts.save(
+                    {"id": acc.id, "kind": acc.kind.value, "oauth_token": cur.access_token}
+                )
+                logger.info("token-sync: oauth da assinatura atualizado (hot-reload)")
 
         async def _run_graph_doctor() -> None:
             # médico do grafo: remove `status:blocked` obsoleto (deps #N já fechadas) → destrava a
