@@ -2,29 +2,15 @@ import { useEffect, useState } from 'react'
 import { listOpenPrs } from '@/lib/api'
 import { IssueTree } from './IssueTree'
 import { ReviewPr } from './ReviewPr'
+import { Tabs, TabsList, TabsTrigger, TabsContent } from './ui/tabs'
+import { Icon } from './ui/icon'
 
 // Tela MAPA unificada: funde o mapa de issues (IssueTree) + a revisão de PRs (ReviewPr) em DUAS ABAS
-// internas. Cada painel segue self-contained (traz o próprio Card e faz o próprio fetch) — aqui só
-// orquestramos a aba ativa e o badge de contagem de PRs abertos. A aba 'reviewpr' do nav some.
+// internas (primitivo Tabs/Radix). Cada painel é self-contained (traz o próprio Card e faz o próprio
+// fetch) — e o TabsContent inativo DESmonta, então só o painel ativo faz fetch/poll. A aba ativa
+// persiste em localStorage; o badge mostra a contagem de PRs abertos.
 
 type Tab = 'mapa' | 'prs'
-
-function TabBtn({ active, onClick, children }: { active: boolean; onClick: () => void; children: React.ReactNode }) {
-  return (
-    <button
-      type="button"
-      role="tab"
-      aria-selected={active}
-      onClick={onClick}
-      className={
-        'rounded-lg px-3 py-1.5 text-sm font-medium transition-colors ' +
-        (active ? 'bg-accent text-black' : 'text-muted hover:bg-surface hover:text-foreground')
-      }
-    >
-      {children}
-    </button>
-  )
-}
 
 export function MapaPanel({
   onSelect,
@@ -41,9 +27,10 @@ export function MapaPanel({
   })
   const [prCount, setPrCount] = useState<number | null>(null)
 
-  function pick(t: Tab) {
-    setTab(t)
-    localStorage.setItem('mapa.tab', t)
+  function pick(t: string) {
+    const v = t === 'prs' ? 'prs' : 'mapa'
+    setTab(v)
+    localStorage.setItem('mapa.tab', v)
   }
 
   // contagem de PRs abertos só p/ o badge da aba (o painel ReviewPr refaz o próprio fetch ao montar)
@@ -62,16 +49,22 @@ export function MapaPanel({
   }, [])
 
   return (
-    <div className="space-y-3">
-      <div role="tablist" aria-label="Mapa e PRs" className="flex gap-1">
-        <TabBtn active={tab === 'mapa'} onClick={() => pick('mapa')}>
-          🗺 Mapa
-        </TabBtn>
-        <TabBtn active={tab === 'prs'} onClick={() => pick('prs')}>
-          🔀 PRs abertos{prCount !== null && prCount > 0 ? ` (${prCount})` : ''}
-        </TabBtn>
-      </div>
-      {tab === 'mapa' ? <IssueTree onSelect={onSelect} onOpenExec={onOpenExec} /> : <ReviewPr />}
-    </div>
+    <Tabs value={tab} onValueChange={pick} className="space-y-3">
+      <TabsList aria-label="Mapa e PRs">
+        <TabsTrigger value="mapa">
+          <Icon name="map" className="h-4 w-4" /> Mapa
+        </TabsTrigger>
+        <TabsTrigger value="prs">
+          <Icon name="pr" className="h-4 w-4" /> PRs abertos
+          {prCount !== null && prCount > 0 ? ` (${prCount})` : ''}
+        </TabsTrigger>
+      </TabsList>
+      <TabsContent value="mapa">
+        <IssueTree onSelect={onSelect} onOpenExec={onOpenExec} />
+      </TabsContent>
+      <TabsContent value="prs">
+        <ReviewPr />
+      </TabsContent>
+    </Tabs>
   )
 }
