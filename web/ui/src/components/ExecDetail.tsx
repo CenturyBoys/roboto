@@ -6,13 +6,14 @@ import {
   cancelExecution,
   dispatchImplement,
   getExecution,
+  getIssueEvents,
   getPrDiff,
   getProposal,
   getTerminal,
   retryExecution,
   revertExecution,
 } from '@/lib/api'
-import type { ExecutionDetail, PrDiff, Risk, Terminal, ToolUsage } from '@/types'
+import type { ExecutionDetail, FeedEvent, PrDiff, Risk, Terminal, ToolUsage } from '@/types'
 import { Button } from './ui/button'
 import { CardLabel } from './ui/card'
 import { MarkdownView } from './MarkdownView'
@@ -40,6 +41,8 @@ export function ExecDetail({
   onOpenRun: (runId: number) => void
 }) {
   const [data, setData] = useState<ExecutionDetail | null>(null)
+  // thread CONTÍNUA da issue (fatia 7): o feed de TODOS os runs da issue (refino→impl→…) + suas msgs
+  const [issueFeed, setIssueFeed] = useState<{ events: FeedEvent[]; phases: Record<string, string> } | null>(null)
   const [term, setTerm] = useState<Terminal | null>(null)
   const [diff, setDiff] = useState<PrDiff | null>(null)
   const [error, setError] = useState<string | null>(null)
@@ -59,6 +62,19 @@ export function ExecDetail({
     }
   }, [id])
 
+  // feed contínuo da ISSUE (todos os runs). Só quando a execução é de uma issue numérica.
+  const issueNum = data?.execution.issue_id && /^\d+$/.test(data.execution.issue_id)
+    ? Number(data.execution.issue_id)
+    : null
+  const loadIssueFeed = useCallback(async () => {
+    if (issueNum === null) return
+    try {
+      setIssueFeed(await getIssueEvents(issueNum))
+    } catch {
+      /* sem feed: cai no modo de 1 run (fallback) */
+    }
+  }, [issueNum])
+
   useEffect(() => {
     void load()
     const t = setInterval(() => {
@@ -68,6 +84,15 @@ export function ExecDetail({
     }, 4000)
     return () => clearInterval(t)
   }, [load, data?.execution.state])
+
+  useEffect(() => {
+    void loadIssueFeed()
+    const live = data?.live
+    // poll do feed da issue só enquanto há sessão viva (senão é histórico estável)
+    if (!live) return
+    const t = setInterval(() => void loadIssueFeed(), 4000)
+    return () => clearInterval(t)
+  }, [loadIssueFeed, data?.live])
 
   async function act(fn: (id: number) => Promise<unknown>) {
     try {
@@ -156,7 +181,14 @@ export function ExecDetail({
   // bloco injetado no topo da thread (fatia 4/5): capítulos + alerta de secret + ações da issue
   const threadHeader = (
     <div className="flex flex-col gap-2">
-      {isIssue && <ExecChapters issueId={e.issue_id} currentId={id} onOpenRun={onOpenRun} />}
+      {isIssue && (
+        <ExecChapters
+          issueId={e.issue_id}
+          currentId={id}
+          onOpenRun={onOpenRun}
+          jumpToPhase={issueFeed !== null}
+        />
+      )}
       {data.secret_blocked && (
         <div
           data-testid="exec-secret-alert"
@@ -180,16 +212,20 @@ export function ExecDetail({
           </button>
         </div>
       )}
-      <div className="flex flex-wrap items-center gap-2">
-        <Button variant="outline" size="sm" onClick={() => void openApply()}>
-          📝 Aplicar na issue
-        </Button>
-        {isIssue && (
-          <Button variant="outline" size="sm" onClick={() => void doImplement(e.issue_id)}>
-            ▶ Implementar
+      {/* ações da issue CONTEXTUAIS: só na fase de REFINO faz sentido aplicar a proposta / implementar
+          (numa run de impl, "aplicar" gravaria a última msg — lixo — no corpo da issue). */}
+      {e.agent === 'refine' && (
+        <div className="flex flex-wrap items-center gap-2">
+          <Button variant="outline" size="sm" onClick={() => void openApply()}>
+            📝 Aplicar na issue
           </Button>
-        )}
-      </div>
+          {isIssue && (
+            <Button variant="outline" size="sm" onClick={() => void doImplement(e.issue_id)}>
+              ▶ Implementar
+            </Button>
+          )}
+        </div>
+      )}
       {applyMsg && <p className="text-xs text-accent">{applyMsg}</p>}
     </div>
   )
@@ -271,6 +307,8 @@ export function ExecDetail({
           onChange={() => void load()}
           fill
           header={threadHeader}
+          issueEvents={issueFeed?.events}
+          phases={issueFeed?.phases}
         />
       </div>
 

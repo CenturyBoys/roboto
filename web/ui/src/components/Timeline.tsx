@@ -1,10 +1,19 @@
-import { useEffect, useRef, useState } from 'react'
+import { useEffect, useMemo, useRef, useState } from 'react'
 import Markdown from 'react-markdown'
 import remarkGfm from 'remark-gfm'
 import { answerInteraction, endExecution, interruptExecution, steerExecution } from '@/lib/api'
-import { collapseEvents } from '@/lib/collapse'
+import { collapseEvents, type DisplayItem } from '@/lib/collapse'
 import { useEventStream } from '@/lib/use-event-stream'
-import type { Interaction, Money, Risk } from '@/types'
+import type { FeedEvent, Interaction, Money, Risk } from '@/types'
+
+// rótulo humano da fase (agente do run) p/ o separador da thread contínua da issue (fatia 7)
+const PHASE_LABEL: Record<string, string> = {
+  refine: 'Refino',
+  impl: 'Implementação',
+  review: 'Review',
+  correct: 'Correção',
+  resolve: 'Resolução',
+}
 import { ApprovalCard } from './ApprovalCard'
 import { Button } from './ui/button'
 import { Card, CardLabel } from './ui/card'
@@ -58,6 +67,8 @@ export function Timeline({
   onChange,
   fill = false,
   header,
+  issueEvents,
+  phases,
 }: {
   id: number
   interactions: Interaction[]
@@ -67,10 +78,39 @@ export function Timeline({
   onChange: () => void
   fill?: boolean // chat-first: ocupa a altura toda (feed rola internamente) em vez de max-h-60vh
   header?: React.ReactNode // conteúdo extra no topo (ex.: tira de capítulos / ações da issue)
+  // thread-por-issue (fatia 7): quando vem, a thread é o feed CONTÍNUO da issue (todos os runs),
+  // agrupado por fase (refino→impl→…) com SUAS mensagens em cada fase — em vez do feed de 1 run.
+  issueEvents?: FeedEvent[]
+  phases?: Record<string, string>
 }) {
-  const events = useEventStream(id)
+  const runEvents = useEventStream(id)
   const [detailed, setDetailed] = useState(false) // resumido (default) × detalhado (toda ação/msg)
-  const items = collapseEvents(events, !detailed)
+  const issueMode = issueEvents !== undefined
+  const items = collapseEvents(issueMode ? [] : runEvents, !detailed)
+
+  // modo issue: agrupa os eventos por run (execution_id) → cada grupo é uma FASE com separador.
+  // Numera as tentativas de impl ("Implementação · tentativa N") quando há mais de uma.
+  const phaseGroups = useMemo(() => {
+    if (!issueEvents) return []
+    const groups: { runId: number; evs: FeedEvent[] }[] = []
+    for (const e of issueEvents) {
+      const rid = e.execution_id ?? 0
+      const last = groups[groups.length - 1]
+      if (last && last.runId === rid) last.evs.push(e)
+      else groups.push({ runId: rid, evs: [e] })
+    }
+    const totalImpl = groups.filter((g) => phases?.[String(g.runId)] === 'impl').length
+    let implN = 0
+    return groups.map((g) => {
+      const agent = phases?.[String(g.runId)] ?? ''
+      let label = PHASE_LABEL[agent] ?? agent ?? 'fase'
+      if (agent === 'impl' && totalImpl > 1) {
+        implN += 1
+        label = `Implementação · tentativa ${implN}`
+      }
+      return { runId: g.runId, label, items: collapseEvents(g.evs, !detailed) }
+    })
+  }, [issueEvents, phases, detailed])
   const [steer, setSteer] = useState('')
   const [reason, setReason] = useState<Record<number, string>>({})
   const [busy, setBusy] = useState<number | null>(null)
@@ -79,10 +119,13 @@ export function Timeline({
   // gruda no fim enquanto o usuário não rolou pra cima; se rolou, oferece o chip "novas mensagens".
   const scrollRef = useRef<HTMLDivElement>(null)
   const [stuck, setStuck] = useState(true)
+  const feedLen = issueMode
+    ? phaseGroups.reduce((s, g) => s + g.items.length, 0)
+    : items.length
   useEffect(() => {
     const el = scrollRef.current
     if (el && stuck) el.scrollTop = el.scrollHeight
-  }, [items.length, interactions.length, stuck])
+  }, [feedLen, interactions.length, stuck])
 
   async function decide(i: Interaction, answer: string) {
     if (!answer.trim()) return
@@ -126,6 +169,26 @@ export function Timeline({
     }
     onChange()
   }
+
+  // um turno do feed: pílula de ações, bolha do humano (à direita), ou mensagem do agente (full-width)
+  const renderItem = (it: DisplayItem, key: React.Key) =>
+    it.type === 'tools' ? (
+      <ToolBurst key={key} tools={it.tools} />
+    ) : it.kind === 'user' ? (
+      <div key={key} className="self-end rounded-lg bg-accent/15 px-3 py-1.5 text-sm">
+        <span className="text-accent">você:</span> {it.text}
+      </div>
+    ) : (
+      <div key={key} className="flex flex-col gap-0.5">
+        <span className={'px-1 text-[11px] font-medium ' + authorClass(it.author)}>
+          {authorLabel(it.author)}
+          {it.author === 'manager' && <span className="ml-1 text-muted">· automático</span>}
+        </span>
+        <div className="md rounded-lg border border-border bg-background/40 p-3 text-sm">
+          <Markdown remarkPlugins={[remarkGfm]}>{it.text}</Markdown>
+        </div>
+      </div>
+    )
 
   return (
     <Card data-testid="timeline" className={fill ? 'flex h-full flex-col' : undefined}>
@@ -176,28 +239,22 @@ export function Timeline({
           (fill ? 'min-h-0 flex-1' : 'max-h-[60vh]')
         }
       >
-        {items.length === 0 && interactions.length === 0 && (
+        {feedLen === 0 && interactions.length === 0 && (
           <p className="text-muted">sem eventos ainda…</p>
         )}
-        {items.map((it, idx) =>
-          it.type === 'tools' ? (
-            <ToolBurst key={idx} tools={it.tools} />
-          ) : it.kind === 'user' ? (
-            <div key={idx} className="self-end rounded-lg bg-accent/15 px-3 py-1.5 text-sm">
-              <span className="text-accent">você:</span> {it.text}
-            </div>
-          ) : (
-            <div key={idx} className="flex flex-col gap-0.5">
-              <span className={'px-1 text-[11px] font-medium ' + authorClass(it.author)}>
-                {authorLabel(it.author)}
-                {it.author === 'manager' && <span className="ml-1 text-muted">· automático</span>}
-              </span>
-              <div className="md rounded-lg border border-border bg-background/40 p-3 text-sm">
-                <Markdown remarkPlugins={[remarkGfm]}>{it.text}</Markdown>
+        {issueMode
+          ? // thread CONTÍNUA da issue: cada fase (run) com um separador âncora + seus turnos
+            phaseGroups.map((g) => (
+              <div key={g.runId} id={`phase-${g.runId}`} className="flex flex-col gap-2 scroll-mt-2">
+                <div className="flex items-center gap-2 py-1 text-[11px] text-muted">
+                  <span className="h-px flex-1 bg-border" />
+                  <span className="font-medium uppercase tracking-wide">{g.label}</span>
+                  <span className="h-px flex-1 bg-border" />
+                </div>
+                {g.items.map((it, idx) => renderItem(it, `${g.runId}-${idx}`))}
               </div>
-            </div>
-          ),
-        )}
+            ))
+          : items.map((it, idx) => renderItem(it, idx))}
 
         {interactions.map((i) => (
           <ApprovalCard
@@ -211,7 +268,7 @@ export function Timeline({
           />
         ))}
 
-        {live && items.length > 0 && (
+        {live && feedLen > 0 && (
           <div className="flex gap-1 self-start px-3 py-2" data-testid="typing">
             {[0, 1, 2].map((k) => (
               <span

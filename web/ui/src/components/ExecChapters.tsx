@@ -20,10 +20,14 @@ export function ExecChapters({
   issueId,
   currentId,
   onOpenRun,
+  jumpToPhase = false,
 }: {
   issueId: string
   currentId: number
   onOpenRun: (id: number) => void
+  // thread contínua (fatia 7): clicar ROLA pra fase na mesma conversa (âncora #phase-<id>) em vez
+  // de trocar de tela. Fallback (sem o feed contínuo): abre o run.
+  jumpToPhase?: boolean
 }) {
   const [runs, setRuns] = useState<Execution[]>([])
 
@@ -47,11 +51,18 @@ export function ExecChapters({
     <div className="flex flex-wrap items-center gap-1" data-testid="exec-chapters" aria-label="fases da issue">
       {runs.map((r, i) => {
         const on = r.id === currentId
+        const go = () => {
+          if (jumpToPhase) {
+            document.getElementById(`phase-${r.id}`)?.scrollIntoView({ behavior: 'smooth', block: 'start' })
+          } else if (!on) {
+            onOpenRun(r.id)
+          }
+        }
         return (
           <span key={r.id} className="flex items-center">
             {i > 0 && <span className="px-1 text-border">—</span>}
             <button
-              onClick={() => !on && onOpenRun(r.id)}
+              onClick={go}
               aria-current={on ? 'true' : undefined}
               className={
                 'flex items-center gap-1.5 rounded-full border px-2.5 py-1 text-xs transition-colors ' +

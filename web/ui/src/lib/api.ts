@@ -5,6 +5,7 @@ import type {
   CreatedSubIssue,
   Execution,
   ExecutionDetail,
+  FeedEvent,
   Health,
   Interaction,
   IssueDetail,
@@ -75,6 +76,10 @@ export const listIssues = () => api<IssueList>('/issues')
 export const getIssue = (n: number) => api<IssueDetail>(`/issues/${n}`)
 // Mapa de issues (árvore/DAG): grafo que cruza as NOSSAS deps com as NATIVAS do GitHub.
 export const getIssueTree = () => api<IssueGraph>('/issues/tree')
+// Thread-por-issue (fatia 7): feed CONTÍNUO de todos os runs de uma issue (refino→impl→review),
+// em ordem; cada evento traz execution_id (fronteira de fase) + phases (run_id → agente).
+export const getIssueEvents = (n: number) =>
+  api<{ events: FeedEvent[]; phases: Record<string, string> }>(`/issues/${n}/events`)
 export const refineIssue = (n: number, transcript: [string, string][]) =>
   api<RefineStep>(`/issues/${n}/refine`, {
     method: 'POST',
