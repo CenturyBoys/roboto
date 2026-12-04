@@ -64,17 +64,51 @@ const modelPartOf = (v: string) => (v.includes(',') ? v.slice(v.indexOf(',') + 1
 // AO VIVO (/models/catalog) e, havendo lista do provedor, usa ELA; sem catálogo (endpoint fora,
 // provedor sem conta) cai aqui. O combobox SEMPRE aceita texto livre: id desconhecido continua
 // funcionando. Mantenha valores atuais — isto é dica, não lista fechada.
+// Fallback OFFLINE (antes da API key): Anthropic e OpenAI só listam modelos via endpoint
+// AUTENTICADO (/v1/models) — sem endpoint público. Então, enquanto não houver conta com key, o
+// combobox usa esta lista curada de modelos POSSÍVEIS; assim que a conta existir, o catálogo busca
+// a lista REAL e substitui. Aliases curtos (sonnet/opus/haiku) = o que a assinatura (Claude Code)
+// aceita direto. Texto livre sempre vence, então um modelo fora daqui continua digitável.
 const MODEL_SUGGESTIONS: Record<string, string[]> = {
-  anthropic: ['claude-opus-4-8', 'claude-sonnet-4-6', 'claude-haiku-4-5'],
+  // IDs de API ATUAIS (verificados nas docs oficiais, dez/2026). Aliases curtos (sonnet/opus/haiku)
+  // = o que a assinatura (Claude Code) aceita direto. Latest primeiro.
+  anthropic: [
+    'sonnet',
+    'opus',
+    'haiku',
+    'claude-opus-5-5',
+    'claude-sonnet-5-5',
+    'claude-haiku-5-5',
+    'claude-fable-5-2',
+    'claude-opus-5',
+    'claude-sonnet-5',
+    'claude-fable-5',
+    'claude-opus-4-8',
+    'claude-sonnet-4-6',
+    'claude-haiku-4-5',
+  ],
   openrouter: [
     'qwen/qwen3-coder',
     'deepseek/deepseek-r1',
     'z-ai/glm-4.6',
-    'anthropic/claude-sonnet-4.6',
-    'openai/gpt-5',
+    'anthropic/claude-sonnet-5.5',
+    'openai/gpt-5.5',
     'google/gemini-2.5-pro',
   ],
-  openai: ['gpt-5', 'gpt-5-mini', 'o4-mini', 'o3'],
+  // OpenAI (docs oficiais, dez/2026): famílias gpt-6.x (astra/sol/terra/luna) e gpt-5.x + oss.
+  openai: [
+    'gpt-6.2-astra',
+    'gpt-6.2-sol',
+    'gpt-6.1-terra',
+    'gpt-6-luna',
+    'gpt-5.5',
+    'gpt-5.5-pro',
+    'gpt-5.4',
+    'gpt-5.4-mini',
+    'gpt-5.2',
+    'gpt-oss-120b',
+    'gpt-oss-20b',
+  ],
 }
 
 // avatar com tint da marca + logo oficial (Simple Icons). Fallback: monograma.
