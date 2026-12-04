@@ -30,36 +30,38 @@ export function ExecList({ auto, onSelect }: { auto: boolean; onSelect: (id: num
   const [error, setError] = useState<string | null>(null)
   const [bucket, setBucket] = useState('todos')
   const [issue, setIssue] = useState('') // busca por número da issue (server-side)
+  // `shown` = quantos runs a tela mostra (cresce com "carregar mais"). O load SEMPRE busca `shown`
+  // a partir do offset 0 → o auto-refresh preserva a janela expandida (bug: antes voltava p/ 100).
+  const [shown, setShown] = useState(PAGE)
   const [hasMore, setHasMore] = useState(false)
   const [loadingMore, setLoadingMore] = useState(false)
 
-  // recarrega a 1ª página (reage à busca). O auto-refresh e a troca de busca passam por aqui.
   const load = useCallback(async () => {
     try {
-      const d = await listExecutions({ limit: PAGE, offset: 0, issue: issue.trim() || undefined })
+      const d = await listExecutions({ limit: shown, offset: 0, issue: issue.trim() || undefined })
       setRows(d.executions)
-      setHasMore(d.executions.length === PAGE)
+      setHasMore(d.executions.length === shown) // veio cheio → pode haver mais no servidor
       setError(null)
     } catch {
       setError('Não consegui carregar as execuções. Verifique o token do console.')
     } finally {
       setLoading(false)
     }
-  }, [issue])
+  }, [issue, shown])
 
-  // carrega a próxima página e ANEXA (não reinicia) — permite ver além das 100 primeiras.
-  async function loadMore() {
+  // "carregar mais" só AUMENTA a janela; o load (via dep de `shown`) refaz a busca já com +100.
+  function loadMore() {
     setLoadingMore(true)
-    try {
-      const d = await listExecutions({ limit: PAGE, offset: rows.length, issue: issue.trim() || undefined })
-      setRows((prev) => [...prev, ...d.executions])
-      setHasMore(d.executions.length === PAGE)
-    } catch {
-      /* silencioso: mantém o que já tem */
-    } finally {
-      setLoadingMore(false)
-    }
+    setShown((s) => s + PAGE)
   }
+  useEffect(() => {
+    setLoadingMore(false)
+  }, [rows])
+
+  // trocar a busca por issue volta a janela ao tamanho de 1 página (não herda um "shown" gigante)
+  useEffect(() => {
+    setShown(PAGE)
+  }, [issue])
 
   useEffect(() => {
     void load()
