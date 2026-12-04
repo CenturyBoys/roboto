@@ -123,8 +123,9 @@ export function IssueRefine({
           </Button>
         </div>
         <p className="mt-1 text-xs text-muted">
-          <b>Refinar</b>: o Claude lê o repo e propõe a issue (acompanhe no feed). <b>Implementar</b>:
-          só com a issue pronta (DoR) — o motor coda e abre um PR (merge é seu, gate humano).
+          <b>Refinar</b>: o Claude lê o repo (e pesquisa a web quando o tema é crítico) e propõe a
+          issue (acompanhe no feed). <b>Implementar</b>: só com a issue pronta (DoR) — o motor coda e
+          abre um PR (merge é seu, gate humano).
         </p>
       </Card>
 
