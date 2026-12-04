@@ -406,11 +406,11 @@ def console_routes(
                 await store.set_app_config({env: val}, datetime.now(UTC))
         return JSONResponse({name: _flag_on(env) for name, env in _FLAGS.items()})
 
-    # motor-binário (CLI): Claude Code × Codex × aider. É escolhido no BOOT (`config.engine`, passado
-    # aqui como `engine`) porque cada motor é instanciado com wiring próprio (gate por-ação e
-    # motor-gerente só existem no Claude Code). Trocar pela UI PERSISTE no app_config e vale no
+    # motor-binário (CLI): Claude Code × Codex × aider. É escolhido no BOOT (`config.engine`,
+    # passado aqui como `engine`) porque cada motor é instanciado com wiring próprio (gate por-ação
+    # e motor-gerente só existem no Claude Code). Trocar pela UI PERSISTE no app_config e vale no
     # PRÓXIMO restart (mesmo padrão do JEV) — NÃO troca o motor em execução. `engine` = em execução;
-    # `os.environ["ROBOTO_ENGINE"]` = salvo (atualizado aqui ao trocar → vira o valor do próximo boot).
+    # `os.environ["ROBOTO_ENGINE"]` = salvo (atualizado aqui → vira o valor do próximo boot).
     _ENGINE_OPTIONS = ("claude_code", "codex", "aider", "")  # "" = sem motor (runs ficam na fila)
     _ENGINE_VALID = frozenset((*_ENGINE_OPTIONS, "stub"))  # stub é de teste: aceito, mas fora da UI
 
@@ -429,8 +429,8 @@ def console_routes(
         return JSONResponse(_engine_state())
 
     async def engine_set(request: Request) -> JSONResponse:
-        # persiste no app_config; vale no RESTART (o motor em execução já está instanciado). Validação
-        # dura: só motores conhecidos. Não mexe no os.environ dos laços em execução (inerte até boot).
+        # persiste no app_config; vale no RESTART (o motor em execução já está instanciado).
+        # Validação dura: só motores conhecidos. Não mexe no os.environ dos laços (inerte até boot).
         if _unauthorized(request):
             return JSONResponse({"error": "unauthorized"}, status_code=401)
         payload = await request.json()
@@ -738,6 +738,20 @@ def console_routes(
                 await asyncio.sleep(1.0)
 
         return StreamingResponse(gen(), media_type="text/event-stream")
+
+    async def issue_events(request: Request) -> JSONResponse:
+        # thread-por-issue (conversa-frota, fatia 7): o feed CONTÍNUO de todos os runs de uma issue
+        # (refino→impl→review), em ordem cronológica. Cada evento traz execution_id → a UI marca a
+        # fronteira de fase; `phases` mapeia run_id → agente p/ rotular. Histórico (snapshot).
+        if _unauthorized(request):
+            return JSONResponse({"error": "unauthorized"}, status_code=401)
+        issue_id = str(request.path_params["number"])
+        events = await store.issue_events(tenant, issue_id, 0, 2000)
+        phases: dict[int, str] = {}
+        for r in await store.list_runs(tenant, 200, q=issue_id):
+            phases[r.id] = r.agent
+        items = [{**_event_dict(e), "execution_id": e.execution_id} for e in events]
+        return JSONResponse({"events": items, "phases": phases})
 
     async def pr_diff(request: Request) -> JSONResponse:
         # Diff do PR da execução (Fatia 4) — cacheado no banco pelo ciclo de review; a UI só lê.
@@ -1542,6 +1556,7 @@ def console_routes(
         Route("/issues", list_issues),
         Route("/issues/tree", issues_tree),
         Route("/issues/{number:int}", issue_detail),
+        Route("/issues/{number:int}/events", issue_events),
         Route("/issues/{number:int}/refine", issue_refine, methods=["POST"]),
         Route("/issues/{number:int}/refine-engine", refine_with_engine, methods=["POST"]),
         Route("/issues/{number:int}/implement", implement_with_engine, methods=["POST"]),
