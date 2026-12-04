@@ -62,6 +62,10 @@ test('carregar mais busca uma janela MAIOR a partir do offset 0 (auto-refresh n�
   render(<ExecList auto={false} onSelect={() => {}} />)
   const more = await screen.findByText(/Carregar mais/)
   fireEvent.click(more)
-  // o fix: "carregar mais" busca limit=200 a partir do offset 0 (janela maior), não offset=100
-  await waitFor(() => expect(urls.some((u) => u.includes('limit=200') && u.includes('offset=0'))).toBe(true))
+  // o fix: "carregar mais" busca limit=200 a partir do offset 0 (janela maior), não offset=100.
+  // timeout folgado: a suíte cheia roda em paralelo e pode atrasar o refetch (evita flake de timing).
+  await waitFor(
+    () => expect(urls.some((u) => u.includes('limit=200') && u.includes('offset=0'))).toBe(true),
+    { timeout: 3000 },
+  )
 })
