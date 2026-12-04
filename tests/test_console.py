@@ -87,6 +87,32 @@ async def test_flags_toggles_e_persiste(monkeypatch: pytest.MonkeyPatch) -> None
         assert (await c.put("/flags", json={"close_minors": True})).status_code == 401
 
 
+async def test_engine_switch_persiste_e_sinaliza_restart(monkeypatch: pytest.MonkeyPatch) -> None:
+    # pré-seta via monkeypatch p/ AUTO-RESTAURAR no teardown (o handler muta os.environ direto).
+    monkeypatch.setenv("ROBOTO_ENGINE", "claude_code")
+    store = InMemoryStore()
+    hdr = {"authorization": f"Bearer {_TOKEN}"}
+    app = build_console(store, tenant="acme", token=_TOKEN, engine="claude_code")
+    async with httpx.AsyncClient(
+        transport=httpx.ASGITransport(app=app), base_url="http://console"
+    ) as c:
+        # em execução = motor do boot; sem troca → nada pendente; opções incluem os 3 + "sem motor"
+        got = (await c.get("/engine", headers=hdr)).json()
+        assert got["running"] == "claude_code" and got["saved"] == "claude_code"
+        assert got["pending_restart"] is False
+        assert {"claude_code", "codex", "aider", ""} == set(got["options"])
+        # trocar p/ codex: PERSISTE e sinaliza restart; o motor EM EXECUÇÃO não muda (vale no boot)
+        sw = await c.put("/engine", json={"engine": "codex"}, headers=hdr)
+        assert sw.status_code == 200
+        body = sw.json()
+        assert body["running"] == "claude_code" and body["saved"] == "codex"
+        assert body["pending_restart"] is True
+        assert (await store.get_app_config())["ROBOTO_ENGINE"] == "codex"
+        # motor inválido → 400; sem token → 401
+        assert (await c.put("/engine", json={"engine": "xpto"}, headers=hdr)).status_code == 400
+        assert (await c.put("/engine", json={"engine": "codex"})).status_code == 401
+
+
 async def test_healthz_reports_engine() -> None:
     store = InMemoryStore()
     app = build_console(store, tenant="acme", token=_TOKEN, engine="claude_code")

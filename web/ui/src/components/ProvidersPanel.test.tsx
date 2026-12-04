@@ -5,8 +5,8 @@ import { ProvidersPanel } from './ProvidersPanel'
 
 const DEFAULT_ACC = {
   id: 'openrouter', kind: 'openrouter', label: 'OpenRouter', base_url: 'https://openrouter.ai/api/v1',
-  has_api_key: true, has_oauth_token: false, supports_gateway: true, supports_engine: false,
-  blocked: false, use_gateway: true, use_engine: true, enabled_gateway: true, enabled_engine: false,
+  has_api_key: true, has_oauth_token: false, supports_gateway: true, supports_engine: true,
+  blocked: false, use_gateway: true, use_engine: true, enabled_gateway: true, enabled_engine: true,
 }
 const ANTHROPIC = {
   id: 'anthropic', kind: 'anthropic_api', label: 'Anthropic', base_url: 'https://api.anthropic.com',
@@ -18,9 +18,12 @@ const STAGES = [
   { key: 'FRONTIER_MODEL', label: 'Geração forte', default: 'claude', value: 'anthropic,claude-sonnet', effective: 'anthropic,claude-sonnet', live: true, scope: 'gateway' },
 ]
 
+const ENGINE = { running: 'claude_code', saved: 'claude_code', options: ['claude_code', 'codex', 'aider', ''], pending_restart: false }
+
 function stub(catalog: Record<string, string[]> = {}) {
   const post = vi.fn()
   const put = vi.fn()
+  const engine = vi.fn()
   vi.stubGlobal(
     'fetch',
     vi.fn(async (url: string, init?: RequestInit) => {
@@ -35,11 +38,16 @@ function stub(catalog: Record<string, string[]> = {}) {
       else if (url.endsWith('/models') && method === 'PUT') {
         put(JSON.parse(String(init?.body)))
         body = { stages: STAGES.map((s) => (s.key === 'FRONTIER_MODEL' ? { ...s, value: 'anthropic,claude-x', effective: 'anthropic,claude-x' } : s)) }
+      } else if (url.endsWith('/engine') && method === 'GET') body = ENGINE
+      else if (url.endsWith('/engine') && method === 'PUT') {
+        const saved = String(JSON.parse(String(init?.body)).engine)
+        engine(saved)
+        body = { ...ENGINE, saved, pending_restart: saved !== ENGINE.running }
       }
       return new Response(JSON.stringify(body), { status: 200, headers: { 'content-type': 'application/json' } })
     }),
   )
-  return { post, put }
+  return { post, put, engine }
 }
 
 beforeEach(() => {
@@ -123,6 +131,20 @@ test('o combobox usa o catálogo AO VIVO do provedor quando disponível (em vez 
   fireEvent.focus(input)
   // o id vindo SÓ do catálogo ao vivo aparece (prova que a lista veio do /models/catalog)
   expect(await screen.findByText('claude-from-catalog')).toBeTruthy()
+})
+
+test('seletor de motor-binário troca e sinaliza restart (aplica no boot)', async () => {
+  const { engine } = stub()
+  render(<ProvidersPanel />)
+  // o segmented control fica no topo (global), sempre visível — não precisa expandir seção
+  await screen.findByLabelText('motor de código (CLI)')
+  // o motor salvo (claude_code) começa marcado
+  expect(screen.getByRole('radio', { name: /Claude Code/i }).getAttribute('aria-checked')).toBe('true')
+  // clicar em "Codex" → PUT /engine com engine=codex
+  fireEvent.click(screen.getByRole('radio', { name: /Codex/i }))
+  await waitFor(() => expect(engine).toHaveBeenCalledWith('codex'))
+  // o motor EM EXECUÇÃO continua claude_code → badge "aplica no restart"
+  expect(await screen.findByText(/aplica no restart/)).toBeTruthy()
 })
 
 test('menu ⋯ da conta → Remover pede confirmação (não deleta direto)', async () => {

@@ -255,6 +255,21 @@ export const setFlag = (flag: Partial<FleetFlags>) =>
   })
 export const setCloseMinors = (close_minors: boolean) => setFlag({ close_minors })
 export const setAutoMerge = (auto_merge: boolean) => setFlag({ auto_merge })
+// Motor-binário (CLI): Claude Code × Codex × aider. Escolhido no boot; trocar PERSISTE no app_config
+// e vale no PRÓXIMO restart (como JEV) — `running` = em execução, `saved` = o que sobe no boot.
+export type EngineState = {
+  running: string
+  saved: string
+  options: string[]
+  pending_restart: boolean
+}
+export const getEngine = () => api<EngineState>('/engine')
+export const setEngine = (engine: string) =>
+  api<EngineState>(`/engine`, {
+    method: 'PUT',
+    headers: { 'content-type': 'application/json' },
+    body: JSON.stringify({ engine }),
+  })
 export const getSetupStatus = () => api<SetupStatus>('/setup/status')
 export const saveSetup = (values: Record<string, string>) =>
   api<SetupStatus & { saved: string[] }>('/setup', {

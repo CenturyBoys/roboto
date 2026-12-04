@@ -14,12 +14,13 @@ from roboto.llm.providers import (
 )
 
 
-def test_conta_openrouter_default_serve_gateway_nao_motor() -> None:
+def test_conta_openrouter_default_serve_gateway_e_motor() -> None:
     acc = default_openrouter_account("sk-or-x")
     assert acc.id == DEFAULT_ACCOUNT_ID
     assert acc.kind is ProviderKind.OPENROUTER
     assert acc.supports_gateway is True  # tem API key
-    assert acc.supports_engine is False  # OpenRouter não é plano de motor
+    # OpenRouter alimenta o motor pelo ccr (conta,modelo) — é como a frota roda Qwen/DeepSeek/GLM
+    assert acc.supports_engine is True
     assert acc.effective_base_url() == "https://openrouter.ai/api/v1"
 
 
@@ -106,9 +107,13 @@ def test_enabled_reflete_capacidade_e_controle_do_operador() -> None:
         id="a", kind=ProviderKind.ANTHROPIC_API, api_key="ak", use_gateway=False
     )
     assert so_motor.enabled_gateway is False and so_motor.enabled_engine is True
-    # toggle não cria capacidade onde não há: OpenRouter nunca serve motor
+    # OpenRouter agora é motor-capaz (via ccr): habilitado por default, desligar o papel derruba
     orouter = default_openrouter_account("k")  # use_engine=True por default
-    assert orouter.enabled_engine is False  # supports_engine é False
+    assert orouter.enabled_engine is True
+    sem_motor = ProviderAccount(
+        id="o", kind=ProviderKind.OPENROUTER, api_key="k", use_engine=False
+    )
+    assert sem_motor.supports_engine is True and sem_motor.enabled_engine is False
 
 
 def test_redacted_inclui_controle_do_operador() -> None:

@@ -406,6 +406,41 @@ def console_routes(
                 await store.set_app_config({env: val}, datetime.now(UTC))
         return JSONResponse({name: _flag_on(env) for name, env in _FLAGS.items()})
 
+    # motor-binário (CLI): Claude Code × Codex × aider. É escolhido no BOOT (`config.engine`, passado
+    # aqui como `engine`) porque cada motor é instanciado com wiring próprio (gate por-ação e
+    # motor-gerente só existem no Claude Code). Trocar pela UI PERSISTE no app_config e vale no
+    # PRÓXIMO restart (mesmo padrão do JEV) — NÃO troca o motor em execução. `engine` = em execução;
+    # `os.environ["ROBOTO_ENGINE"]` = salvo (atualizado aqui ao trocar → vira o valor do próximo boot).
+    _ENGINE_OPTIONS = ("claude_code", "codex", "aider", "")  # "" = sem motor (runs ficam na fila)
+    _ENGINE_VALID = frozenset((*_ENGINE_OPTIONS, "stub"))  # stub é de teste: aceito, mas fora da UI
+
+    def _engine_state() -> dict[str, object]:
+        saved = os.environ.get("ROBOTO_ENGINE", engine)
+        return {
+            "running": engine,  # motor instanciado no boot (imutável até restart)
+            "saved": saved,  # valor persistido = o que sobe no próximo boot
+            "options": list(_ENGINE_OPTIONS),
+            "pending_restart": saved != engine,  # UI mostra "· exige restart" quando difere
+        }
+
+    async def engine_get(request: Request) -> JSONResponse:
+        if _unauthorized(request):
+            return JSONResponse({"error": "unauthorized"}, status_code=401)
+        return JSONResponse(_engine_state())
+
+    async def engine_set(request: Request) -> JSONResponse:
+        # persiste no app_config; vale no RESTART (o motor em execução já está instanciado). Validação
+        # dura: só motores conhecidos. Não mexe no os.environ dos laços em execução (inerte até boot).
+        if _unauthorized(request):
+            return JSONResponse({"error": "unauthorized"}, status_code=401)
+        payload = await request.json()
+        value = str(payload.get("engine", "")).strip() if isinstance(payload, dict) else ""
+        if value not in _ENGINE_VALID:
+            return JSONResponse({"error": f"motor inválido: {value!r}"}, status_code=400)
+        os.environ["ROBOTO_ENGINE"] = value
+        await store.set_app_config({"ROBOTO_ENGINE": value}, datetime.now(UTC))
+        return JSONResponse(_engine_state())
+
     async def costs(request: Request) -> JSONResponse:
         if _unauthorized(request):
             return JSONResponse({"error": "unauthorized"}, status_code=401)
@@ -1533,6 +1568,8 @@ def console_routes(
         Route("/autonomy", autonomy_set, methods=["PUT"]),
         Route("/flags", flags_get),
         Route("/flags", flags_set, methods=["PUT"]),
+        Route("/engine", engine_get),
+        Route("/engine", engine_set, methods=["PUT"]),
         Route("/accounts", accounts_list),
         Route("/models/catalog", models_catalog),
         Route("/accounts", accounts_save, methods=["POST"]),
