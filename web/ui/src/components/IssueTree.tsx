@@ -5,6 +5,7 @@ import type { IssueGraph } from '@/types'
 import { Card } from './ui/card'
 import { Button } from './ui/button'
 import { useToast } from './ui/toast'
+import { Tooltip, TooltipTrigger, TooltipContent, TooltipProvider } from './ui/tooltip'
 
 // Mapa de issues (árvore/DAG): cruza as NOSSAS deps (épico→filha, depende-de) com as NATIVAS do
 // GitHub (sub-issues/tracked/xref). Renderiza a HIERARQUIA indentada (épico → filha → folha) e, em
@@ -219,12 +220,17 @@ export function IssueTree({
           })()}
           {/* gate de verificabilidade: issue encaminhada pro humano (device físico, decisão, QA) */}
           {node.title.startsWith('[needs-human]') && (
-            <span
-              className="shrink-0 rounded bg-warning/20 px-1.5 py-0.5 text-[11px] font-medium text-warning"
-              title="O fleet não consegue verificar isto sozinho (device físico, QA manual ou decisão de produto) — precisa de você"
-            >
-              🧑‍💼 precisa humano
-            </span>
+            <Tooltip>
+              <TooltipTrigger asChild>
+                <span className="shrink-0 cursor-help rounded bg-warning/20 px-1.5 py-0.5 text-[11px] font-medium text-warning">
+                  🧑‍💼 precisa humano
+                </span>
+              </TooltipTrigger>
+              <TooltipContent>
+                O fleet não consegue verificar isto sozinho (device físico, QA manual ou decisão de
+                produto) — precisa de você
+              </TooltipContent>
+            </Tooltip>
           )}
           <span className="min-w-0 text-sm">
             {node.title.replace(/^\[needs-human\]\s*/, '')}
@@ -317,6 +323,7 @@ export function IssueTree({
   }
 
   return (
+    <TooltipProvider delayDuration={200}>
     <div className="flex flex-col gap-3">
       <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-sm text-muted">
         <span>
@@ -347,5 +354,6 @@ export function IssueTree({
       )}
       <Card>{roots.map((r) => renderNode(r.number, 0, new Set()))}</Card>
     </div>
+    </TooltipProvider>
   )
 }

@@ -1,5 +1,6 @@
 import { afterEach, beforeEach, expect, test, vi } from 'vitest'
-import { fireEvent, render, screen } from '@testing-library/react'
+import { render, screen } from '@testing-library/react'
+import userEvent from '@testing-library/user-event'
 import { MapaPanel } from './MapaPanel'
 import { ToastProvider } from './ui/toast'
 
@@ -44,8 +45,10 @@ test('abre na aba Mapa e mostra o nó da issue; badge conta os PRs abertos', asy
 })
 
 test('clicar na aba PRs mostra a lista de PRs (funcionalidade do Revisar PR)', async () => {
+  const user = userEvent.setup()
   renderPanel()
-  fireEvent.click(await screen.findByText(/PRs abertos/))
+  // userEvent dispara a sequência real de ponteiro/foco que o Radix Tabs escuta (fireEvent.click não)
+  await user.click(await screen.findByRole('tab', { name: /PRs abertos/ }))
   // o painel ReviewPr lista o PR aberto
   expect(await screen.findByText(/Implementar quórum/)).toBeInTheDocument()
 })
