@@ -16,6 +16,7 @@ const ANTHROPIC = {
 const STAGES = [
   { key: 'CHEAP_MODEL', label: 'Breakdown / refino / chat', default: 'qwen/qwen-2.5-72b', value: '', effective: 'qwen/qwen-2.5-72b', live: true, scope: 'gateway' },
   { key: 'FRONTIER_MODEL', label: 'Geração forte', default: 'claude', value: 'anthropic,claude-sonnet', effective: 'anthropic,claude-sonnet', live: true, scope: 'gateway' },
+  { key: 'ROBOTO_ENGINE_MODEL', label: 'Implementação', default: '', value: '', effective: '', live: true, scope: 'engine' },
 ]
 
 const ENGINE = { running: 'claude_code', saved: 'claude_code', options: ['claude_code', 'codex', 'aider', ''], pending_restart: false }
@@ -133,17 +134,24 @@ test('o combobox usa o catálogo AO VIVO do provedor quando disponível (em vez 
   expect(await screen.findByText('claude-from-catalog')).toBeTruthy()
 })
 
-test('resumo read-only mostra quais contas servem Gateway e Motor (sem menu de motor)', async () => {
-  stub()
+test('seletor de vigente mostra a conta em uso e re-roteia o papel ao aplicar', async () => {
+  const { put } = stub()
   render(<ProvidersPanel />)
-  // NÃO existe mais o seletor interativo de motor-binário
+  // NÃO existe mais o menu de motor-binário
   await screen.findByText('Provedores')
   expect(screen.queryByLabelText('motor de código (CLI)')).toBeNull()
-  // o quadro "Motor" mostra o CLI em execução (via Claude Code) + as contas com papel motor
-  expect(await screen.findByText(/Claude Code/)).toBeTruthy()
-  // as contas (ids) com papel aparecem nos quadros (fixtures: ambas servem os dois papéis)
-  expect(screen.getAllByText('openrouter').length).toBeGreaterThan(0)
-  expect(screen.getAllByText('anthropic').length).toBeGreaterThan(0)
+  // Motor: vigente = openrouter (etapa engine no default); mostra o CLI em execução
+  const motor = (await screen.findByLabelText('conta vigente do Motor')) as HTMLSelectElement
+  expect(motor.value).toBe('openrouter')
+  expect(screen.getByText(/Claude Code/)).toBeTruthy()
+  // Gateway também tem seu seletor de vigente
+  expect(await screen.findByLabelText('conta vigente do Gateway')).toBeTruthy()
+  // trocar o vigente do Motor p/ anthropic re-roteia a etapa (rascunho) → Aplicar faz o PUT
+  fireEvent.change(motor, { target: { value: 'anthropic' } })
+  fireEvent.click(await screen.findByText('Aplicar ao vivo'))
+  await waitFor(() =>
+    expect(put).toHaveBeenCalledWith({ updates: { ROBOTO_ENGINE_MODEL: 'anthropic,' } }),
+  )
 })
 
 test('menu ⋯ da conta → Remover pede confirmação (não deleta direto)', async () => {

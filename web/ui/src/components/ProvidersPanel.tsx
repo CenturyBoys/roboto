@@ -471,20 +471,43 @@ export function ProvidersPanel() {
     })
   }
 
-  // Toggle do papel Motor de um card. O motor-binário SEGUE o provedor automaticamente: ligar Motor
-  // numa ASSINATURA fixa o CLI que ela exige (Claude→Claude Code, ChatGPT→Codex), nos bastidores e
-  // valendo no restart. API key serve qualquer motor → não mexe no binário.
-  async function toggleEngineRole(a: ProviderAccountPublic) {
-    const turningOn = !a.use_engine
-    await patchAccount(a, { use_engine: a.use_engine ? 'false' : 'true' })
-    const need = turningOn ? ENGINE_FOR_SUBSCRIPTION[a.kind] : undefined
-    if (need && engine && engine.saved !== need) {
+  // Conta VIGENTE de um papel (o que roteia AGORA): re-prefixa TODAS as etapas do escopo p/ a conta
+  // escolhida, preservando o modelo de cada uma. É um rascunho (vale no "Aplicar"). O toggle do card
+  // é só a CAPACIDADE (pode servir); aqui é a escolha de quem SERVE. DEFAULT_ACCOUNT_ID → sem prefixo
+  // (roteamento default canônico).
+  function setRoleVigente(scope: string, accountId: string) {
+    const id = accountId === DEFAULT_ACCOUNT_ID ? '' : accountId
+    setDraft((d) => {
+      const next = { ...d }
+      for (const s of stages ?? []) {
+        if (s.scope !== scope) continue
+        const model = modelPartOf(d[s.key] ?? '')
+        next[s.key] = id ? `${id},${model}` : model
+      }
+      return next
+    })
+  }
+
+  // o motor-binário SEGUE o provedor: se as etapas 'engine' aplicadas apontam p/ uma ASSINATURA, o
+  // CLI que ela exige é fixado nos bastidores (Claude→Claude Code, ChatGPT→Codex), valendo no restart.
+  async function deriveEngineFromSubscriptions(applied: StageModel[]) {
+    if (!engine) return
+    const needs = new Set<string>()
+    for (const s of applied) {
+      if (s.scope !== 'engine') continue
+      const acc = accounts?.find((a) => a.id === prefixOf(s.value))
+      const need = acc ? ENGINE_FOR_SUBSCRIPTION[acc.kind] : undefined
+      if (need) needs.add(need)
+    }
+    if (needs.size > 1) {
+      toast('Assinaturas de motores diferentes em uso (Claude×ChatGPT) — só uma por vez.', 'warning')
+      return
+    }
+    const [need] = [...needs]
+    if (need && engine.saved !== need) {
       const next = await switchEngine(need, true)
       if (next)
-        toast(
-          `Motor ajustado p/ ${engineLabel(need)} — a assinatura "${a.id}" exige esse motor (aplica no restart).`,
-          'warning',
-        )
+        toast(`Motor ajustado p/ ${engineLabel(need)} — a assinatura em uso exige esse motor (aplica no restart).`, 'warning')
     }
   }
   function setRuleModel(key: string, model: string) {
@@ -531,6 +554,8 @@ export function ProvidersPanel() {
       setStages(res.stages)
       setDraft(Object.fromEntries(res.stages.map((s) => [s.key, s.value])))
       toast(pendingRestart ? 'Aplicado — etapas de restart valem no próximo boot.' : 'Modelos aplicados ao vivo ⚡', 'success')
+      // o motor segue o provedor: deriva o CLI das etapas 'engine' que passaram a usar assinatura
+      await deriveEngineFromSubscriptions(res.stages)
     } catch {
       toast('Erro ao aplicar os modelos.', 'error')
     } finally {
@@ -557,21 +582,26 @@ export function ProvidersPanel() {
         <span className="font-mono text-foreground">id,modelo</span>.
       </p>
 
-      {/* motor-binário (CLI): quem RODA a implementação. Escolhido no boot; trocar aqui vale no
-          próximo restart (como JEV) — o motor em execução já está instanciado. */}
-      {/* espelho read-only: o que serve GATEWAY e o que serve MOTOR hoje — derivado dos toggles dos
-          cards (o controle é lá). Sem menu de motor: ligou Motor numa conta, ela é o motor da vez. */}
+      {/* quem está VIGENTE (servindo AGORA) em cada papel: o seletor escolhe entre as contas
+          habilitadas (toggle ligado) e re-roteia as etapas do papel. "modelo" = o da etapa primária
+          (chat/refino no Gateway; implementação no Motor). Vale no "Aplicar ao vivo". */}
       <div className="mb-4 grid grid-cols-1 gap-3 sm:grid-cols-2">
-        <RoleSummary
+        <RoleVigente
           title="Gateway"
-          accounts={accounts.filter((a) => a.enabled_gateway)}
-          empty="Nenhuma conta servindo o gateway."
+          options={accounts.filter((a) => a.enabled_gateway)}
+          currentId={prefixOf(draft['CHEAP_MODEL'] ?? '') || DEFAULT_ACCOUNT_ID}
+          model={modelPartOf(draft['CHEAP_MODEL'] ?? '')}
+          busy={busy}
+          onPick={(id) => setRoleVigente('gateway', id)}
         />
-        <RoleSummary
+        <RoleVigente
           title="Motor"
-          accounts={accounts.filter((a) => a.enabled_engine)}
+          options={accounts.filter((a) => a.enabled_engine)}
+          currentId={prefixOf(draft['ROBOTO_ENGINE_MODEL'] ?? '') || DEFAULT_ACCOUNT_ID}
+          model={modelPartOf(draft['ROBOTO_ENGINE_MODEL'] ?? '')}
           via={engine?.running}
-          empty="Nenhuma conta servindo o motor."
+          busy={busy}
+          onPick={(id) => setRoleVigente('engine', id)}
         />
       </div>
 
@@ -694,7 +724,7 @@ export function ProvidersPanel() {
                           onCancelDelete={() => setConfirmDel(null)}
                           onDelete={() => void remove(a.id)}
                           onToggleGateway={() => void patchAccount(a, { use_gateway: a.use_gateway ? 'false' : 'true' })}
-                          onToggleEngine={() => void toggleEngineRole(a)}
+                          onToggleEngine={() => void patchAccount(a, { use_engine: a.use_engine ? 'false' : 'true' })}
                           onToggleBlock={() => void patchAccount(a, { blocked: a.blocked ? 'false' : 'true' })}
                         />
                       ))}
@@ -820,11 +850,20 @@ export function ProvidersPanel() {
   )
 }
 
-// Quadro read-only de um PAPEL (Gateway/Motor): quais contas (tipo) o servem hoje. Derivado dos
-// toggles dos cards — é só o espelho de leitura rápida. "Motor" também mostra o CLI em execução.
-function RoleSummary({
-  title, accounts, via, empty,
-}: { title: string; accounts: ProviderAccountPublic[]; via?: string; empty: string }) {
+// Quadro de um PAPEL (Gateway/Motor): seletor da conta VIGENTE (a que serve AGORA) entre as contas
+// habilitadas, + o modelo da etapa primária. "Motor" também mostra o CLI em execução ("via …").
+function RoleVigente({
+  title, options, currentId, model, via, busy, onPick,
+}: {
+  title: string
+  options: ProviderAccountPublic[]
+  currentId: string
+  model: string
+  via?: string
+  busy: boolean
+  onPick: (id: string) => void
+}) {
+  const current = options.find((a) => a.id === currentId)
   return (
     <div className="rounded-lg border border-border bg-background/30 p-3">
       <div className="mb-2 flex flex-wrap items-center gap-2">
@@ -837,21 +876,31 @@ function RoleSummary({
           </span>
         )}
       </div>
-      {accounts.length === 0 ? (
-        <p className="text-xs text-muted">{empty}</p>
+      {options.length === 0 ? (
+        <p className="text-xs text-muted">Nenhuma conta habilitada p/ este papel (ligue o toggle num card).</p>
       ) : (
-        <div className="flex flex-wrap gap-1.5">
-          {accounts.map((a) => (
-            <span
-              key={a.id}
-              className="inline-flex items-center gap-1 rounded-md border border-border bg-background/40 px-2 py-1 text-xs"
+        <>
+          <div className="flex items-center gap-2">
+            <span className="text-xs text-muted">Vigente:</span>
+            {current && <BrandAvatar slug={brandSlug(current.kind)} size={18} logo={11} />}
+            <select
+              value={currentId}
+              disabled={busy}
+              onChange={(e) => onPick(e.target.value)}
+              aria-label={`conta vigente do ${title}`}
+              className="min-w-0 flex-1 rounded border border-border bg-background px-2 py-1 font-mono text-xs outline-none focus:border-accent disabled:opacity-50"
             >
-              <BrandAvatar slug={brandSlug(a.kind)} size={16} logo={10} />
-              <span className="font-mono text-foreground">{a.id}</span>
-              <span className="text-muted">· {KINDS[a.kind].short}</span>
-            </span>
-          ))}
-        </div>
+              {options.map((a) => (
+                <option key={a.id} value={a.id}>
+                  {a.id} · {KINDS[a.kind].short}
+                </option>
+              ))}
+            </select>
+          </div>
+          <div className="mt-1 text-[11px] text-muted">
+            modelo: <span className="font-mono text-foreground">{model || '(default)'}</span>
+          </div>
+        </>
       )}
     </div>
   )
