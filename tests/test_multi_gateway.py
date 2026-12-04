@@ -127,6 +127,44 @@ async def test_assinatura_no_gateway_nao_e_capaz_cai_pro_fallback() -> None:
     assert seen["host"] == "openrouter.ai"  # assinatura não serve gateway → usou o fallback
 
 
+async def test_conta_bloqueada_cai_pro_fallback() -> None:
+    seen: dict[str, object] = {}
+    registry = merge_accounts(
+        default_openrouter_account("or-key"),
+        [
+            ProviderAccount(
+                id="openai", kind=ProviderKind.OPENAI_API, api_key="oa-key", blocked=True
+            )
+        ],
+    )
+    client = httpx.AsyncClient(transport=_handler(seen), base_url="http://x")
+    gw = MultiProviderGateway(
+        registry, routing={Tier.CHEAP: ("openai,gpt-5", "qwen/qwen3-coder")}, client=client
+    )
+    res = await gw.complete([ChatMessage(role="user", content="oi")], Tier.CHEAP)
+    assert isinstance(res, Ok)
+    assert seen["host"] == "openrouter.ai"  # conta bloqueada pulada → fallback default
+
+
+async def test_papel_gateway_desligado_cai_pro_fallback() -> None:
+    seen: dict[str, object] = {}
+    registry = merge_accounts(
+        default_openrouter_account("or-key"),
+        [
+            ProviderAccount(
+                id="openai", kind=ProviderKind.OPENAI_API, api_key="oa-key", use_gateway=False
+            )
+        ],
+    )
+    client = httpx.AsyncClient(transport=_handler(seen), base_url="http://x")
+    gw = MultiProviderGateway(
+        registry, routing={Tier.CHEAP: ("openai,gpt-5", "qwen/qwen3-coder")}, client=client
+    )
+    res = await gw.complete([ChatMessage(role="user", content="oi")], Tier.CHEAP)
+    assert isinstance(res, Ok)
+    assert seen["host"] == "openrouter.ai"  # papel gateway off → não roteou p/ openai
+
+
 async def test_todos_falham_devolve_err() -> None:
     seen: dict[str, object] = {}
     gw = _gateway({Tier.CHEAP: ("fantasma,x", "max,y")}, seen)

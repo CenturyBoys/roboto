@@ -85,8 +85,8 @@ projetos privados); re-pinagem periódica contra o golden set (trilha H).
 
 ## 7. Switcher de modelo por etapa (hot-reload, sem restart)
 
-O operador troca o modelo de **cada etapa** pela aba **Modelos** do cockpit, **ao vivo** — sem
-derrubar runs. A fonte da verdade segue o `app_config` (trilha O): a troca **persiste** lá e é
+O operador troca o modelo de **cada etapa** pela tela **Contas e modelos** do cockpit, **ao vivo** —
+sem derrubar runs. A fonte da verdade segue o `app_config` (trilha O): a troca **persiste** lá e é
 **aplicada em memória** na hora.
 
 - **`app/live_models.py` (`LiveModels`):** `snapshot()` (estado por etapa p/ a UI) + `set_models()`
@@ -99,6 +99,24 @@ derrubar runs. A fonte da verdade segue o `app_config` (trilha O): a troca **per
   `LiveModels` e registra os motores quando nascem.
 - **Formato do valor:** tiers do gateway usam o slug puro (`qwen/qwen3.8-flash`); refino/impl/strong
   passam pelo **ccr** e usam a sintaxe de override `openrouter,<slug>`.
+
+## 7.1 Tela "Contas e modelos" agrupada por provedor (cards + papéis + bloqueio)
+
+As antigas abas **Contas** e **Modelos** fundiram numa tela só (`web/ui/.../ProvidersPanel.tsx`),
+**agrupada por provedor** (Anthropic · OpenRouter · OpenAI, ordem fixa). Cada seção traz:
+
+- **Contas em cards** (flex-wrap, não 1-por-linha): id/prefixo em mono, credencial, e **dois
+  switches de papel** — `Gateway` e `Motor` — mais **Bloquear conta**. As regras de modelo da §7
+  entram no mesmo card do provedor pra onde cada etapa roteia (etapa sem prefixo = default
+  OpenRouter, selo `padrão`). "＋ conta" revela o form inline, com o tipo já pré-filtrado ao provedor.
+- **Papel por conta ≠ capacidade.** `supports_gateway/supports_engine` = capacidade dura (kind +
+  credencial); o operador liga/desliga `use_gateway/use_engine` por cima. O switch some (vira "não
+  disponível") quando a conta é **incapaz** daquele papel (ex.: assinatura não serve o gateway).
+- **Enforcement duro no roteamento** (não é só UI): a conta só entra num papel se
+  `enabled_<papel> = supports && !blocked && use_<papel>`. Bloquear ou desligar o papel faz o
+  gateway (`llm/multi.py`) e os motores (`engines/auth.py`, `codex.py`, `aider.py`) **pularem** a
+  conta e caírem no fallback/default. Campos retrocompatíveis: contas antigas sobem com
+  `blocked=false`, `use_*=true` (comportamento histórico).
 
 ## 8. Guard de sessão: resume só sob config compatível (#266)
 

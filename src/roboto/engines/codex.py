@@ -112,6 +112,10 @@ def resolve_codex_provider(
     account = accounts.get(account_id)
     if account is None:
         return [], {}
+    if account.blocked or not account.use_engine:
+        # operador bloqueou a conta ou desligou o papel motor → herda o ambiente (sem provider
+        # custom), igual a conta ausente. Enforcement duro do toggle (trilha O).
+        return [], {}
     if account.kind is ProviderKind.OPENAI_SUBSCRIPTION:
         return [], {"OPENAI_API_KEY": ""}
     if account.kind in _ENV_KEY_FOR and account.api_key:

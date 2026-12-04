@@ -7,8 +7,7 @@ import { IssuesList } from '@/components/IssuesList'
 import { IssueRefine } from '@/components/IssueRefine'
 import { IssueTree } from '@/components/IssueTree'
 import { ReviewPr } from '@/components/ReviewPr'
-import { ModelsPanel } from '@/components/ModelsPanel'
-import { AccountsPanel } from '@/components/AccountsPanel'
+import { ProvidersPanel } from '@/components/ProvidersPanel'
 import type { View } from '@/components/shell/nav'
 
 type Props = {
@@ -52,7 +51,7 @@ export function ViewRouter({
   if (view === 'interactions') return <Interactions />
   if (view === 'costs') return <Costs />
   if (view === 'reviewpr') return <ReviewPr />
-  if (view === 'models') return <ModelsPanel />
-  if (view === 'accounts') return <AccountsPanel />
+  // 'models' e 'accounts' agora são a MESMA tela (Contas e modelos, agrupada por provedor)
+  if (view === 'models' || view === 'accounts') return <ProvidersPanel />
   return null
 }

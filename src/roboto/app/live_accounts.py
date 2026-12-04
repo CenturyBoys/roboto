@@ -24,6 +24,15 @@ from roboto.orchestrator.store import Store
 from roboto.result import Err, Ok, Result
 
 
+def _coerce_bool(raw: str, default: bool) -> bool:
+    """Toggle vindo da UI (o route coage tudo p/ str): "true"/"1" → True, "false"/"0" → False.
+    Vazio/ausente preserva o ``default`` (= valor atual da conta)."""
+    v = raw.strip().lower()
+    if not v:
+        return default
+    return v in ("true", "1", "yes", "on")
+
+
 class AccountSink(Protocol):
     """Quem precisa saber do registro de contas atualizado (gateway, motores)."""
 
@@ -94,6 +103,10 @@ class LiveAccounts:
             base_url=spec.get("base_url", base.base_url),
             api_key=base.api_key,
             oauth_token=base.oauth_token,
+            # controle do operador: campo ausente no spec PRESERVA o atual (toggles independentes)
+            blocked=_coerce_bool(spec.get("blocked", ""), base.blocked),
+            use_gateway=_coerce_bool(spec.get("use_gateway", ""), base.use_gateway),
+            use_engine=_coerce_bool(spec.get("use_engine", ""), base.use_engine),
         )
         # credencial nova só sobrepõe se veio preenchida (redacted da UI não apaga o segredo)
         updated = with_secret(

@@ -72,6 +72,11 @@ class ProviderAccount:
     api_key: str = ""
     oauth_token: str = ""
     base_url: str = ""
+    # controle do operador (trilha O), por cima da capacidade dura (``supports_*``). Defaults =
+    # comportamento histórico (nada bloqueado, todos os papéis capazes habilitados) — retrocompat.
+    blocked: bool = False
+    use_gateway: bool = True
+    use_engine: bool = True
 
     def effective_base_url(self) -> str:
         return self.base_url or DEFAULT_BASE_URLS.get(self.kind, "")
@@ -86,6 +91,16 @@ class ProviderAccount:
         """Serve o motor (CLI)? Assinatura (OAuth) e API direta Anthropic sim; OpenRouter não."""
         return self.kind in ENGINE_KINDS and bool(self.api_key or self.oauth_token)
 
+    @property
+    def enabled_gateway(self) -> bool:
+        """Capaz de gateway E o operador liberou (não bloqueada, papel ligado). É o que ROTEIA."""
+        return self.supports_gateway and not self.blocked and self.use_gateway
+
+    @property
+    def enabled_engine(self) -> bool:
+        """Capaz de motor E o operador liberou (não bloqueada, papel ligado). É o que ROTEIA."""
+        return self.supports_engine and not self.blocked and self.use_engine
+
     def redacted(self) -> dict[str, object]:
         """Forma pública (p/ a UI/console): NUNCA expõe segredo, só se há credencial."""
         return {
@@ -97,6 +112,11 @@ class ProviderAccount:
             "has_oauth_token": bool(self.oauth_token),
             "supports_gateway": self.supports_gateway,
             "supports_engine": self.supports_engine,
+            "blocked": self.blocked,
+            "use_gateway": self.use_gateway,
+            "use_engine": self.use_engine,
+            "enabled_gateway": self.enabled_gateway,
+            "enabled_engine": self.enabled_engine,
         }
 
 
@@ -141,6 +161,10 @@ def accounts_from_json(raw: str) -> list[ProviderAccount]:
                 api_key=str(item.get("api_key", "")),
                 oauth_token=str(item.get("oauth_token", "")),
                 base_url=str(item.get("base_url", "")),
+                # ausente (contas gravadas antes da trilha) → default histórico (retrocompat)
+                blocked=bool(item.get("blocked", False)),
+                use_gateway=bool(item.get("use_gateway", True)),
+                use_engine=bool(item.get("use_engine", True)),
             )
         )
     return out
@@ -156,6 +180,9 @@ def accounts_to_json(accounts: Iterable[ProviderAccount]) -> str:
             "api_key": a.api_key,
             "oauth_token": a.oauth_token,
             "base_url": a.base_url,
+            "blocked": a.blocked,
+            "use_gateway": a.use_gateway,
+            "use_engine": a.use_engine,
         }
         for a in accounts
     ]

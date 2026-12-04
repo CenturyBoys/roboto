@@ -46,6 +46,38 @@ def test_prefixo_de_provider_do_ccr_nao_e_interceptado() -> None:
     assert auth.account_id == ""
 
 
+def test_conta_bloqueada_nao_faz_bypass() -> None:
+    accounts = merge_accounts(
+        default_openrouter_account("or-key"),
+        [
+            ProviderAccount(
+                id="max", kind=ProviderKind.ANTHROPIC_SUBSCRIPTION, oauth_token="t", blocked=True
+            )
+        ],
+    )
+    auth = resolve_engine_auth("max,claude-sonnet-4.6", accounts)
+    assert auth.account_id == ""  # bloqueada → caminho legado (ccr), sem bypass
+    assert auth.model == "max,claude-sonnet-4.6"
+    assert bypasses_ccr("max,claude-sonnet-4.6", accounts) is False
+
+
+def test_papel_motor_desligado_nao_faz_bypass() -> None:
+    accounts = merge_accounts(
+        default_openrouter_account("or-key"),
+        [
+            ProviderAccount(
+                id="max",
+                kind=ProviderKind.ANTHROPIC_SUBSCRIPTION,
+                oauth_token="t",
+                use_engine=False,
+            )
+        ],
+    )
+    auth = resolve_engine_auth("max,claude-sonnet-4.6", accounts)
+    assert auth.account_id == ""  # papel motor off → sem bypass
+    assert auth.env_set == {}
+
+
 def test_assinatura_faz_bypass_e_seta_oauth() -> None:
     auth = resolve_engine_auth("max,claude-sonnet-4.6", _accounts())
     assert auth.model == "claude-sonnet-4.6"  # pelado (sem prefixo de conta)

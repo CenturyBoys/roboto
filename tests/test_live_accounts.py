@@ -62,6 +62,31 @@ async def test_save_sem_segredo_preserva_o_atual() -> None:
     assert conta.label == "Minha Max"
 
 
+async def test_save_parseia_toggle_string_e_bloqueia() -> None:
+    la, gw, _ = _fixture()
+    await la.save({"id": "openai", "kind": "openai_api", "api_key": "k"})
+    # o route coage tudo p/ str → bloqueio chega como "true"
+    res = await la.save({"id": "openai", "kind": "openai_api", "blocked": "true"})
+    assert isinstance(res, Ok)
+    conta = la.get("openai")
+    assert conta is not None
+    assert conta.blocked is True
+    assert conta.api_key == "k"  # segredo preservado (não veio no spec de toggle)
+    # bloqueada ainda vai pro registro do sink, mas enabled_* a derruba no roteamento
+    assert gw._accounts["openai"].enabled_gateway is False
+
+
+async def test_save_toggle_ausente_preserva_o_atual() -> None:
+    la, _, _ = _fixture()
+    await la.save({"id": "openai", "kind": "openai_api", "api_key": "k", "use_gateway": "false"})
+    # editar só o label depois NÃO pode religar o papel gateway
+    await la.save({"id": "openai", "kind": "openai_api", "label": "OA"})
+    conta = la.get("openai")
+    assert conta is not None
+    assert conta.use_gateway is False  # preservado
+    assert conta.label == "OA"
+
+
 async def test_save_recusa_editar_a_default() -> None:
     la, _, _ = _fixture()
     res = await la.save({"id": DEFAULT_ACCOUNT_ID, "kind": "openrouter", "api_key": "x"})

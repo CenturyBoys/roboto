@@ -50,7 +50,10 @@ def resolve_aider_target(
     else:
         account_id, model = default_account, model_ref.strip()
     account = accounts.get(account_id)
-    if account is None or account.kind not in _LITELLM or not account.api_key:
+    # bloqueada / papel motor desligado pelo operador → modelo cru, sem env (enforcement, trilha O)
+    if account is None or account.blocked or not account.use_engine:
+        return AiderTarget(model=model_ref.strip(), env={})
+    if account.kind not in _LITELLM or not account.api_key:
         return AiderTarget(model=model_ref.strip(), env={})
     prefix, env_key = _LITELLM[account.kind]
     litellm_model = f"{prefix}/{model}" if model else ""

@@ -63,7 +63,9 @@ def resolve_engine_auth(
         return EngineAuth(model=model_ref)
     prefix, _, model = model_ref.partition(",")
     account = accounts.get(prefix.strip())
-    if account is None or account.kind not in _CLAUDE_ENGINE_KINDS or not account.supports_engine:
+    # ``enabled_engine`` (não ``supports_engine``): conta bloqueada ou com o papel motor desligado
+    # pelo operador cai no caminho legado (ccr/default) — enforcement duro (trilha O).
+    if account is None or account.kind not in _CLAUDE_ENGINE_KINDS or not account.enabled_engine:
         return EngineAuth(model=model_ref)  # passa pro ccr como está
 
     bare_model = model.strip()

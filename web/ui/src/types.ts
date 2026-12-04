@@ -163,8 +163,14 @@ export interface ProviderAccountPublic {
   base_url: string
   has_api_key: boolean
   has_oauth_token: boolean
-  supports_gateway: boolean
-  supports_engine: boolean
+  supports_gateway: boolean // capacidade dura (kind + credencial) — pode servir o gateway?
+  supports_engine: boolean // idem — pode servir o motor?
+  // controle do operador (trilha O): bloquear a conta e escolher os papéis que ela aceita.
+  blocked: boolean
+  use_gateway: boolean // operador liberou p/ gateway? (só vale onde supports_gateway)
+  use_engine: boolean // operador liberou p/ motor? (só vale onde supports_engine)
+  enabled_gateway: boolean // = supports_gateway && !blocked && use_gateway → é o que ROTEIA
+  enabled_engine: boolean // = supports_engine && !blocked && use_engine
 }
 
 // switcher de modelo por etapa (trilha I): troca sem restart

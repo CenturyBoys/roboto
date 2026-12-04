@@ -114,8 +114,15 @@ class MultiProviderGateway:
                 if account is None:
                     last = f"conta '{account_id}' não configurada (modelo '{ref}')"
                     continue
-                if not account.supports_gateway:
-                    last = f"conta '{account_id}' ({account.kind}) não serve o gateway HTTP"
+                if not account.enabled_gateway:
+                    # capaz mas desligada pelo operador (bloqueada / papel gateway off) OU
+                    # incapaz (assinatura): cai pro próximo da cadeia / default (enforcement)
+                    why = (
+                        "bloqueada ou com o papel gateway desligado"
+                        if account.supports_gateway
+                        else f"({account.kind}) não serve o gateway HTTP"
+                    )
+                    last = f"conta '{account_id}' {why}"
                     continue
                 result = await self._dispatch(client, account, model, messages, tier)
                 if isinstance(result, Ok):

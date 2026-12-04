@@ -92,3 +92,51 @@ def test_with_secret_e_imutavel() -> None:
     novo = with_secret(acc, api_key="nova")
     assert acc.api_key == ""  # original intacto
     assert novo.api_key == "nova"
+
+
+def test_enabled_reflete_capacidade_e_controle_do_operador() -> None:
+    api = ProviderAccount(id="a", kind=ProviderKind.ANTHROPIC_API, api_key="ak")
+    # default: capaz dos dois E habilitado dos dois
+    assert api.enabled_gateway is True and api.enabled_engine is True
+    # bloquear derruba os dois papéis
+    bloqueada = ProviderAccount(id="a", kind=ProviderKind.ANTHROPIC_API, api_key="ak", blocked=True)
+    assert bloqueada.enabled_gateway is False and bloqueada.enabled_engine is False
+    # desligar um papel não afeta o outro
+    so_motor = ProviderAccount(
+        id="a", kind=ProviderKind.ANTHROPIC_API, api_key="ak", use_gateway=False
+    )
+    assert so_motor.enabled_gateway is False and so_motor.enabled_engine is True
+    # toggle não cria capacidade onde não há: OpenRouter nunca serve motor
+    orouter = default_openrouter_account("k")  # use_engine=True por default
+    assert orouter.enabled_engine is False  # supports_engine é False
+
+
+def test_redacted_inclui_controle_do_operador() -> None:
+    acc = ProviderAccount(
+        id="x", kind=ProviderKind.OPENAI_API, api_key="k", blocked=True, use_engine=False
+    )
+    pub = acc.redacted()
+    assert pub["blocked"] is True
+    assert pub["use_gateway"] is True and pub["use_engine"] is False
+    assert pub["enabled_gateway"] is False  # bloqueada
+    assert pub["enabled_engine"] is False
+
+
+def test_roundtrip_preserva_bloqueio_e_toggles() -> None:
+    orig = [
+        ProviderAccount(
+            id="a", kind=ProviderKind.ANTHROPIC_API, api_key="ak",
+            blocked=True, use_gateway=False, use_engine=True,
+        ),
+    ]
+    back = accounts_from_json(accounts_to_json(orig))
+    assert back[0].blocked is True
+    assert back[0].use_gateway is False and back[0].use_engine is True
+
+
+def test_conta_legada_sem_campos_novos_mantem_comportamento() -> None:
+    # contas gravadas ANTES da trilha (sem blocked/use_*) → defaults históricos (retrocompat)
+    legada = accounts_from_json('[{"id":"a","kind":"anthropic_api","api_key":"k"}]')
+    assert len(legada) == 1
+    assert legada[0].blocked is False
+    assert legada[0].use_gateway is True and legada[0].use_engine is True

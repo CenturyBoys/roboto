@@ -24,8 +24,9 @@ export const NAV: NavDef[] = [
   { view: 'mapa', label: 'Mapa', icon: 'map' },
   { view: 'costs', label: 'Custos', icon: 'cost' },
   { view: 'reviewpr', label: 'Revisar PR', icon: 'pr' },
-  { view: 'models', label: 'Modelos', icon: 'models' },
-  { view: 'accounts', label: 'Contas', icon: 'gear' },
+  // 'Modelos' e 'Contas' fundiram numa tela só, agrupada por provedor (trilha O). A view 'models'
+  // segue no union por compat, mas não é mais uma aba — tudo vive em 'accounts' (ProvidersPanel).
+  { view: 'accounts', label: 'Contas e modelos', icon: 'gear' },
 ]
 
 // as 4 views de alta frequência na barra inferior do celular (o resto fica na gaveta).
