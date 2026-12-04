@@ -53,7 +53,7 @@ function ConnectionItem({
       )}
       <button
         onClick={onSelect}
-        aria-current={active}
+        aria-current={active ? 'page' : undefined}
         data-testid={`agent-${conn.id}`}
         className={cn(
           'flex w-full items-center gap-2.5 rounded-lg px-2 py-2 text-left transition-colors',
@@ -117,7 +117,7 @@ function NavItem({
       )}
       <button
         onClick={onClick}
-        aria-current={active}
+        aria-current={active ? 'page' : undefined}
         data-testid={`nav-${def.view}`}
         className={cn(
           'flex w-full items-center gap-2.5 rounded-lg px-3 py-2 text-sm transition-colors',
@@ -212,7 +212,7 @@ export function Sidebar({
       <div className="my-3 border-t border-border" />
 
       {/* NAV (escopada ao agente ativo) */}
-      <nav className="flex flex-col gap-0.5 px-2">
+      <nav aria-label="Navegação principal" className="flex flex-col gap-0.5 px-2">
         {NAV.map((def) => (
           <NavItem
             key={def.view}

@@ -35,8 +35,9 @@ test('lista os agentes conectados com host e marca o ativo', () => {
   expect(screen.getByText('este servidor')).toBeInTheDocument()
   expect(screen.getByText('arena prod')).toBeInTheDocument()
   expect(screen.getByText(/arena\.nextia\.app\.br · offline/)).toBeInTheDocument()
-  expect(screen.getByTestId('agent-local')).toHaveAttribute('aria-current', 'true')
-  expect(screen.getByTestId('agent-arena')).toHaveAttribute('aria-current', 'false')
+  // a11y: o ativo é aria-current="page"; o inativo OMITE o atributo (não "false")
+  expect(screen.getByTestId('agent-local')).toHaveAttribute('aria-current', 'page')
+  expect(screen.getByTestId('agent-arena')).not.toHaveAttribute('aria-current')
 })
 
 test('"+ conectar" dispara onConnect', () => {

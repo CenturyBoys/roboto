@@ -22,10 +22,17 @@
   --color-destructive: #f87171; /* failed / perigo */
 }
 
-/* a11y: o anel de foco (--color-ring) será aplicado nos primitivos na fatia de a11y dedicada,
-   verificado com o subagente design-review (teclado real). NÃO fazer aqui como regra global:
-   o achado "focus-visible" do design-audit.mjs usa foco PROGRAMÁTICO (não dispara :focus-visible)
-   e o Chromium headless não honra outline-color — nenhum dos dois é verificável nesta heurística. */
+/* a11y — anel de foco de teclado (fatia de a11y dedicada, VERIFICADA com o subagente design-review
+   + Playwright real). Blockers do review: muitos <button> crus (nav, cards, toggles) caíam no
+   outline default do browser (~invisível no dark). Regra-base: todo interativo que recebe foco por
+   TECLADO (:focus-visible) ganha o anel da marca (--color-ring #ffd21e), alto contraste no dark.
+   Mouse/click não dispara (:focus-visible só no teclado), então não poluí o visual. Componentes
+   podem sobrepor com utilitários Tailwind; isto é o piso. */
+:where(a, button, input, select, textarea, [tabindex]):focus-visible {
+  outline: 2px solid var(--color-ring);
+  outline-offset: 2px;
+  border-radius: 4px;
+}
 
 html,
 body,
