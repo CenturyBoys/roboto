@@ -123,7 +123,7 @@ class Store(Protocol):
     async def pending_interactions(self, tenant: str, limit: int) -> list[Interaction]: ...
 
     async def list_runs(
-        self, tenant: str, limit: int, *, offset: int = 0, issue: str | None = None
+        self, tenant: str, limit: int, *, offset: int = 0, q: str | None = None
     ) -> list[Run]: ...
 
     async def get_run(self, run_id: int) -> Run | None: ...
@@ -555,13 +555,14 @@ class InMemoryStore:
         return run_id in self._secret_allowed
 
     async def list_runs(
-        self, tenant: str, limit: int, *, offset: int = 0, issue: str | None = None
+        self, tenant: str, limit: int, *, offset: int = 0, q: str | None = None
     ) -> list[Run]:
+        # q casa por nº da ISSUE OU nº da EXECUÇÃO (o operador digita um número e acha os dois).
         runs = [
             self._runs[i]
             for i in sorted(self._runs, reverse=True)
             if self._runs[i].tenant == tenant
-            and (issue is None or self._runs[i].issue_id == issue)
+            and (q is None or self._runs[i].issue_id == q or str(self._runs[i].id) == q)
         ]
         return runs[offset : offset + limit]
 

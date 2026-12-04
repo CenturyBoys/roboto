@@ -41,7 +41,7 @@ test('buscar por nº da issue refaz a chamada com ?issue=', async () => {
   render(<ExecList auto={false} onSelect={() => {}} />)
   await screen.findAllByText('impl')
   fireEvent.change(screen.getByLabelText(/buscar execuções por número/), { target: { value: '468' } })
-  await waitFor(() => expect(urls.some((u) => u.includes('issue=468'))).toBe(true))
+  await waitFor(() => expect(urls.some((u) => u.includes('q=468'))).toBe(true))
 })
 
 test('carregar mais busca uma janela MAIOR a partir do offset 0 (auto-refresh não encolhe)', async () => {

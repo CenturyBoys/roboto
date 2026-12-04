@@ -479,16 +479,16 @@ def console_routes(
     async def list_executions(request: Request) -> JSONResponse:
         if _unauthorized(request):
             return JSONResponse({"error": "unauthorized"}, status_code=401)
-        # paginação + busca por issue (torre de controle): limit/offset p/ "carregar mais";
-        # issue filtra por número da issue no servidor (acha em TODOS os runs, não só na página).
+        # paginação + busca (torre de controle): limit/offset p/ "carregar mais"; q busca por nº da
+        # ISSUE OU da EXECUÇÃO no servidor (acha em TODOS os runs, não só na página carregada).
         qp = request.query_params
         try:
             limit = min(max(int(qp.get("limit", "100")), 1), 200)
             offset = max(int(qp.get("offset", "0")), 0)
         except ValueError:
             limit, offset = 100, 0
-        issue = qp.get("issue", "").strip() or None
-        runs = await store.list_runs(tenant, limit, offset=offset, issue=issue)
+        q = qp.get("q", "").strip() or None
+        runs = await store.list_runs(tenant, limit, offset=offset, q=q)
         # "ao vivo": a sessão interativa (co-piloto/resolução) é rastreada pelo hub, não pela
         # máquina de estado do run — que fica "queued". Expõe o sinal p/ a UI mostrar "ao vivo".
         items = []
