@@ -2,7 +2,7 @@ import * as React from 'react'
 import { cn } from '@/lib/utils'
 
 // Feedback de ação (Nielsen #1 / regra 4): toda ação dispara um toast visível e auto-some.
-type Variant = 'default' | 'success' | 'error'
+type Variant = 'default' | 'success' | 'error' | 'warning'
 type Toast = { id: number; msg: string; variant: Variant }
 
 const ToastCtx = React.createContext<(msg: string, variant?: Variant) => void>(() => {})
@@ -29,6 +29,7 @@ export function ToastProvider({ children }: { children: React.ReactNode }) {
               'pointer-events-auto max-w-sm rounded-lg border bg-surface px-3 py-2 text-sm shadow-lg',
               t.variant === 'success' && 'border-success/40 text-success',
               t.variant === 'error' && 'border-destructive/40 text-destructive',
+              t.variant === 'warning' && 'border-warning/40 text-warning',
               t.variant === 'default' && 'border-border text-foreground',
             )}
           >

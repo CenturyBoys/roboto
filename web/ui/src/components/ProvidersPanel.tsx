@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from 'react'
 import {
   deleteAccount,
+  getEngine,
   getModelCatalog,
   getModels,
   listAccounts,
@@ -8,7 +9,9 @@ import {
   oauthSubmit,
   saveAccount,
   saveModels,
+  setEngine,
 } from '@/lib/api'
+import type { EngineState } from '@/lib/api'
 import type { ProviderAccountPublic, StageModel } from '@/types'
 import { Button } from './ui/button'
 import { Card, CardTitle } from './ui/card'
@@ -46,8 +49,8 @@ const providerBySlug = (slug: string): ProviderDef =>
 type KindDef = { label: string; short: string; cred: 'api_key' | 'oauth_token'; hint: string; secretPrefix?: string }
 const KINDS: Record<Kind, KindDef> = {
   anthropic_api: { label: 'Anthropic (API key)', short: 'API key', cred: 'api_key', hint: 'Chave sk-ant-… — serve gateway e motor.', secretPrefix: 'sk-ant-' },
-  openai_api: { label: 'OpenAI (API key)', short: 'API key', cred: 'api_key', hint: 'Chave sk-… (formato OpenAI) — serve o gateway.', secretPrefix: 'sk-' },
-  openrouter: { label: 'OpenRouter (API key)', short: 'API key', cred: 'api_key', hint: 'Chave sk-or-… — agregador, serve o gateway.', secretPrefix: 'sk-or-' },
+  openai_api: { label: 'OpenAI (API key)', short: 'API key', cred: 'api_key', hint: 'Chave sk-… (formato OpenAI) — serve gateway e motor (via ccr).', secretPrefix: 'sk-' },
+  openrouter: { label: 'OpenRouter (API key)', short: 'API key', cred: 'api_key', hint: 'Chave sk-or-… — agregador, serve gateway e motor (via ccr).', secretPrefix: 'sk-or-' },
   anthropic_subscription: { label: 'Anthropic — assinatura (Max/Pro)', short: 'Assinatura', cred: 'oauth_token', hint: 'Conecte sua assinatura Claude (Max/Pro) — só motor.' },
   openai_subscription: { label: 'ChatGPT — assinatura (Codex)', short: 'Assinatura', cred: 'oauth_token', hint: 'Token da conta ChatGPT (Codex) — só motor.' },
 }
@@ -61,6 +64,22 @@ const SETUP_CMD: Record<string, string> = {
   openai_subscription: 'codex login',
 }
 const AMBER = 'f59e0b'
+
+// ───────────────────────────── motor-binário (CLI) ─────────────────────────────
+// Qual CLI roda a implementação. Escolhido no boot; trocar aqui vale no próximo restart (como JEV).
+const ENGINE_LABELS: Record<string, string> = {
+  claude_code: 'Claude Code',
+  codex: 'Codex',
+  aider: 'aider',
+  '': 'sem motor',
+}
+const engineLabel = (v: string): string => ENGINE_LABELS[v] ?? v.replace(/_/g, ' ')
+// Assinatura é PRESA ao motor-binário: OAuth do Claude só no Claude Code; ChatGPT/Codex só no Codex.
+// (API key roteável — OpenRouter/OpenAI/Anthropic — serve qualquer motor via ccr/bypass/litellm.)
+const ENGINE_FOR_SUBSCRIPTION: Record<string, string> = {
+  anthropic_subscription: 'claude_code',
+  openai_subscription: 'codex',
+}
 
 // ───────────────────────────── roteamento de modelo (prefixo) ─────────────────────────────
 const prefixOf = (v: string) => (v.includes(',') ? v.split(',', 1)[0].trim() : '')
@@ -210,6 +229,7 @@ const emptyForm = { id: '', kind: 'anthropic_api' as Kind, label: '', base_url: 
 export function ProvidersPanel() {
   const [accounts, setAccounts] = useState<ProviderAccountPublic[] | null>(null)
   const [stages, setStages] = useState<StageModel[] | null>(null)
+  const [engine, setEngineState] = useState<EngineState | null>(null)
   // catálogo de modelos AO VIVO por slug (vazio = ainda não carregou / endpoint fora → usa o curado)
   const [catalog, setCatalog] = useState<Record<string, string[]>>({})
   const [draft, setDraft] = useState<Record<string, string>>({})
@@ -263,6 +283,32 @@ export function ProvidersPanel() {
     } catch {
       // silencioso: catálogo é um plus; o fallback curado cobre.
     }
+    // motor-binário: estado em execução vs salvo (restart pendente). Best-effort.
+    try {
+      setEngineState(await getEngine())
+    } catch {
+      // sem motor / endpoint indisponível → o bloco do seletor não renderiza.
+    }
+  }
+
+  // troca o motor-binário: PERSISTE (vale no restart). Reusado pela auto-derivação de assinatura.
+  async function switchEngine(value: string, silent = false) {
+    if (engine && value === engine.saved) return engine // no-op: evita PUT desnecessário
+    try {
+      const next = await setEngine(value)
+      setEngineState(next)
+      if (!silent)
+        toast(
+          next.pending_restart
+            ? `Motor salvo: ${engineLabel(value)} — aplica no próximo restart.`
+            : `Motor: ${engineLabel(value)}.`,
+          next.pending_restart ? 'warning' : 'success',
+        )
+      return next
+    } catch (e) {
+      toast(e instanceof Error ? e.message : 'Erro ao trocar o motor.', 'error')
+      return null
+    }
   }
   useEffect(() => {
     void load()
@@ -295,7 +341,7 @@ export function ProvidersPanel() {
     if (stage.scope === 'gateway' && !acc.enabled_gateway)
       return acc.supports_gateway
         ? `"${acc.id}" está bloqueada ou com o papel Gateway desligado — a regra não vai aplicar.`
-        : `"${acc.id}" não serve o Gateway (assinatura/OpenRouter). Use uma conta com API key.`
+        : `"${acc.id}" não serve o Gateway (assinatura). Use uma conta com API key.`
     if (stage.scope === 'engine' && !acc.enabled_engine)
       return acc.supports_engine
         ? `"${acc.id}" está bloqueada ou com o papel Motor desligado — a regra não vai aplicar.`
@@ -424,6 +470,46 @@ export function ProvidersPanel() {
       return { ...d, [key]: accountId ? `${accountId},${model}` : model }
     })
   }
+
+  // Conta VIGENTE de um papel (o que roteia AGORA): re-prefixa TODAS as etapas do escopo p/ a conta
+  // escolhida, preservando o modelo de cada uma. É um rascunho (vale no "Aplicar"). O toggle do card
+  // é só a CAPACIDADE (pode servir); aqui é a escolha de quem SERVE. DEFAULT_ACCOUNT_ID → sem prefixo
+  // (roteamento default canônico).
+  function setRoleVigente(scope: string, accountId: string) {
+    const id = accountId === DEFAULT_ACCOUNT_ID ? '' : accountId
+    setDraft((d) => {
+      const next = { ...d }
+      for (const s of stages ?? []) {
+        if (s.scope !== scope) continue
+        const model = modelPartOf(d[s.key] ?? '')
+        next[s.key] = id ? `${id},${model}` : model
+      }
+      return next
+    })
+  }
+
+  // o motor-binário SEGUE o provedor: se as etapas 'engine' aplicadas apontam p/ uma ASSINATURA, o
+  // CLI que ela exige é fixado nos bastidores (Claude→Claude Code, ChatGPT→Codex), valendo no restart.
+  async function deriveEngineFromSubscriptions(applied: StageModel[]) {
+    if (!engine) return
+    const needs = new Set<string>()
+    for (const s of applied) {
+      if (s.scope !== 'engine') continue
+      const acc = accounts?.find((a) => a.id === prefixOf(s.value))
+      const need = acc ? ENGINE_FOR_SUBSCRIPTION[acc.kind] : undefined
+      if (need) needs.add(need)
+    }
+    if (needs.size > 1) {
+      toast('Assinaturas de motores diferentes em uso (Claude×ChatGPT) — só uma por vez.', 'warning')
+      return
+    }
+    const [need] = [...needs]
+    if (need && engine.saved !== need) {
+      const next = await switchEngine(need, true)
+      if (next)
+        toast(`Motor ajustado p/ ${engineLabel(need)} — a assinatura em uso exige esse motor (aplica no restart).`, 'warning')
+    }
+  }
   function setRuleModel(key: string, model: string) {
     setDraft((d) => {
       const prefix = prefixOf(d[key] ?? '')
@@ -468,6 +554,8 @@ export function ProvidersPanel() {
       setStages(res.stages)
       setDraft(Object.fromEntries(res.stages.map((s) => [s.key, s.value])))
       toast(pendingRestart ? 'Aplicado — etapas de restart valem no próximo boot.' : 'Modelos aplicados ao vivo ⚡', 'success')
+      // o motor segue o provedor: deriva o CLI das etapas 'engine' que passaram a usar assinatura
+      await deriveEngineFromSubscriptions(res.stages)
     } catch {
       toast('Erro ao aplicar os modelos.', 'error')
     } finally {
@@ -494,6 +582,31 @@ export function ProvidersPanel() {
         <span className="font-mono text-foreground">id,modelo</span>.
       </p>
 
+      {/* quem está VIGENTE (servindo AGORA) em cada papel: o seletor escolhe entre as contas
+          habilitadas (toggle ligado) e re-roteia as etapas do papel. "modelo" = o da etapa primária
+          (chat/refino no Gateway; implementação no Motor). Vale no "Aplicar ao vivo". */}
+      <div className="mb-4 grid grid-cols-1 gap-3 sm:grid-cols-2">
+        <RoleVigente
+          title="Gateway"
+          options={accounts.filter((a) => a.enabled_gateway)}
+          currentId={prefixOf(draft['CHEAP_MODEL'] ?? '') || DEFAULT_ACCOUNT_ID}
+          model={modelPartOf(draft['CHEAP_MODEL'] ?? '')}
+          busy={busy}
+          onPick={(id) => setRoleVigente('gateway', id)}
+        />
+        <RoleVigente
+          title="Motor"
+          options={accounts.filter((a) => a.enabled_engine)}
+          currentId={prefixOf(draft['ROBOTO_ENGINE_MODEL'] ?? '') || DEFAULT_ACCOUNT_ID}
+          model={modelPartOf(draft['ROBOTO_ENGINE_MODEL'] ?? '')}
+          via={engine?.running}
+          busy={busy}
+          onPick={(id) => setRoleVigente('engine', id)}
+        />
+      </div>
+
+      {/* fronteira: acima = papéis em uso (resumo); abaixo = provedores e suas contas/regras */}
+      <div className="mb-2 text-[11px] font-medium uppercase tracking-wide text-muted">Provedores</div>
       {/* filtro local de provedores (client-side; cresce p/ Alibaba, DeepSeek, Jev, etc.) */}
       <div className="relative mb-3">
         <Icon name="search" className="pointer-events-none absolute left-2 top-1/2 h-4 w-4 -translate-y-1/2 text-muted" />
@@ -737,6 +850,62 @@ export function ProvidersPanel() {
   )
 }
 
+// Quadro de um PAPEL (Gateway/Motor): seletor da conta VIGENTE (a que serve AGORA) entre as contas
+// habilitadas, + o modelo da etapa primária. "Motor" também mostra o CLI em execução ("via …").
+function RoleVigente({
+  title, options, currentId, model, via, busy, onPick,
+}: {
+  title: string
+  options: ProviderAccountPublic[]
+  currentId: string
+  model: string
+  via?: string
+  busy: boolean
+  onPick: (id: string) => void
+}) {
+  const current = options.find((a) => a.id === currentId)
+  return (
+    <div className="rounded-lg border border-border bg-background/30 p-3">
+      <div className="mb-2 flex flex-wrap items-center gap-2">
+        <span className="rounded bg-background px-1.5 text-[10px] font-medium uppercase tracking-wide text-muted">
+          {title}
+        </span>
+        {via && (
+          <span className="text-[11px] text-muted">
+            via <span className="text-foreground">{engineLabel(via)}</span>
+          </span>
+        )}
+      </div>
+      {options.length === 0 ? (
+        <p className="text-xs text-muted">Nenhuma conta habilitada p/ este papel (ligue o toggle num card).</p>
+      ) : (
+        <>
+          <div className="flex items-center gap-2">
+            <span className="text-xs text-muted">Vigente:</span>
+            {current && <BrandAvatar slug={brandSlug(current.kind)} size={18} logo={11} />}
+            <select
+              value={currentId}
+              disabled={busy}
+              onChange={(e) => onPick(e.target.value)}
+              aria-label={`conta vigente do ${title}`}
+              className="min-w-0 flex-1 rounded border border-border bg-background px-2 py-1 font-mono text-xs outline-none focus:border-accent disabled:opacity-50"
+            >
+              {options.map((a) => (
+                <option key={a.id} value={a.id}>
+                  {a.id} · {KINDS[a.kind].short}
+                </option>
+              ))}
+            </select>
+          </div>
+          <div className="mt-1 text-[11px] text-muted">
+            modelo: <span className="font-mono text-foreground">{model || '(default)'}</span>
+          </div>
+        </>
+      )}
+    </div>
+  )
+}
+
 function StatusDot({ status }: { status: string }) {
   const map: Record<string, { c: string; t: string }> = {
     ativo: { c: 'bg-success', t: 'ativo' },
@@ -835,7 +1004,7 @@ function AccountCard(props: {
             capable={a.supports_engine}
             on={a.use_engine && a.supports_engine}
             disabled={props.busy || a.blocked || isDefault}
-            hint="Só API direta Anthropic / assinatura servem o motor."
+            hint="Motor via ccr (OpenRouter/OpenAI) ou bypass (API Anthropic / assinaturas)."
             onToggle={props.onToggleEngine}
           />
         </div>
@@ -1073,19 +1242,25 @@ function ModelCombobox(props: {
   onChange: (v: string) => void
 }) {
   const [open, setOpen] = useState(false)
+  // só filtra DEPOIS que o usuário digita. Ao focar um campo já preenchido (ex.: "sonnet") mostramos
+  // a lista inteira — senão o valor atual esconde opus/haiku e parece que "só existe sonnet".
+  const [typed, setTyped] = useState(false)
   const rootRef = useRef<HTMLDivElement>(null)
 
   // fecha ao clicar fora
   useEffect(() => {
     if (!open) return
     function onDocDown(e: MouseEvent) {
-      if (rootRef.current && !rootRef.current.contains(e.target as Node)) setOpen(false)
+      if (rootRef.current && !rootRef.current.contains(e.target as Node)) {
+        setOpen(false)
+        setTyped(false)
+      }
     }
     document.addEventListener('mousedown', onDocDown)
     return () => document.removeEventListener('mousedown', onDocDown)
   }, [open])
 
-  const q = props.value.trim().toLowerCase()
+  const q = typed ? props.value.trim().toLowerCase() : ''
   // catálogo pode ter centenas de ids: filtra por substring e CAPA o dropdown (performance + UX).
   const MAX_SHOWN = 50
   const filtered = props.suggestions.filter((m) => m.toLowerCase().includes(q) && m !== props.value)
@@ -1105,11 +1280,18 @@ function ModelCombobox(props: {
         onChange={(e) => {
           props.onChange(e.target.value)
           setOpen(true)
+          setTyped(true)
         }}
         onFocus={() => setOpen(true)}
         onKeyDown={(e) => {
-          if (e.key === 'Escape') setOpen(false)
-          if (e.key === 'Enter') setOpen(false)
+          if (e.key === 'Escape') {
+            setOpen(false)
+            setTyped(false)
+          }
+          if (e.key === 'Enter') {
+            setOpen(false)
+            setTyped(false)
+          }
         }}
         className="w-full rounded border border-border bg-background px-2 py-1 font-mono text-xs outline-none focus:border-accent"
       />
@@ -1127,6 +1309,7 @@ function ModelCombobox(props: {
                   e.preventDefault()
                   props.onChange(m)
                   setOpen(false)
+                  setTyped(false)
                 }}
                 className="block w-full truncate px-2 py-1.5 text-left font-mono text-xs text-foreground hover:bg-accent/15"
               >

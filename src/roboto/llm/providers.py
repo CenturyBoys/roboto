@@ -6,8 +6,11 @@ credencial + o endereço + o tipo. Dois planos consomem contas:
 
 - **Gateway (HTTP)** — refino/review/chat: só contas com API key (``*_API``/``OPENROUTER``). A
   assinatura NÃO serve o endpoint cru de chat/completions (fora do ToS); logo não é gateway-capable.
-- **Motor (CLI agêntico)** — implementação: aceita assinatura via OAuth do CLI oficial (Claude
-  Code / Codex). É o único lugar onde ``*_SUBSCRIPTION`` entra.
+- **Motor (CLI agêntico)** — implementação: alimentado por DOIS caminhos. (a) **ccr**
+  (claude-code-router): qualquer conta com API key roteável — OpenRouter (agregador) e OpenAI
+  direto — entra como ``conta,modelo`` (é como a frota roda Qwen/DeepSeek/GLM/GPT no motor). (b)
+  **bypass do ccr**: Anthropic (API direta ou assinatura OAuth) e ChatGPT/Codex (assinatura). Em
+  suma: todo provedor com credencial pode alimentar ALGUM motor — não só a assinatura.
 
 Este módulo é **puro** (sem I/O, sem import de ``config``): só o domínio + (de)serialização para o
 ``app_config`` (fonte única). O id da conta é também o **prefixo** usado no id de modelo
@@ -35,9 +38,13 @@ class ProviderKind(StrEnum):
 GATEWAY_KINDS: frozenset[ProviderKind] = frozenset(
     {ProviderKind.OPENROUTER, ProviderKind.OPENAI_API, ProviderKind.ANTHROPIC_API}
 )
-# contas que servem o MOTOR (CLI) — inclui assinatura (OAuth), que não é gateway-capable
+# contas que servem o MOTOR (CLI agêntico). Dois caminhos (ver docstring do módulo): ccr para as
+# de API key roteável (OpenRouter agregador, OpenAI direto) e bypass do ccr para Anthropic
+# (API/assinatura) e Codex (assinatura). Ou seja: todo provedor com credencial é motor-capaz.
 ENGINE_KINDS: frozenset[ProviderKind] = frozenset(
     {
+        ProviderKind.OPENROUTER,
+        ProviderKind.OPENAI_API,
         ProviderKind.ANTHROPIC_API,
         ProviderKind.ANTHROPIC_SUBSCRIPTION,
         ProviderKind.OPENAI_SUBSCRIPTION,
@@ -88,7 +95,8 @@ class ProviderAccount:
 
     @property
     def supports_engine(self) -> bool:
-        """Serve o motor (CLI)? Assinatura (OAuth) e API direta Anthropic sim; OpenRouter não."""
+        """Serve o motor (CLI)? Sim para todo provedor com credencial: API key roteável pelo ccr
+        (OpenRouter/OpenAI) ou bypass (Anthropic API/assinatura, Codex). Ver ``ENGINE_KINDS``."""
         return self.kind in ENGINE_KINDS and bool(self.api_key or self.oauth_token)
 
     @property
