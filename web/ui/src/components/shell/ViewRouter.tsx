@@ -1,13 +1,11 @@
 import { ExecList } from '@/components/ExecList'
 import { ExecDetail } from '@/components/ExecDetail'
-import { Costs } from '@/components/Costs'
-import { FleetMonitor } from '@/components/FleetMonitor'
 import { Interactions } from '@/components/Interactions'
 import { IssuesList } from '@/components/IssuesList'
 import { IssueRefine } from '@/components/IssueRefine'
 import { MapaPanel } from '@/components/MapaPanel'
 import { EpicThread } from '@/components/EpicThread'
-import { ProvidersPanel } from '@/components/ProvidersPanel'
+import { SettingsPanel } from '@/components/SettingsPanel'
 import type { View } from '@/components/shell/nav'
 
 type Props = {
@@ -64,10 +62,16 @@ export function ViewRouter({
         initialTab={view === 'reviewpr' ? 'prs' : 'mapa'}
       />
     )
-  if (view === 'monitor') return <FleetMonitor />
   if (view === 'interactions') return <Interactions />
-  if (view === 'costs') return <Costs />
-  // 'models' e 'accounts' agora são a MESMA tela (Contas e modelos, agrupada por provedor)
-  if (view === 'models' || view === 'accounts') return <ProvidersPanel />
+  // Configuração = abas Monitor · Custos · Contas e modelos. As views antigas (monitor/costs/
+  // accounts/models) são deep-links que abrem a Configuração na aba certa.
+  if (view === 'settings' || view === 'monitor' || view === 'costs' || view === 'accounts' || view === 'models')
+    return (
+      <SettingsPanel
+        initialTab={
+          view === 'costs' ? 'costs' : view === 'accounts' || view === 'models' ? 'accounts' : 'monitor'
+        }
+      />
+    )
   return null
 }
