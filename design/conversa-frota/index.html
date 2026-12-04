@@ -1,0 +1,1901 @@
+
+<!doctype html>
+<html lang="pt" class="no-js">
+  <head>
+    
+      <meta charset="utf-8">
+      <meta name="viewport" content="width=device-width,initial-scale=1">
+      
+        <meta name="description" content="Fleet de agentes cobrindo o ciclo de vida de software no GitHub">
+      
+      
+      
+      
+      
+      
+        
+      
+      
+      <link rel="icon" href="../../assets/images/favicon.png">
+      <meta name="generator" content="mkdocs-1.6.1, mkdocs-material-9.8.2">
+    
+    
+      
+        <title>Conversa com a frota — UM conceito (Thread · Inbox · Rascunho) - Potter ⚡ — Continuous Development</title>
+      
+    
+    
+      <link rel="stylesheet" href="../../assets/stylesheets/main.57a0d79d.min.css">
+      
+        
+        <link rel="stylesheet" href="../../assets/stylesheets/palette.fb2fffe2.min.css">
+      
+      
+
+
+    
+    
+      
+    
+    
+      
+        
+        
+        <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+        <link rel="stylesheet" href="https://fonts.googleapis.com/css?family=Inter:300,300i,400,400i,700,700i%7CJetBrains+Mono:400,400i,700,700i&display=fallback">
+        <style>:root{--md-text-font:"Inter";--md-code-font:"JetBrains Mono"}</style>
+      
+    
+    
+      <link rel="stylesheet" href="../../stylesheets/potter.css">
+    
+    <script>__md_scope=new URL("../..",location),__md_hash=e=>[...e].reduce(((e,_)=>(e<<5)-e+_.charCodeAt(0)),0),__md_get=(e,_=localStorage,t=__md_scope)=>JSON.parse(_.getItem(t.pathname+"."+e)),__md_set=(e,_,t=localStorage,a=__md_scope)=>{try{t.setItem(a.pathname+"."+e,JSON.stringify(_))}catch(e){}}</script>
+    
+      
+
+    
+    
+  </head>
+  
+  
+    
+    
+      
+    
+    
+    
+    
+    <body dir="ltr" data-md-color-scheme="slate" data-md-color-primary="black" data-md-color-accent="yellow">
+  
+    
+    <input class="md-toggle" data-md-toggle="drawer" type="checkbox" id="__drawer" autocomplete="off">
+    <input class="md-toggle" data-md-toggle="search" type="checkbox" id="__search" autocomplete="off">
+    <label class="md-overlay" for="__drawer"></label>
+    <div data-md-component="skip">
+      
+        
+        <a href="#conversa-com-a-frota-um-conceito-thread-inbox-rascunho" class="md-skip">
+          Pular para conteúdo
+        </a>
+      
+    </div>
+    <div data-md-component="announce">
+      
+    </div>
+    
+    
+      
+
+  
+
+<header class="md-header md-header--shadow" data-md-component="header">
+  <nav class="md-header__inner md-grid" aria-label="Cabeçalho">
+    <a href="../.." title="Potter ⚡ — Continuous Development" class="md-header__button md-logo" aria-label="Potter ⚡ — Continuous Development" data-md-component="logo">
+      
+  
+  <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M12 8a3 3 0 0 0 3-3 3 3 0 0 0-3-3 3 3 0 0 0-3 3 3 3 0 0 0 3 3m0 3.54C9.64 9.35 6.5 8 3 8v11c3.5 0 6.64 1.35 9 3.54 2.36-2.19 5.5-3.54 9-3.54V8c-3.5 0-6.64 1.35-9 3.54"/></svg>
+
+    </a>
+    <label class="md-header__button md-icon" for="__drawer">
+      
+      <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M3 6h18v2H3zm0 5h18v2H3zm0 5h18v2H3z"/></svg>
+    </label>
+    <div class="md-header__title" data-md-component="header-title">
+      <div class="md-header__ellipsis">
+        <div class="md-header__topic">
+          <span class="md-ellipsis">
+            Potter ⚡ — Continuous Development
+          </span>
+        </div>
+        <div class="md-header__topic" data-md-component="header-topic">
+          <span class="md-ellipsis">
+            
+              Conversa com a frota — UM conceito (Thread · Inbox · Rascunho)
+            
+          </span>
+        </div>
+      </div>
+    </div>
+    
+      
+        <form class="md-header__option" data-md-component="palette">
+  
+    
+    
+    
+    <input class="md-option" data-md-color-media="(prefers-color-scheme: dark)" data-md-color-scheme="slate" data-md-color-primary="black" data-md-color-accent="yellow"  aria-label="tema claro"  type="radio" name="__palette" id="__palette_0">
+    
+      <label class="md-header__button md-icon" title="tema claro" for="__palette_1" hidden>
+        <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M12 7a5 5 0 0 1 5 5 5 5 0 0 1-5 5 5 5 0 0 1-5-5 5 5 0 0 1 5-5m0 2a3 3 0 0 0-3 3 3 3 0 0 0 3 3 3 3 0 0 0 3-3 3 3 0 0 0-3-3m0-7 2.39 3.42C13.65 5.15 12.84 5 12 5s-1.65.15-2.39.42zM3.34 7l4.16-.35A7.2 7.2 0 0 0 5.94 8.5c-.44.74-.69 1.5-.83 2.29zm.02 10 1.76-3.77a7.131 7.131 0 0 0 2.38 4.14zM20.65 7l-1.77 3.79a7.02 7.02 0 0 0-2.38-4.15zm-.01 10-4.14.36c.59-.51 1.12-1.14 1.54-1.86.42-.73.69-1.5.83-2.29zM12 22l-2.41-3.44c.74.27 1.55.44 2.41.44.82 0 1.63-.17 2.37-.44z"/></svg>
+      </label>
+    
+  
+    
+    
+    
+    <input class="md-option" data-md-color-media="(prefers-color-scheme: light)" data-md-color-scheme="default" data-md-color-primary="black" data-md-color-accent="yellow"  aria-label="tema escuro"  type="radio" name="__palette" id="__palette_1">
+    
+      <label class="md-header__button md-icon" title="tema escuro" for="__palette_0" hidden>
+        <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="m17.75 4.09-2.53 1.94.91 3.06-2.63-1.81-2.63 1.81.91-3.06-2.53-1.94L12.44 4l1.06-3 1.06 3zm3.5 6.91-1.64 1.25.59 1.98-1.7-1.17-1.7 1.17.59-1.98L15.75 11l2.06-.05L18.5 9l.69 1.95zm-2.28 4.95c.83-.08 1.72 1.1 1.19 1.85-.32.45-.66.87-1.08 1.27C15.17 23 8.84 23 4.94 19.07c-3.91-3.9-3.91-10.24 0-14.14.4-.4.82-.76 1.27-1.08.75-.53 1.93.36 1.85 1.19-.27 2.86.69 5.83 2.89 8.02a9.96 9.96 0 0 0 8.02 2.89m-1.64 2.02a12.08 12.08 0 0 1-7.8-3.47c-2.17-2.19-3.33-5-3.49-7.82-2.81 3.14-2.7 7.96.31 10.98 3.02 3.01 7.84 3.12 10.98.31"/></svg>
+      </label>
+    
+  
+</form>
+      
+    
+    
+      <script>var palette=__md_get("__palette");if(palette&&palette.color){if("(prefers-color-scheme)"===palette.color.media){var media=matchMedia("(prefers-color-scheme: light)"),input=document.querySelector(media.matches?"[data-md-color-media='(prefers-color-scheme: light)']":"[data-md-color-media='(prefers-color-scheme: dark)']");palette.color.media=input.getAttribute("data-md-color-media"),palette.color.scheme=input.getAttribute("data-md-color-scheme"),palette.color.primary=input.getAttribute("data-md-color-primary"),palette.color.accent=input.getAttribute("data-md-color-accent")}for(var[key,value]of Object.entries(palette.color))document.body.setAttribute("data-md-color-"+key,value)}</script>
+    
+    
+    
+      
+      
+        <label class="md-header__button md-icon" for="__search">
+          
+          <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M9.5 3A6.5 6.5 0 0 1 16 9.5c0 1.61-.59 3.09-1.56 4.23l.27.27h.79l5 5-1.5 1.5-5-5v-.79l-.27-.27A6.52 6.52 0 0 1 9.5 16 6.5 6.5 0 0 1 3 9.5 6.5 6.5 0 0 1 9.5 3m0 2C7 5 5 7 5 9.5S7 14 9.5 14 14 12 14 9.5 12 5 9.5 5"/></svg>
+        </label>
+        <div class="md-search" data-md-component="search" role="dialog">
+  <label class="md-search__overlay" for="__search"></label>
+  <div class="md-search__inner" role="search">
+    <form class="md-search__form" name="search">
+      <input type="text" class="md-search__input" name="query" aria-label="Buscar" placeholder="Buscar" autocapitalize="off" autocorrect="off" autocomplete="off" spellcheck="false" data-md-component="search-query" required>
+      <label class="md-search__icon md-icon" for="__search">
+        
+        <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M9.5 3A6.5 6.5 0 0 1 16 9.5c0 1.61-.59 3.09-1.56 4.23l.27.27h.79l5 5-1.5 1.5-5-5v-.79l-.27-.27A6.52 6.52 0 0 1 9.5 16 6.5 6.5 0 0 1 3 9.5 6.5 6.5 0 0 1 9.5 3m0 2C7 5 5 7 5 9.5S7 14 9.5 14 14 12 14 9.5 12 5 9.5 5"/></svg>
+        
+        <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M20 11v2H8l5.5 5.5-1.42 1.42L4.16 12l7.92-7.92L13.5 5.5 8 11z"/></svg>
+      </label>
+      <nav class="md-search__options" aria-label="Pesquisar">
+        
+        <button type="reset" class="md-search__icon md-icon" title="Limpar" aria-label="Limpar" tabindex="-1">
+          
+          <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M19 6.41 17.59 5 12 10.59 6.41 5 5 6.41 10.59 12 5 17.59 6.41 19 12 13.41 17.59 19 19 17.59 13.41 12z"/></svg>
+        </button>
+      </nav>
+      
+        <div class="md-search__suggest" data-md-component="search-suggest"></div>
+      
+    </form>
+    <div class="md-search__output">
+      <div class="md-search__scrollwrap" tabindex="0" data-md-scrollfix>
+        <div class="md-search-result" data-md-component="search-result">
+          <div class="md-search-result__meta">
+            Inicializando busca
+          </div>
+          <ol class="md-search-result__list" role="presentation"></ol>
+        </div>
+      </div>
+    </div>
+  </div>
+</div>
+      
+    
+    
+  </nav>
+  
+</header>
+    
+    <div class="md-container" data-md-component="container">
+      
+      
+        
+          
+        
+      
+      <main class="md-main" data-md-component="main">
+        <div class="md-main__inner md-grid">
+          
+            
+              
+              <div class="md-sidebar md-sidebar--primary" data-md-component="sidebar" data-md-type="navigation" >
+                <div class="md-sidebar__scrollwrap">
+                  <div class="md-sidebar__inner">
+                    
+
+
+
+<nav class="md-nav md-nav--primary" aria-label="Navegação" data-md-level="0">
+  <label class="md-nav__title" for="__drawer">
+    <a href="../.." title="Potter ⚡ — Continuous Development" class="md-nav__button md-logo" aria-label="Potter ⚡ — Continuous Development" data-md-component="logo">
+      
+  
+  <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M12 8a3 3 0 0 0 3-3 3 3 0 0 0-3-3 3 3 0 0 0-3 3 3 3 0 0 0 3 3m0 3.54C9.64 9.35 6.5 8 3 8v11c3.5 0 6.64 1.35 9 3.54 2.36-2.19 5.5-3.54 9-3.54V8c-3.5 0-6.64 1.35-9 3.54"/></svg>
+
+    </a>
+    Potter ⚡ — Continuous Development
+  </label>
+  
+  <ul class="md-nav__list" data-md-scrollfix>
+    
+      
+      
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../.." class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Início
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../status/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Estado do projeto
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    
+    
+    
+    
+      
+        
+        
+      
+    
+    
+    <li class="md-nav__item md-nav__item--section md-nav__item--nested">
+      
+        
+        
+        <input class="md-nav__toggle md-toggle " type="checkbox" id="__nav_3" >
+        
+          
+          <label class="md-nav__link" for="__nav_3" id="__nav_3_label" tabindex="">
+            
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Tutoriais
+  
+
+    
+  </span>
+  
+  
+
+            <span class="md-nav__icon md-icon"></span>
+          </label>
+        
+        <nav class="md-nav" data-md-level="1" aria-labelledby="__nav_3_label" aria-expanded="false">
+          <label class="md-nav__title" for="__nav_3">
+            <span class="md-nav__icon md-icon"></span>
+            
+  
+    Tutoriais
+  
+
+          </label>
+          <ul class="md-nav__list" data-md-scrollfix>
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../tutorial-operador/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Operador (como usar)
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../tutorial-dev/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Dev / arquitetura
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../convencao-diagramas/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Convenção de diagramas
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+          </ul>
+        </nav>
+      
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    
+    
+    
+    
+      
+        
+        
+      
+    
+    
+    <li class="md-nav__item md-nav__item--section md-nav__item--nested">
+      
+        
+        
+        <input class="md-nav__toggle md-toggle " type="checkbox" id="__nav_4" >
+        
+          
+          <label class="md-nav__link" for="__nav_4" id="__nav_4_label" tabindex="">
+            
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Arquitetura
+  
+
+    
+  </span>
+  
+  
+
+            <span class="md-nav__icon md-icon"></span>
+          </label>
+        
+        <nav class="md-nav" data-md-level="1" aria-labelledby="__nav_4_label" aria-expanded="false">
+          <label class="md-nav__title" for="__nav_4">
+            <span class="md-nav__icon md-icon"></span>
+            
+  
+    Arquitetura
+  
+
+          </label>
+          <ul class="md-nav__list" data-md-scrollfix>
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../mapa/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Mapa do sistema
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../arquitetura/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Visão geral
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../orquestrador/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Orquestrador
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../responsabilidades/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Responsabilidades
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../status-implementacao/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Status da implementação
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+          </ul>
+        </nav>
+      
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    
+    
+    
+    
+      
+        
+        
+      
+    
+    
+    <li class="md-nav__item md-nav__item--section md-nav__item--nested">
+      
+        
+        
+        <input class="md-nav__toggle md-toggle " type="checkbox" id="__nav_5" >
+        
+          
+          <label class="md-nav__link" for="__nav_5" id="__nav_5_label" tabindex="">
+            
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Trilhas (como funciona)
+  
+
+    
+  </span>
+  
+  
+
+            <span class="md-nav__icon md-icon"></span>
+          </label>
+        
+        <nav class="md-nav" data-md-level="1" aria-labelledby="__nav_5_label" aria-expanded="false">
+          <label class="md-nav__title" for="__nav_5">
+            <span class="md-nav__icon md-icon"></span>
+            
+  
+    Trilhas (como funciona)
+  
+
+          </label>
+          <ul class="md-nav__list" data-md-scrollfix>
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../trilha-0-papeis/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    0 — Papéis → agentes
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../trilha-a-contratos/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    A — Contratos de trabalho
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../trilha-b-orquestracao/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    B — Orquestração e gatilhos
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../trilha-c-skills/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    C — Skills do fleet
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../trilha-d-review/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    D — Review de PR
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../trilha-e-padroes/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    E — Padrões de código
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../trilha-f-token/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    F — Economia de token
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../trilha-g-memoria/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    G — Memória e second brain
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../trilha-h-qualidade/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    H — Qualidade e segurança
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../trilha-i-roteamento/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    I — Roteamento de modelos
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../trilha-j-escala/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    J — Escala e backpressure
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../trilha-k-runtime/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    K — Runtime containerizado
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../trilha-l-custo/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    L — Modelo de custo
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../trilha-m-observabilidade/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    M — Observabilidade e Telegram
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+          </ul>
+        </nav>
+      
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    
+    
+    
+    
+      
+        
+        
+      
+    
+    
+    <li class="md-nav__item md-nav__item--section md-nav__item--nested">
+      
+        
+        
+        <input class="md-nav__toggle md-toggle " type="checkbox" id="__nav_6" >
+        
+          
+          <label class="md-nav__link" for="__nav_6" id="__nav_6_label" tabindex="">
+            
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Fluxos
+  
+
+    
+  </span>
+  
+  
+
+            <span class="md-nav__icon md-icon"></span>
+          </label>
+        
+        <nav class="md-nav" data-md-level="1" aria-labelledby="__nav_6_label" aria-expanded="false">
+          <label class="md-nav__title" for="__nav_6">
+            <span class="md-nav__icon md-icon"></span>
+            
+  
+    Fluxos
+  
+
+          </label>
+          <ul class="md-nav__list" data-md-scrollfix>
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../fluxos/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Visão geral
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../fluxos/01-refinamento/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Refinamento
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../fluxos/02-implementacao/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Implementação
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../fluxos/03-code-review/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Code review
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../fluxos/04-breakdown-epico/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Breakdown de épico
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+          </ul>
+        </nav>
+      
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    
+    
+    
+    
+      
+        
+        
+      
+    
+    
+    <li class="md-nav__item md-nav__item--section md-nav__item--nested">
+      
+        
+        
+        <input class="md-nav__toggle md-toggle " type="checkbox" id="__nav_7" >
+        
+          
+          <label class="md-nav__link" for="__nav_7" id="__nav_7_label" tabindex="">
+            
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Operação
+  
+
+    
+  </span>
+  
+  
+
+            <span class="md-nav__icon md-icon"></span>
+          </label>
+        
+        <nav class="md-nav" data-md-level="1" aria-labelledby="__nav_7_label" aria-expanded="false">
+          <label class="md-nav__title" for="__nav_7">
+            <span class="md-nav__icon md-icon"></span>
+            
+  
+    Operação
+  
+
+          </label>
+          <ul class="md-nav__list" data-md-scrollfix>
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../triggers/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Gatilhos
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../mapa-issues/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Mapa de issues
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../telegram-guia/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Telegram
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../TOOLS/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Ferramentas (code-intel)
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+          </ul>
+        </nav>
+      
+    </li>
+  
+
+    
+  </ul>
+</nav>
+                  </div>
+                </div>
+              </div>
+            
+            
+              
+              <div class="md-sidebar md-sidebar--secondary" data-md-component="sidebar" data-md-type="toc" >
+                <div class="md-sidebar__scrollwrap">
+                  <div class="md-sidebar__inner">
+                    
+
+<nav class="md-nav md-nav--secondary" aria-label="Índice">
+  
+  
+  
+    
+  
+  
+    <label class="md-nav__title" for="__toc">
+      <span class="md-nav__icon md-icon"></span>
+      Índice
+    </label>
+    <ul class="md-nav__list" data-md-component="toc" data-md-scrollfix>
+      
+        <li class="md-nav__item">
+  <a href="#1-o-problema-5-palavras-para-3-coisas" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        1. O problema: 5 palavras para 3 coisas
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#2-a-metafora-unica-tres-substantivos" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        2. A metáfora única — três substantivos
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#3-o-que-e-salvo-o-que-e-efemero-honestidade" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        3. O que é salvo × o que é efêmero (honestidade)
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#4-a-thread-a-cara-de-chat" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        4. A Thread — a "cara de chat"
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#5-a-inbox-precisa-de-voce" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        5. A Inbox — "precisa de você"
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#6-o-rascunho-forja-de-issue-engine-scoped-web-nao-cego" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        6. O Rascunho — forja de issue (engine-scoped + web, NÃO cego)
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#7-co-piloto-gerente-worker-nao-sao-chats-sao-autores" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        7. Co-piloto × gerente × worker — não são chats, são autores
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#8-migracao-fatias-menor-risco-primeiro" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        8. Migração — fatias, menor risco primeiro
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#9-riscos-e-mitigacao" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        9. Riscos e mitigação
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#10-resumo-executivo" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        10. Resumo executivo
+      
+    </span>
+  </a>
+  
+</li>
+      
+    </ul>
+  
+</nav>
+                  </div>
+                </div>
+              </div>
+            
+          
+          
+            <div class="md-content" data-md-component="content">
+              
+              <article class="md-content__inner md-typeset">
+                
+                  
+
+
+
+<h1 id="conversa-com-a-frota-um-conceito-thread-inbox-rascunho">Conversa com a frota — UM conceito (Thread · Inbox · Rascunho)<a class="headerlink" href="#conversa-com-a-frota-um-conceito-thread-inbox-rascunho" title="Permanent link">&para;</a></h1>
+<blockquote>
+<p>Documento de <strong>design/conceito</strong> (o <em>porquê</em> e o alvo de UX). <strong>Status:</strong> proposta aprovada em
+direção, ainda <strong>não implementada</strong> — ver §8 (fatias de migração). Parecer do especialista de UX;
+no projeto, o veredito de UX manda (<a href="../../responsabilidades/">UX via sub-agente</a>).</p>
+</blockquote>
+<h2 id="1-o-problema-5-palavras-para-3-coisas">1. O problema: 5 palavras para 3 coisas<a class="headerlink" href="#1-o-problema-5-palavras-para-3-coisas" title="Permanent link">&para;</a></h2>
+<p>Hoje o produto fala <strong>5 palavras</strong> para o que, no fundo, são <strong>3 conceitos</strong>:</p>
+<table>
+<thead>
+<tr>
+<th>Palavra atual</th>
+<th>Realidade</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>"Interações" (aba)</td>
+<td>fila do que <strong>bloqueia você</strong> (agrega entre runs)</td>
+</tr>
+<tr>
+<td>"Chat com o motor" (overlay)</td>
+<td><strong>o mesmo</strong> steer que já existe no run</td>
+</tr>
+<tr>
+<td>"Timeline" (no run)</td>
+<td>a <strong>conversa do run</strong> (feed + steer + aprovações)</td>
+</tr>
+<tr>
+<td>"Feed" (read-only)</td>
+<td>a conversa do run em estado <strong>histórico</strong></td>
+</tr>
+<tr>
+<td>"Refino" (cego)</td>
+<td><strong>antes</strong> de existir um run — forjar a issue</td>
+</tr>
+</tbody>
+</table>
+<p>Resultado: duas caixas de steer idênticas, aprovações aparecendo em dois lugares, e nomes que não
+deixam claro <em>quem fala</em> (motor? co-piloto? gerente?). O conceito está fragmentado.</p>
+<h2 id="2-a-metafora-unica-tres-substantivos">2. A metáfora única — três substantivos<a class="headerlink" href="#2-a-metafora-unica-tres-substantivos" title="Permanent link">&para;</a></h2>
+<p><strong>Cada run é UMA <em>Thread</em>. A <em>frota</em> é a lista de threads. A <em>Inbox</em> é o que a thread precisa de
+você. O <em>Rascunho</em> é antes de existir thread.</strong> Só isso existe como conceito de topo.</p>
+<pre class="mermaid"><code>flowchart LR
+    Rascunho["Rascunho&lt;br/&gt;forja de issue"] --&gt;|produz| Issue["Issue&lt;br/&gt;DoR / DoD"]
+    Issue --&gt;|implementa| Thread["Thread&lt;br/&gt;1 run = 1 conversa"]
+    Frota["Frota&lt;br/&gt;lista de threads"] --&gt; Thread
+    Inbox["Inbox&lt;br/&gt;precisa de você"] -.atalho.-&gt; Thread</code></pre>
+<p><em>Legenda:</em> Rascunho = conversa pré-issue (§6) · Thread = a conversa de um run (§4) · Inbox = fila
+acionável entre runs (§5) · a seta tracejada = a Inbox só faz <strong>deep-link</strong> para dentro das threads.</p>
+<p><strong>Matamos as palavras redundantes:</strong> "Timeline", "Feed", "Chat com o motor" e "aba Interações" não
+existem mais como conceitos — são a Thread (em dois estados) ou a Inbox vista de longe.</p>
+<h2 id="3-o-que-e-salvo-o-que-e-efemero-honestidade">3. O que é salvo × o que é efêmero (honestidade)<a class="headerlink" href="#3-o-que-e-salvo-o-que-e-efemero-honestidade" title="Permanent link">&para;</a></h2>
+<p>Tudo pendura num <code>run</code>. O que o backend <strong>guarda de verdade</strong> é pouco e explícito:</p>
+<pre class="mermaid"><code>flowchart LR
+    Run["run (execução)"] --&gt; SE["session_event&lt;br/&gt;DURÁVEL"]
+    Run --&gt; IT["interaction&lt;br/&gt;DURÁVEL"]
+    Run --&gt; LC["llm_call&lt;br/&gt;custo"]
+    SE --&gt; M["message · texto do motor"]
+    SE --&gt; T["tool_call · só o NOME"]
+    SE --&gt; U["user · seu steer"]
+    EF["raciocínio · args · resultado"] -.NÃO salvo.-&gt; Run</code></pre>
+<p><em>Legenda:</em> <code>session_event</code> = feed append-only · <code>tool_call</code> guarda só o <strong>nome</strong> da ferramenta
+(ex.: Read/Edit/Bash), nunca os argumentos nem o resultado · raciocínio ("thinking") é <strong>efêmero</strong>.</p>
+<p><strong>As 3 perguntas do dono, respondidas:</strong></p>
+<ul>
+<li><strong>(a) O que exibir no chat:</strong> <code>message</code> (markdown), seu <code>user</code> (steer), <code>tool_call</code> (só o nome,
+  agrupado) e os cards de <code>interaction</code>. O "pensando…" aparece <strong>ao vivo</strong> mas evapora.</li>
+<li><strong>(b) O que fica salvo:</strong> exatamente os <code>session_event</code> + as <code>interaction</code>. <strong>Não</strong> salva
+  raciocínio, nem <strong>args/resultado</strong> de ferramenta.</li>
+<li><strong>(c) Mensagens/uso de ferramenta do Claude/Codex aparecem e salvam?</strong> Mensagens: <strong>sim</strong> (voltam
+  iguais no histórico). Ferramentas: <strong>só o nome</strong> (args nunca — exceto os que uma <em>aprovação</em>
+  capturou naquele instante, que ficam no card dela). Raciocínio: ao vivo e some.</li>
+</ul>
+<p><strong>A UI admite o buraco</strong> (confiança enterprise): rodapé <code>ⓘ só o nome das ações é guardado ·
+raciocínio não é salvo</code>; e, no histórico, um placeholder <code>· raciocínio do motor (não persistido) ·</code>
+onde ele ocorreu — nunca fingir que não existiu.</p>
+<h2 id="4-a-thread-a-cara-de-chat">4. A Thread — a "cara de chat"<a class="headerlink" href="#4-a-thread-a-cara-de-chat" title="Permanent link">&para;</a></h2>
+<p>Uma thread é um stream de turnos <strong>por autor</strong>, com cards de ação <strong>inline</strong>, e um composer no rodapé
+— mas o composer e os controles só existem enquanto a sessão está <strong>viva</strong>.</p>
+<div class="highlight"><pre><span></span><code><a id="__codelineno-0-1" name="__codelineno-0-1" href="#__codelineno-0-1"></a>#482 · Implementar refresh de token                  🟢 vivo
+<a id="__codelineno-0-2" name="__codelineno-0-2" href="#__codelineno-0-2"></a>worker: claude-code        [ Interromper ]  [ Encerrar ]   ← controles no HEADER (longe do "enviar")
+<a id="__codelineno-0-3" name="__codelineno-0-3" href="#__codelineno-0-3"></a>──────────────────────────────────────────────────────────
+<a id="__codelineno-0-4" name="__codelineno-0-4" href="#__codelineno-0-4"></a>🟣 worker · claude-code     Vou ler o módulo de auth.
+<a id="__codelineno-0-5" name="__codelineno-0-5" href="#__codelineno-0-5"></a>   ⚙ 6 ações · Read, Grep, Edit, Bash …  ▸               ← tool_calls agrupados/colapsados (só o nome)
+<a id="__codelineno-0-6" name="__codelineno-0-6" href="#__codelineno-0-6"></a>🟣 worker                   Achei o bug: refresh não trata 401.
+<a id="__codelineno-0-7" name="__codelineno-0-7" href="#__codelineno-0-7"></a>┌ APROVAÇÃO · risco ALTO ───────────────────┐
+<a id="__codelineno-0-8" name="__codelineno-0-8" href="#__codelineno-0-8"></a>│ Bash  rm -rf dist/ &amp;&amp; npm run build         │             ← interação = CARD DE AÇÃO inline
+<a id="__codelineno-0-9" name="__codelineno-0-9" href="#__codelineno-0-9"></a>│         [ Recusar ]      [ Aprovar ação ]   │
+<a id="__codelineno-0-10" name="__codelineno-0-10" href="#__codelineno-0-10"></a>└──────────────────────────────────────────────┘
+<a id="__codelineno-0-11" name="__codelineno-0-11" href="#__codelineno-0-11"></a>🧑 você                     Use pnpm, não npm.              ← seu steer (session_event kind=user)
+<a id="__codelineno-0-12" name="__codelineno-0-12" href="#__codelineno-0-12"></a>🟠 gerente · sonnet (auto)  Worker travou; assumi.          ← participante automático, cor/selo distintos
+<a id="__codelineno-0-13" name="__codelineno-0-13" href="#__codelineno-0-13"></a>🟣 worker está pensando ·••                                 ← efêmero, só ao vivo
+<a id="__codelineno-0-14" name="__codelineno-0-14" href="#__codelineno-0-14"></a>──────────────────────────────────────────────────────────
+<a id="__codelineno-0-15" name="__codelineno-0-15" href="#__codelineno-0-15"></a>💬 Falar com o worker (ao vivo)…                [ Enviar ]
+<a id="__codelineno-0-16" name="__codelineno-0-16" href="#__codelineno-0-16"></a>ⓘ só o nome das ações é guardado · raciocínio não é salvo
+</code></pre></div>
+<p><strong>Quatro autores, distintos por cor/avatar/selo</strong> — a cor carrega o significado, nunca só o texto:</p>
+<pre class="mermaid"><code>sequenceDiagram
+    participant V as 🧑 você
+    participant W as 🟣 worker
+    participant G as 🟠 gerente auto
+    participant S as ⚙ sistema
+    W-&gt;&gt;W: lê repo, edita
+    W--&gt;&gt;V: proposta
+    V-&gt;&gt;W: steer "use pnpm"
+    Note over W,S: worker trava
+    G-&gt;&gt;G: assume e resolve
+    S--&gt;&gt;V: "gerente agiu sozinho"</code></pre>
+<p><em>Legenda:</em> você (direita, azul) fala via composer · worker (roxo) é o motor que você orienta ·
+gerente (âmbar, selo <strong>automático</strong>) assume sozinho ao travar — <strong>você não fala com ele</strong> · sistema
+(cinza, centralizado) marca start/stop/erro. O composer sempre diz <strong>"falar com o worker"</strong>.</p>
+<p><strong>Vivo × histórico</strong> — mesma thread, dois estados (sem tela "Feed" separada):</p>
+<pre class="mermaid"><code>stateDiagram-v2
+    [*] --&gt; Vivo
+    Vivo --&gt; Historico: encerrar
+    Vivo --&gt; Vivo: steer / aprovar
+    Historico --&gt; Vivo: reabrir
+    note right of Vivo
+        composer ativo · 🟢 · "pensando…"
+    end note
+    note right of Historico
+        sem composer · ⚪ · só releitura dos durables
+    end note</code></pre>
+<h2 id="5-a-inbox-precisa-de-voce">5. A Inbox — "precisa de você"<a class="headerlink" href="#5-a-inbox-precisa-de-voce" title="Permanent link">&para;</a></h2>
+<p>Agrega <strong>só o que bloqueia você</strong>: <code>interaction</code> pendente (approval/question/decision) de todas as
+threads + runs <strong>travados</strong> (stall sem resgate). Nada informativo — Inbox é 100% acionável.</p>
+<div class="highlight"><pre><span></span><code><a id="__codelineno-1-1" name="__codelineno-1-1" href="#__codelineno-1-1"></a>┌ Inbox · precisa de você (3) ────────────────────────────┐
+<a id="__codelineno-1-2" name="__codelineno-1-2" href="#__codelineno-1-2"></a>│ 🔴 APROVAÇÃO · risco ALTO        #482 · token-refresh    │
+<a id="__codelineno-1-3" name="__codelineno-1-3" href="#__codelineno-1-3"></a>│    Bash: rm -rf dist/ &amp;&amp; npm run build                   │
+<a id="__codelineno-1-4" name="__codelineno-1-4" href="#__codelineno-1-4"></a>│    [ Recusar ]  [ Aprovar ]  [ Abrir thread ↗ ]          │
+<a id="__codelineno-1-5" name="__codelineno-1-5" href="#__codelineno-1-5"></a>│ 🟡 PERGUNTA                      #477 · login-google     │
+<a id="__codelineno-1-6" name="__codelineno-1-6" href="#__codelineno-1-6"></a>│    "Mantenho o fallback user/pass?"   [ Responder… ] [↗] │
+<a id="__codelineno-1-7" name="__codelineno-1-7" href="#__codelineno-1-7"></a>│ ⏸ RUN TRAVADO                    #501 · pwa-cache        │
+<a id="__codelineno-1-8" name="__codelineno-1-8" href="#__codelineno-1-8"></a>│    worker idle 6 min              [ Retomar ]       [↗]  │
+<a id="__codelineno-1-9" name="__codelineno-1-9" href="#__codelineno-1-9"></a>└──────────────────────────────────────────────────────────┘
+</code></pre></div>
+<p><strong>Inbox × aprovação inline = o MESMO objeto em dois lugares</strong> — e tudo bem, porque a Inbox é
+explicitamente "atalhos para pontos dentro das threads". Para não parecer duplicata:</p>
+<ol>
+<li><strong>Resolver num lugar reflete no outro na hora</strong> (mesmo objeto, mesmo estado): respondeu na Inbox →
+   o card inline da thread vira <code>✓ respondido por você</code>.</li>
+<li><strong>Narrativa diferente:</strong> Inbox = card enxuto fora de contexto (pressa); inline = o mesmo card no
+   meio da conversa (contexto).</li>
+<li><strong>Badge do nav = <code>length(Inbox)</code></strong> — uma única fonte da verdade; zera quando a Inbox zera.</li>
+</ol>
+<p>Pode-se <strong>agir direto da Inbox</strong> (aprovar sem abrir a thread), com "Abrir thread" sempre presente;
+risco ALTO exige abrir a thread (gate extra).</p>
+<h2 id="6-o-rascunho-forja-de-issue-engine-scoped-web-nao-cego">6. O Rascunho — forja de issue (engine-scoped + web, NÃO cego)<a class="headerlink" href="#6-o-rascunho-forja-de-issue-engine-scoped-web-nao-cego" title="Permanent link">&para;</a></h2>
+<blockquote>
+<p><strong>Correção do dono sobre a proposta original:</strong> o refino <strong>não</strong> deve ser "cego". Para uma boa
+conversa sobre o que construir, o agente precisa <strong>ver o projeto todo</strong> e <strong>acessar a internet</strong> —
+é um nível <strong>firme</strong> (tier forte, engine-scoped). Alinha com
+<a href="../../trilha-i-roteamento/">issue-forming engine-scoped</a> + busca web harness-driven.</p>
+</blockquote>
+<p>O Rascunho é onde a ideia vira uma <strong>issue boa</strong> (DoR/DoD) <strong>antes</strong> de existir um run. É conversa,
+mas o resultado é uma <strong>issue</strong> — nunca mexe em código. Por isso vive no fluxo "Nova issue", <strong>não</strong>
+na lista de threads.</p>
+<pre class="mermaid"><code>flowchart LR
+    H["🧑 você"] --&gt;|conversa| R["Rascunho&lt;br/&gt;engine-scoped · tier forte"]
+    R --&gt;|lê| Repo["repositório&lt;br/&gt;(contexto real)"]
+    R --&gt;|busca| Web["internet&lt;br/&gt;(harness-driven)"]
+    R --&gt;|gera| Issue["Issue&lt;br/&gt;DoR / DoD"]
+    Issue -.vira thread ao implementar.-&gt; Frota["Frota"]</code></pre>
+<p><em>Legenda:</em> o Rascunho <strong>lê o repo</strong> (contexto real do projeto, não chat cego) e <strong>pesquisa a web</strong>
+quando o harness decide que precisa · produz uma issue pronta · só então, ao implementar, nasce uma
+<strong>Thread</strong> (§4). A caixa é visualmente distinta (sem avatar de motor-worker) e deixa claro que o
+resultado é uma issue, não código.</p>
+<h2 id="7-co-piloto-gerente-worker-nao-sao-chats-sao-autores">7. Co-piloto × gerente × worker — não são chats, são autores<a class="headerlink" href="#7-co-piloto-gerente-worker-nao-sao-chats-sao-autores" title="Permanent link">&para;</a></h2>
+<p>Não existem três conversas; existem <strong>três autores numa thread</strong> (§4). A distinção é inteiramente de
+atribuição visual + o fato de o <strong>composer só falar com o worker</strong>. O gerente nunca ganha caixa de
+texto própria (o modelo de dados não suporta "conversar com o gerente"); na primeira vez que ele
+aparece, uma linha de <strong>sistema</strong> explica que ele agiu sozinho.</p>
+<h2 id="8-migracao-fatias-menor-risco-primeiro">8. Migração — fatias, menor risco primeiro<a class="headerlink" href="#8-migracao-fatias-menor-risco-primeiro" title="Permanent link">&para;</a></h2>
+<pre class="mermaid"><code>flowchart LR
+    F1["1 · mata overlay Chat"] --&gt; F2["2 · renomeia&lt;br/&gt;Thread / Inbox"]
+    F2 --&gt; F3["3 · autores&lt;br/&gt;cor + selo"]
+    F3 --&gt; F4["4 · unifica&lt;br/&gt;aprovações"]
+    F4 --&gt; F5["5 · honestidade&lt;br/&gt;de persistência"]
+    F5 --&gt; F6["6 · Rascunho&lt;br/&gt;engine-scoped + web"]</code></pre>
+<ol>
+<li><strong>Mata a duplicata de steer</strong> — remove o overlay "Chat com o motor"; steer só no composer da
+   Thread. Maior alívio, risco ~zero, sem backend novo.</li>
+<li><strong>Renomeia</strong> — Timeline→<strong>Thread</strong> (cara principal do run), Feed→Thread histórica (composer some),
+   aba Interações→<strong>Inbox</strong>. Só renome + estado.</li>
+<li><strong>Autores</strong> — cor/avatar/selo worker/gerente/você/sistema + selo "automático".</li>
+<li><strong>Unifica aprovações</strong> — mesmo card inline × Inbox, estado sincronizado.</li>
+<li><strong>Honestidade de persistência</strong> — tool_calls colapsados + rótulos "só o nome é guardado" +
+   placeholder de raciocínio não-persistido.</li>
+<li><strong>Rascunho engine-scoped</strong> — forja de issue que lê o repo + web (§6), isolada no fluxo "Nova
+   issue". (Maior esforço: mexe no backend do refino — por isso por último.)</li>
+</ol>
+<p>Cada fatia reduz confusão sozinha e é entregável sem a seguinte.</p>
+<h2 id="9-riscos-e-mitigacao">9. Riscos e mitigação<a class="headerlink" href="#9-riscos-e-mitigacao" title="Permanent link">&para;</a></h2>
+<table>
+<thead>
+<tr>
+<th>Risco</th>
+<th>Mitigação</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>Achar que <strong>perdeu</strong> raciocínio/args ao reabrir</td>
+<td>placeholder honesto "não persistido" + rodapé</td>
+</tr>
+<tr>
+<td><strong>Clicar "Encerrar" achando que envia</strong></td>
+<td>controles no header (desktop) / atrás de <code>⋯</code> (mobile), longe do composer</td>
+</tr>
+<tr>
+<td><strong>Aprovar sem contexto</strong> da Inbox</td>
+<td>card mostra tool+args + "Abrir thread" sempre; risco ALTO força abrir</td>
+</tr>
+<tr>
+<td><strong>Duplicata</strong> Inbox × inline</td>
+<td>mesmo objeto, estado sincronizado; Inbox enquadrada como "atalhos"</td>
+</tr>
+<tr>
+<td>Achar que <strong>conversa com o gerente</strong></td>
+<td>selo "automático" + linha de sistema + composer "falar com o worker"</td>
+</tr>
+<tr>
+<td>Confundir <strong>Rascunho</strong> com run</td>
+<td>caixa distinta + "lê o repo, não código" + CTA "Transformar em issue"</td>
+</tr>
+<tr>
+<td>SSE cai e o "ao vivo" <strong>mente</strong></td>
+<td>header degrada p/ ⚪ "reconectando…"; nunca 🟢 sem stream confirmado</td>
+</tr>
+</tbody>
+</table>
+<h2 id="10-resumo-executivo">10. Resumo executivo<a class="headerlink" href="#10-resumo-executivo" title="Permanent link">&para;</a></h2>
+<p>Três substantivos: <strong>Thread</strong> (o run inteiro, estilo chat, ações inline), <strong>Inbox</strong> (o que bloqueia
+você, atalhos para dentro das threads) e <strong>Rascunho</strong> (forja de issue <strong>engine-scoped + web</strong>, caixa
+separada). Mata-se o overlay-Chat e o Feed (viram a Thread) e renomeia-se "Interações" → Inbox. No
+chat exibe-se mensagem + steer + nome-de-ferramenta + cards de interação; salva-se exatamente os
+durables; raciocínio e args/resultado <strong>não</strong> persistem — e a UI diz isso na cara. Começa-se matando
+a duplicata de steer: maior alívio pelo menor risco.</p>
+
+
+
+
+
+
+
+
+
+
+
+
+                
+              </article>
+            </div>
+          
+          
+<script>var target=document.getElementById(location.hash.slice(1));target&&target.name&&(target.checked=target.name.startsWith("__tabbed_"))</script>
+        </div>
+        
+          <button type="button" class="md-top md-icon" data-md-component="top" hidden>
+  
+  <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M13 20h-2V8l-5.5 5.5-1.42-1.42L12 4.16l7.92 7.92-1.42 1.42L13 8z"/></svg>
+  Voltar para o topo
+</button>
+        
+      </main>
+      
+        <footer class="md-footer">
+  
+  <div class="md-footer-meta md-typeset">
+    <div class="md-footer-meta__inner md-grid">
+      <div class="md-copyright">
+  
+  
+    Made with
+    <a href="https://squidfunk.github.io/mkdocs-material/" target="_blank" rel="noopener">
+      Material for MkDocs
+    </a>
+  
+</div>
+      
+    </div>
+  </div>
+</footer>
+      
+    </div>
+    <div class="md-dialog" data-md-component="dialog">
+      <div class="md-dialog__inner md-typeset"></div>
+    </div>
+    
+    
+    
+      
+      
+      <script id="__config" type="application/json">{"annotate": null, "base": "../..", "features": ["navigation.sections", "navigation.top", "navigation.tracking", "toc.follow", "search.suggest", "content.code.copy"], "search": "../../assets/javascripts/workers/search.a7633da7.min.js", "tags": null, "translations": {"clipboard.copied": "Copiado para \u00e1rea de transfer\u00eancia", "clipboard.copy": "Copiar para \u00e1rea de transfer\u00eancia", "search.result.more.one": "mais 1 nesta p\u00e1gina", "search.result.more.other": "# mais nesta p\u00e1gina", "search.result.none": "Nenhum documento encontrado", "search.result.one": "1 documento encontrado", "search.result.other": "# documentos encontrados", "search.result.placeholder": "Digite para iniciar a busca", "search.result.term.missing": "Ausente", "select.version": "Selecione a vers\u00e3o"}, "version": null}</script>
+    
+    
+      <script src="../../assets/javascripts/bundle.a5f9d56c.min.js"></script>
+      
+    
+  </body>
+</html>
