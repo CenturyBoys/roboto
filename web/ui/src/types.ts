@@ -10,6 +10,7 @@ export interface Execution {
   attempt: number
   created_at: string
   updated_at: string
+  live?: boolean // sessão interativa viva (co-piloto/resolução) — mostra "ao vivo" em vez de "queued"
 }
 
 export interface Session {
@@ -154,6 +155,24 @@ export interface CreatedSubIssue {
   title: string
 }
 
+// Contas de provedor (multi-provedor, trilha O): forma pública (sem segredo) vinda de redacted().
+export interface ProviderAccountPublic {
+  id: string
+  kind: string
+  label: string
+  base_url: string
+  has_api_key: boolean
+  has_oauth_token: boolean
+  supports_gateway: boolean // capacidade dura (kind + credencial) — pode servir o gateway?
+  supports_engine: boolean // idem — pode servir o motor?
+  // controle do operador (trilha O): bloquear a conta e escolher os papéis que ela aceita.
+  blocked: boolean
+  use_gateway: boolean // operador liberou p/ gateway? (só vale onde supports_gateway)
+  use_engine: boolean // operador liberou p/ motor? (só vale onde supports_engine)
+  enabled_gateway: boolean // = supports_gateway && !blocked && use_gateway → é o que ROTEIA
+  enabled_engine: boolean // = supports_engine && !blocked && use_engine
+}
+
 // switcher de modelo por etapa (trilha I): troca sem restart
 export interface StageModel {
   key: string
@@ -162,6 +181,7 @@ export interface StageModel {
   value: string // override salvo ("" = usa o default)
   effective: string // modelo que vale hoje
   live: boolean // aplica sem restart? (JEV = false)
+  scope: 'gateway' | 'engine' // plano que consome a etapa (assinatura só vale em 'engine')
 }
 
 // Mapa de issues (árvore/DAG): cruza as NOSSAS deps (épico/depende-de) com as NATIVAS do GitHub.
@@ -188,6 +208,8 @@ export interface IssueGraph {
   has_cycle: boolean
   note?: string
   error?: string
+  // driver: autonomia atual + issues com run ATIVO (acende o ▶ driver no épico sendo avançado).
+  driver?: { autonomy: string; active_issues: number[] }
 }
 
 export interface Terminal {
@@ -199,6 +221,7 @@ export interface Health {
   ok: boolean
   mode: 'setup' | 'running'
   engine?: string // ROBOTO_ENGINE; '' = sem motor → runs ficam na fila (#277)
+  autonomy?: string // régua de autonomia atual (careful/normal/free)
 }
 
 export interface SetupStatus {

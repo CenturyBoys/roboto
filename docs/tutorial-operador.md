@@ -20,29 +20,43 @@ docker compose -f poc/compose.poc.yml --env-file poc/.env.poc up --build
 Sobe: Postgres + daemon (cockpit + motor Claude Code via ccr→OpenRouter) + clona o repo-alvo em
 `/work`. O container aplica as migrations sozinho.
 
-- **Cockpit:** <http://localhost:8090> (cole o `CONSOLE_TOKEN` no menu ⚙).
+- **Cockpit:** <http://localhost:8090> (conecte o agente no sidebar — veja abaixo).
 - **Terminal web** (tmux do container): <http://localhost:7681>.
 
-## 3. O cockpit
+## 3. O cockpit — torre de controle
 
-![Cockpit — aba Execuções (cards-resumo destacados)](assets/screens/execucoes.png){ loading=lazy }
+O cockpit é uma **torre de controle**: um **sidebar à esquerda** com a seção **AGENTES** no topo e a
+navegação logo abaixo. Cada "agente" é um **backend Potter** ao qual você se conecta — você pode
+pilotar **vários** do mesmo PWA e alternar entre eles.
 
-*A aba **Execuções** — torre de controle do fleet (screenshot gerado automaticamente da UI real).*
+- **Conectar:** `+ conectar` (no cabeçalho de AGENTES) abre um diálogo com **URL do backend** (vazio
+  = este servidor), **rótulo** e **token** (`CONSOLE_TOKEN`). O cockpit **testa** a conexão antes de
+  salvar; credencial/URL ruim não vira conexão fantasma. *(Login por usuário/senha e Google chega no
+  próximo corte — ele só vai **emitir** esse token.)*
+- **Trocar de agente:** clique no item no sidebar. Um **ponto de saúde** (verde/âmbar/vermelho) mostra
+  cada backend online/setup/offline; a barra amarela à esquerda marca o ativo. A barra de contexto do
+  painel repete **qual agente você está pilotando** (e no celular, o topo também).
+- **Token:** fica no diálogo de conexão; pra trocar o da conexão ativa, use **Configurações** no
+  rodapé do sidebar.
 
-| Aba | O que faz |
+As **views** (abaixo) são sempre as do agente ativo:
+
+| View | O que faz |
 |---|---|
 | **Monitor** | saúde da frota num golpe: ativos / fila / falhas / dead-letters, orçamento do mês e runs por estado (auto-refresh). |
 | **Execuções** | torre de controle: estado de cada run (cards-resumo + filtros). Clique p/ o detalhe (feed ao vivo, diff do PR, custos, risco, chat). |
 | **Issues** | lista as issues do repo-alvo; abre o detalhe pra refinar/implementar. |
 | **Interações** | perguntas do motor que precisam de você (HITL). |
 | **Custos** | tokens e $ por execução/modelo. |
-| **Revisar PR** | revisa qualquer PR aberto; se reprova, aparece **🔧 Corrigir conforme o review**. |
+| **Revisar PR** | **lista os PRs abertos** (clique p/ revisar) ou digite o nº; se reprova, aparece **🔧 Corrigir conforme o review**. |
 
 ## 4. O fluxo principal (issue → PR)
 
 1. **Issues** → escolha uma → **Refinar com o motor** (o Claude lê o repo e propõe a issue
    fundamentada). Acompanhe no feed.
-2. **📝 Aplicar** — grava o corpo refinado na issue (gate humano).
+2. **📝 Aplicar** — grava o corpo refinado na issue. Pela **régua de autonomia**: no `free`/`normal`,
+   um DoR que **passou no gate** aplica **sozinho** (baixo risco, reversível); no `careful` fica como
+   proposta pro seu OK. Alto risco (merge/delete) é **sempre humano** (`ROBOTO_AUTONOMY`).
 3. **▶ Implementar** — só com a issue **pronta (DoR)**. O motor coda, roda os checks e abre um **PR**
    em `develop`. Por dentro ele já **revisa (≠autor)** e **corrige** antes de te entregar.
 4. **Revisar PR** / **Corrigir** — opcional, pra um PR específico.

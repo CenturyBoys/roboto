@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import httpx
 
+from roboto.llm.openai_compat import complete_once
 from roboto.llm.port import ChatMessage, Completion, Tier
 from roboto.llm.routing import DEFAULT_MODELS, build_routing
 from roboto.orchestrator.model import Error
@@ -50,43 +51,25 @@ class OpenRouterGateway:
         self, messages: list[ChatMessage], tier: Tier
     ) -> Result[Completion, Error]:
         chain = self._routing.get(tier) or (DEFAULT_MODELS[tier],)
-        headers = {"Authorization": f"Bearer {self._key}"}
         owns = self._client is None
         client = (
             self._client if self._client is not None else httpx.AsyncClient(timeout=self._timeout)
         )
-        last: Exception | None = None
+        last = ""
         try:
             for model in chain:  # tenta o primário; cai pro fallback do MESMO tier se der erro (I)
-                payload: dict[str, object] = {
-                    "model": model,
-                    "messages": [{"role": m.role, "content": m.content} for m in messages],
-                }
-                # Juiz DETERMINÍSTICO: sem temperatura o OpenRouter amostra e o MESMO diff dá
-                # vereditos diferentes (PoC). temp=0 fixa. Geradores (impl/chat) ficam no default.
-                if tier is Tier.JUDGE:
-                    payload["temperature"] = 0
-                if self._max_tokens:  # cap da reserva upfront (evita 402 em request grande)
-                    payload["max_tokens"] = self._max_tokens
-                try:
-                    resp = await client.post(
-                        f"{self._base}/chat/completions", json=payload, headers=headers
-                    )
-                    resp.raise_for_status()
-                    data = resp.json()
-                except httpx.HTTPError as exc:
-                    last = exc  # tenta o próximo modelo da cadeia
-                    continue
-                text = data["choices"][0]["message"]["content"]
-                usage = data.get("usage", {})
-                return Ok(
-                    Completion(
-                        text=str(text),
-                        model=str(data.get("model", model)),
-                        tokens_in=int(usage.get("prompt_tokens", 0)),
-                        tokens_out=int(usage.get("completion_tokens", 0)),
-                    )
+                result = await complete_once(
+                    client,
+                    base_url=self._base,
+                    api_key=self._key,
+                    model=model,
+                    messages=messages,
+                    tier=tier,
+                    max_tokens=self._max_tokens,
                 )
+                if isinstance(result, Ok):
+                    return result
+                last = result.error.message
         finally:
             if owns:
                 await client.aclose()

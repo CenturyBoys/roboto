@@ -13,10 +13,13 @@ tipo evita acoplar à forma exata das classes do SDK.
 from __future__ import annotations
 
 import asyncio
+import os
 from collections.abc import AsyncIterator
 from typing import TYPE_CHECKING
 
+from roboto.engines.auth import resolve_engine_auth
 from roboto.engines.port import EngineEvent, EngineEventKind, RunSpec
+from roboto.llm.providers import ProviderAccount
 from roboto.orchestrator.model import Engine, Error
 from roboto.result import Ok, Result
 
@@ -34,6 +37,19 @@ def _is_max_turns(subtype: str, result: str) -> bool:
 def _over_token_budget(tokens_in: int, tokens_out: int, budget: int) -> bool:
     """Estourou o budget de tokens do run? (#242 Fatia 2) — budget<=0 desliga. Pura/testável."""
     return budget > 0 and (tokens_in + tokens_out) > budget
+
+
+def _bash_timeout_env() -> dict[str, str]:
+    """Env que CAPA o tempo de cada Bash tool-call do CLI (anti-stall, determinístico).
+
+    O Claude Code respeita BASH_DEFAULT_TIMEOUT_MS (teto padrão por comando) e BASH_MAX_TIMEOUT_MS
+    (teto máximo que o modelo pode pedir). Mantemos os dois ABAIXO do watchdog de inatividade
+    (ROBOTO_ENGINE_IDLE_TIMEOUT, default 300s): assim o CLI mata um comando pendurado e devolve o
+    erro ao modelo (que se adapta) ANTES do idle-timeout abortar o turno e deixar um subprocesso
+    órfão. Configurável; lido em call-time (vale a troca ao vivo)."""
+    default_ms = os.environ.get("ROBOTO_BASH_DEFAULT_TIMEOUT_MS", "120000") or "120000"
+    max_ms = os.environ.get("ROBOTO_BASH_MAX_TIMEOUT_MS", "240000") or "240000"
+    return {"BASH_DEFAULT_TIMEOUT_MS": default_ms, "BASH_MAX_TIMEOUT_MS": max_ms}
 
 
 class ClaudeCodeEngine:
@@ -67,8 +83,13 @@ class ClaudeCodeEngine:
         # e cada ação que pede permissão passa por este callback (gate humano via SessionHub) ANTES
         # de executar. None = sem gate por ação (comportamento antigo: acceptEdits/bypass).
         approval: ApprovalCallback | None = None,
+        # contas de provedor de MOTOR (trilha O): um id de modelo "conta,modelo" cujo prefixo bate
+        # com uma conta Anthropic (assinatura/API direta) faz o run sair do ccr e autenticar com a
+        # credencial da conta (env por-chamada). Vazio = comportamento legado (ccr/env herdado).
+        accounts: dict[str, ProviderAccount] | None = None,
     ) -> None:
         self._model = model
+        self._accounts: dict[str, ProviderAccount] = accounts or {}
         self._permission_mode = permission_mode
         self._allowed_tools = allowed_tools or []
         self._disallowed_tools = disallowed_tools or []
@@ -83,6 +104,15 @@ class ClaudeCodeEngine:
         self._interrupt = asyncio.Event()
         self._spec: RunSpec | None = None
         self._session_id = ""
+        # endpoint do ccr em var PRÓPRIA (ROBOTO_CCR_*, setada pelo entrypoint) — o env herdado fica
+        # LIMPO de ANTHROPIC_BASE_URL (senão TODO run ia pro ccr, inclusive assinatura). Injetamos o
+        # ccr POR-RUN só no caminho legado/OpenRouter; a assinatura usa OAuth sem base_url.
+        self._ccr_base_url = os.environ.get("ROBOTO_CCR_BASE_URL", "")
+        self._ccr_auth_token = os.environ.get("ROBOTO_CCR_AUTH_TOKEN", "")
+        # tokens acumulados do run atual, EXPOSTOS p/ o ciclo ler mesmo quando o events() estoura
+        # por stall (sem FINISHED) — senão o custo da falha some do llm_call (anti-burn, custo).
+        self._tokens_in = 0
+        self._tokens_out = 0
 
     def set_approval(self, approval: ApprovalCallback | None) -> None:
         """Liga/desliga o gate por ação neste motor (#271). Com ele, `events()` roda em
@@ -94,6 +124,37 @@ class ClaudeCodeEngine:
         diante (o modelo por-run do spec ainda tem precedência). Vazio = default do ccr."""
         self._model = model
 
+    def set_accounts(self, accounts: dict[str, ProviderAccount]) -> None:
+        """Troca o registro de contas de motor EM MEMÓRIA (ao salvar/logar conta pela UI)."""
+        self._accounts = dict(accounts)
+
+    def _resolve_auth(self, model_ref: str) -> tuple[str | None, dict[str, str]]:
+        """Modelo efetivo + env por-chamada para autenticar o run (puro, testável sem SDK).
+
+        O ambiente herdado é LIMPO (o entrypoint não exporta mais ANTHROPIC_BASE_URL global — isso
+        sequestrava TODO run pro ccr). Então setamos o endpoint POR-RUN:
+        - caminho legado/OpenRouter (sem conta de motor) → aponta p/ o ccr (ANTHROPIC_BASE_URL +
+          ANTHROPIC_AUTH_TOKEN das vars ROBOTO_CCR_*);
+        - conta Anthropic (assinatura/API direta) → OAuth/API key, SEM base_url (vai p/ anthropic).
+
+        Devolve SEMPRE um dict (nunca None): o claude-agent-sdk ≥0.2.189 faz `{**options.env}` ao
+        montar o subprocesso — `env=None` estoura `'NoneType' object is not a mapping`."""
+        auth = resolve_engine_auth(model_ref, self._accounts)
+        if not auth.env_set and not auth.env_unset:
+            # legado/OpenRouter: aponta explicitamente pro ccr (env herdado não tem mais o base_url)
+            ccr: dict[str, str] = {}
+            if self._ccr_base_url:
+                ccr["ANTHROPIC_BASE_URL"] = self._ccr_base_url
+                ccr["ANTHROPIC_AUTH_TOKEN"] = self._ccr_auth_token
+            return (auth.model or None), ccr
+        # conta de motor: só a credencial da conta. NÃO emite ANTHROPIC_BASE_URL (herdado já limpo)
+        # — nada de string vazia que o CLI não trata como ausente. Unsets só p/ chaves tóxicas.
+        env: dict[str, str] = dict(auth.env_set)
+        for key in auth.env_unset:
+            if key != "ANTHROPIC_BASE_URL":  # base_url não está no env limpo; "" confundiria o CLI
+                env[key] = ""
+        return (auth.model or None), env
+
     @property
     def engine(self) -> Engine:
         return Engine.CLAUDE_CODE
@@ -101,6 +162,14 @@ class ClaudeCodeEngine:
     @property
     def session_id(self) -> str:
         return self._session_id
+
+    @property
+    def tokens_in(self) -> int:
+        return self._tokens_in
+
+    @property
+    def tokens_out(self) -> int:
+        return self._tokens_out
 
     @property
     def interrupt_requested(self) -> bool:
@@ -123,10 +192,20 @@ class ClaudeCodeEngine:
         can_use_tool = self._build_can_use_tool()
         permission_mode = "default" if self._approval is not None else self._permission_mode
 
+        # auth por-run (trilha O): o modelo por-run do spec tem precedência sobre o fixo; o prefixo
+        # pode apontar p/ uma conta Anthropic (assinatura/API direta) → bypass do ccr via env.
+        engine_model, engine_env = self._resolve_auth((self._spec.model or self._model) or "")
+        # guard-rail determinístico de STALL: o CLI respeita BASH_*_TIMEOUT_MS; com o teto ABAIXO do
+        # watchdog de inatividade, um Bash que pendura (dev server / `watch` / espera stdin) é morto
+        # pelo próprio CLI e o controle volta ao modelo — ANTES do idle-timeout matar o turno e
+        # vazar o subprocesso. Prevenir > remediar (não gastar o gerente num processo travado à toa)
+        engine_env = {**_bash_timeout_env(), **engine_env}  # auth vence em conflito (não há)
+
         resume_id = self._spec.resume_session_id or None
         prompt = self._spec.prompt
         resumes_left = self._max_resumes
         tin_acc = tout_acc = 0  # tokens acumulam entre os segmentos (resume)
+        self._tokens_in = self._tokens_out = 0  # espelho exposto (lido pelo ciclo mesmo em stall)
         tool_count = 0  # cap de flailing (#242/#96): total de tool-calls do run; corta MID-STREAM
         while True:
             options = ClaudeAgentOptions(
@@ -137,8 +216,13 @@ class ClaudeCodeEngine:
                 disallowed_tools=self._disallowed_tools,  # least privilege por task (H)
                 resume=resume_id,
                 # modelo por-run (spec.model) tem precedência sobre o fixo do construtor: deixa o
-                # right-sizing escolher o tier (forte/barato) por tarefa (ver app/tiering.py).
-                model=(self._spec.model or self._model) or None,
+                # right-sizing escolher o tier por tarefa (ver app/tiering.py). engine_model já veio
+                # "pelado" quando a conta faz bypass do ccr (ver _resolve_auth).
+                model=engine_model,
+                # env por-chamada (trilha O): auth de assinatura/API direta sem mutar o processo;
+                # `{}` = ambiente herdado (ccr), caminho legado (nunca None — o SDK ≥0.2.189 faz
+                # `{**env}` e estoura em None).
+                env=engine_env,
                 mcp_servers=self._mcp_servers,  # code-intel (navegação semântica, F)
                 max_turns=self._max_turns or None,
                 max_thinking_tokens=self._max_thinking_tokens or None,  # liga reasoning (gpt-oss)
@@ -181,6 +265,7 @@ class ClaudeCodeEngine:
                     usage = getattr(message, "usage", {}) or {}
                     tin_acc += int(usage.get("input_tokens", 0) or 0)
                     tout_acc += int(usage.get("output_tokens", 0) or 0)
+                    self._tokens_in, self._tokens_out = tin_acc, tout_acc  # espelha p/ o ciclo
                     subtype = str(getattr(message, "subtype", "success"))
                     result_text = str(getattr(message, "result", "") or "")
                     over_budget = _over_token_budget(tin_acc, tout_acc, self._token_budget)

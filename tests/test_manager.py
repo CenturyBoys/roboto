@@ -3,10 +3,12 @@
 from __future__ import annotations
 
 from collections.abc import AsyncIterator
+from datetime import UTC, datetime
 
-from roboto.app.manager import manager_prompt, run_manager
+from roboto.app.manager import manager_prompt, manager_takeover_prompt, run_manager
+from roboto.app.pr_cycle import manager_rescue_to_pr
 from roboto.engines.port import EngineEvent, EngineEventKind, RunSpec
-from roboto.orchestrator.model import Engine, Error
+from roboto.orchestrator.model import Engine, Error, Run, RunState
 from roboto.result import Err, Ok, Result
 
 
@@ -17,6 +19,15 @@ def test_manager_prompt_tem_mandato_de_supervisor() -> None:
     assert "error TS2322" in p  # inclui a saída vermelha
     assert "human DECISION" in p  # só escala pro humano se precisar de DECISÃO humana
     assert "Do NOT weaken" in p  # não pode gutar teste pra passar
+
+
+def test_manager_takeover_prompt_pede_implementar_e_nao_bloquear() -> None:
+    p = manager_takeover_prompt("feat: bracket", "corpo", "TimeoutError")
+    assert "TAKEOVER" in p or "taking over" in p
+    assert "feat: bracket" in p and "corpo" in p  # a spec da task
+    assert "TimeoutError" in p  # contexto da falha do worker
+    assert "do NOT start servers" in p or "block" in p  # anti-stall (não subir server que trava)
+    assert "Do NOT commit" in p  # o harness commita
 
 
 class _FakeMgr:
@@ -56,3 +67,112 @@ async def test_run_manager_false_se_motor_nao_inicia() -> None:
         prompt="resolva",
     )
     assert ok is False
+
+
+# --- escada worker→gerente→humano na FALHA de implementação (manager_rescue_to_pr) ---------------
+
+def _run(rid: int = 7) -> Run:
+    t = datetime(2026, 1, 1, tzinfo=UTC)
+    return Run(
+        id=rid, tenant="acme", repo="acme/app", issue_id="288", agent="impl",
+        state=RunState.RUNNING, attempt=1, idempotency_key="k", created_at=t, updated_at=t,
+    )
+
+
+class _PR:
+    def __init__(self, number: int) -> None:
+        self.number = number
+
+
+class _FakeGH:
+    def __init__(self, open_existing: int | None = None) -> None:
+        self.opened: list[dict] = []
+        self._existing = open_existing
+
+    async def get_issue(self, repo: str, n: int):  # type: ignore[no-untyped-def]
+        return Ok(("feat: bracket", "corpo da issue"))
+
+    async def find_open_pr(self, repo: str, branch: str):  # type: ignore[no-untyped-def]
+        return Ok(self._existing)
+
+    async def open_pr(self, repo: str, *, title: str, body: str, head: str, base: str):  # type: ignore[no-untyped-def]
+        self.opened.append({"title": title, "head": head, "base": base, "body": body})
+        return Ok(_PR(123))
+
+
+class _FakeGit:
+    def __init__(self, changed: list[str]) -> None:
+        self._changed = changed
+        self.pushed: list[str] = []
+        self.commits: list[str] = []
+
+    async def commit_all(self, message: str) -> None:
+        self.commits.append(message)
+
+    async def changed_files(self, base: str) -> list[str]:
+        return self._changed
+
+    async def strip_coauthors(self, base: str) -> None:
+        self.stripped = True
+
+    async def push(self, name: str) -> None:
+        self.pushed.append(name)
+
+
+class _FakeStore:
+    def __init__(self) -> None:
+        self.events: list[str] = []
+        self.effects: list[str] = []
+
+    async def append_session_event(self, tenant, run_id, kind, now, *, text="", session_id=None):  # type: ignore[no-untyped-def]
+        self.events.append(text)
+
+    async def enqueue_effect(self, tenant, run_id, etype, payload, key, now):  # type: ignore[no-untyped-def]
+        self.effects.append(key)
+
+
+async def test_rescue_abre_pr_quando_gerente_produz_mudanca(monkeypatch) -> None:  # type: ignore[no-untyped-def]
+    monkeypatch.setattr("roboto.app.pr_cycle.autoformat", lambda _w: _noop())
+    gh, git, store = _FakeGH(), _FakeGit(changed=["src/x.ts"]), _FakeStore()
+    ok = await manager_rescue_to_pr(
+        lambda: _FakeMgr(), github=gh, git=git, store=store, run=_run(),  # type: ignore[arg-type]
+        workdir="/w", base="develop", failure="TimeoutError",
+        now=datetime(2026, 1, 1, tzinfo=UTC),
+    )
+    assert ok is True
+    assert git.pushed == ["roboto/run-7"]  # empurrou a branch do run
+    assert git.stripped is True  # garantiu 'sem co-autor' ANTES do push
+    assert gh.opened and gh.opened[0]["base"] == "develop"  # abriu o PR na base certa
+    _body = gh.opened[0]["body"]
+    assert "Fecha #288" in _body and "Arquivos alterados" in _body  # corpo RICO, não stub
+    assert any("abriu o PR #123" in e for e in store.events)
+
+
+async def test_rescue_escala_humano_sem_mudanca(monkeypatch) -> None:  # type: ignore[no-untyped-def]
+    monkeypatch.setattr("roboto.app.pr_cycle.autoformat", lambda _w: _noop())
+    gh, git, store = _FakeGH(), _FakeGit(changed=[]), _FakeStore()  # gerente não mudou nada
+    ok = await manager_rescue_to_pr(
+        lambda: _FakeMgr(), github=gh, git=git, store=store, run=_run(),  # type: ignore[arg-type]
+        workdir="/w", base="develop", failure="engine FAILED",
+        now=datetime(2026, 1, 1, tzinfo=UTC),
+    )
+    assert ok is False
+    assert git.pushed == []  # NÃO empurra PR vazio
+    assert not gh.opened
+    assert any("precisa de humano" in e for e in store.events)
+
+
+async def test_rescue_reaproveita_pr_aberto(monkeypatch) -> None:  # type: ignore[no-untyped-def]
+    monkeypatch.setattr("roboto.app.pr_cycle.autoformat", lambda _w: _noop())
+    gh, git, store = _FakeGH(open_existing=99), _FakeGit(changed=["a.py"]), _FakeStore()
+    ok = await manager_rescue_to_pr(
+        lambda: _FakeMgr(), github=gh, git=git, store=store, run=_run(),  # type: ignore[arg-type]
+        workdir="/w", base="main", failure="x", now=datetime(2026, 1, 1, tzinfo=UTC),
+    )
+    assert ok is True
+    assert not gh.opened  # reaproveitou o PR #99 existente (não abriu outro)
+    assert any("PR #99" in e for e in store.events)
+
+
+async def _noop() -> None:
+    return None

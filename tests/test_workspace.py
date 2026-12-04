@@ -1,0 +1,156 @@
+"""Provisionamento do /work (clone dos repos-alvo) — partes puras, sem git/rede."""
+
+from __future__ import annotations
+
+import os
+import shutil
+import subprocess
+
+import pytest
+
+from roboto.app.workspace import (
+    _node_install_cmd,
+    _redact,
+    clone_url,
+    ensure_repo_cloned,
+    ensure_run_worktree,
+    remove_run_worktree,
+    run_worktree_path,
+)
+from roboto.result import Ok
+
+
+def test_clone_url_embute_token_x_access() -> None:
+    url = clone_url("arenavalendo/main", "ghp_SEGREDO")
+    assert url == "https://x-access-token:ghp_SEGREDO@github.com/arenavalendo/main.git"
+
+
+def test_redact_remove_o_token() -> None:
+    raw = "fatal: unable to access 'https://x-access-token:ghp_SEGREDO@github.com/...'"
+    out = _redact(raw, "ghp_SEGREDO")
+    assert "ghp_SEGREDO" not in out
+    assert "***" in out
+
+
+async def test_ja_clonado_e_noop(tmp_path: object) -> None:
+    # cria <root>/owner/repo/.git → ensure deve devolver Ok sem clonar (idempotente)
+    root = str(tmp_path)
+    dest = os.path.join(root, "owner", "repo", ".git")
+    os.makedirs(dest)
+    res = await ensure_repo_cloned("owner/repo", token="t", workdir_root=root)
+    assert isinstance(res, Ok)
+    assert res.value.endswith("owner/repo")
+
+
+async def test_sem_token_falha_claro(tmp_path: object) -> None:
+    res = await ensure_repo_cloned("owner/repo", token="", workdir_root=str(tmp_path))
+    assert not isinstance(res, Ok)
+    assert "GITHUB_API_TOKEN" in res.error.message
+
+
+# --- worktree isolado por-run (anti-contenção) — integração com git real -------------------------
+
+def test_node_install_cmd_por_lockfile(tmp_path: object) -> None:
+    # o install do worktree é escolhido pelo lockfile presente (pnpm > npm > yarn); vazio = sem deps
+    root = str(tmp_path)
+    assert _node_install_cmd(root) == ()  # sem lockfile → nada a instalar
+    open(os.path.join(root, "pnpm-lock.yaml"), "w").close()
+    assert _node_install_cmd(root) == ("pnpm", "install", "--frozen-lockfile", "--prefer-offline")
+
+
+def test_node_install_cmd_npm_e_yarn(tmp_path: object) -> None:
+    import os as _os
+
+    npm = str(tmp_path / "npm")
+    yarn = str(tmp_path / "yarn")
+    _os.makedirs(npm)
+    _os.makedirs(yarn)
+    open(os.path.join(npm, "package-lock.json"), "w").close()
+    open(os.path.join(yarn, "yarn.lock"), "w").close()
+    assert _node_install_cmd(npm) == ("npm", "ci", "--prefer-offline", "--no-audit")
+    assert _node_install_cmd(yarn) == ("yarn", "install", "--frozen-lockfile")
+
+
+def test_run_worktree_path_fora_do_clone_principal() -> None:
+    p = run_worktree_path("owner/repo", 7, workdir_root="/work")
+    assert p == "/work/.worktrees/owner/repo/run-7"
+    # NÃO é subdir do clone principal /work/owner/repo (senão colidiria com ele)
+    assert not p.startswith("/work/owner/repo/")
+
+
+def _git(cwd: str, *args: str) -> None:
+    subprocess.run(["git", "-C", cwd, *args], check=True, capture_output=True)
+
+
+def _current_branch(cwd: str) -> str:
+    out = subprocess.run(
+        ["git", "-C", cwd, "branch", "--show-current"], capture_output=True, text=True
+    )
+    return out.stdout.strip()
+
+
+def _write(path: str, content: str) -> None:
+    with open(path, "w") as f:
+        f.write(content)
+
+
+def _exists(path: str) -> bool:
+    return os.path.exists(path)
+
+
+def _isdir(path: str) -> bool:
+    return os.path.isdir(path)
+
+
+def _mk_remote_and_clone(root: str, repo: str) -> str:
+    """Cria um 'remote' bare local com um commit em `main` e clona em {root}/{repo} (origin → bare).
+    Devolve o path do clone principal. Evita rede/GitHub — exercita o worktree de verdade."""
+    bare = os.path.join(root, "remote.git")
+    seed = os.path.join(root, "seed")
+    subprocess.run(["git", "init", "--bare", "-b", "main", bare], check=True, capture_output=True)
+    os.makedirs(seed)
+    _git(seed, "init", "-b", "main")
+    _git(seed, "config", "user.email", "t@t")
+    _git(seed, "config", "user.name", "t")
+    with open(os.path.join(seed, "README.md"), "w") as f:
+        f.write("hello\n")
+    _git(seed, "add", "-A")
+    _git(seed, "commit", "-m", "init")
+    _git(seed, "remote", "add", "origin", bare)
+    _git(seed, "push", "origin", "main")
+    main = os.path.join(root, repo)
+    os.makedirs(os.path.dirname(main))
+    subprocess.run(["git", "clone", bare, main], check=True, capture_output=True)
+    return main
+
+
+@pytest.mark.skipif(shutil.which("git") is None, reason="git ausente")
+async def test_worktrees_isolam_runs_concorrentes(tmp_path: object) -> None:
+    root = str(tmp_path)
+    repo = "owner/app"
+    _mk_remote_and_clone(root, repo)
+    # dois runs → dois worktrees SEPARADOS, cada um na sua branch roboto/run-N
+    wt1 = await ensure_run_worktree(repo, 1, base="main", token="", workdir_root=root)
+    wt2 = await ensure_run_worktree(repo, 2, base="main", token="", workdir_root=root)
+    assert isinstance(wt1, Ok) and isinstance(wt2, Ok)
+    assert wt1.value != wt2.value  # diretórios distintos → sem contenção
+    assert _exists(os.path.join(wt1.value, "README.md"))  # árvore da base materializada
+    assert _current_branch(wt1.value) == "roboto/run-1"
+    # editar no wt1 NÃO aparece no wt2 (isolamento real da árvore de trabalho)
+    _write(os.path.join(wt1.value, "novo.txt"), "x")
+    assert not _exists(os.path.join(wt2.value, "novo.txt"))
+    # remove limpa o diretório + metadados
+    await remove_run_worktree(repo, 1, workdir_root=root)
+    assert not _isdir(wt1.value)
+
+
+@pytest.mark.skipif(shutil.which("git") is None, reason="git ausente")
+async def test_ensure_worktree_idempotente_mesmo_id(tmp_path: object) -> None:
+    root = str(tmp_path)
+    repo = "owner/app"
+    _mk_remote_and_clone(root, repo)
+    wt_a = await ensure_run_worktree(repo, 5, base="main", token="", workdir_root=root)
+    # recriar o MESMO id não explode (remove o velho antes) — cobre retry do run
+    wt_b = await ensure_run_worktree(repo, 5, base="main", token="", workdir_root=root)
+    assert isinstance(wt_a, Ok) and isinstance(wt_b, Ok)
+    assert wt_a.value == wt_b.value and _isdir(wt_b.value)

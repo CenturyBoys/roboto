@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react'
-import { getToken } from '@/lib/api'
+import { getActiveConnection } from '@/lib/connections'
 import type { FeedEvent } from '@/types'
 
 // Feed ao vivo (Fatia 2): consome o SSE `/executions/:id/events` via fetch (EventSource não manda
@@ -12,8 +12,9 @@ export function useEventStream(executionId: number): FeedEvent[] {
     setEvents([])
     void (async () => {
       try {
-        const res = await fetch(`/executions/${executionId}/events`, {
-          headers: { Authorization: `Bearer ${getToken()}` },
+        const conn = getActiveConnection()
+        const res = await fetch(`${conn.url}/executions/${executionId}/events`, {
+          headers: { Authorization: `Bearer ${conn.token}` },
           signal: ctrl.signal,
         })
         if (!res.body) return

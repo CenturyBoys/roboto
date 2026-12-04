@@ -59,6 +59,13 @@ def _row_to_fact(row: Any) -> MemoryFact:
     )
 
 
+def bound_fts_query(query: str, max_terms: int = 50) -> str:
+    """Corta a query de busca full-text a `max_terms` palavras. Uma issue longa (título+corpo) vira
+    um `tsquery` com termos demais e o Postgres recusa ("tsquery is too complex") — travava TODO
+    impl no `recall` da memória. Os primeiros termos bastam p/ relevância. Pura/testável."""
+    return " ".join(query.split()[:max_terms])
+
+
 def _row_to_session_event(row: Any) -> SessionEvent:
     return SessionEvent(
         id=row["id"], tenant=row["tenant"], execution_id=row["execution_id"],
@@ -723,12 +730,13 @@ class PostgresStore:
             return _row_to_fact(row)
 
     async def recall(self, tenant: str, query: str, limit: int) -> list[MemoryFact]:
+        bounded = bound_fts_query(query)  # corta termos (issue longa → "tsquery is too complex")
         async with self._pool.acquire() as conn:
             rows = await conn.fetch(
                 "SELECT id,tenant,kind,ref,text,created_at FROM memory_fact "
                 "WHERE tenant = $1 AND fts @@ websearch_to_tsquery('portuguese', $2) "
                 "ORDER BY ts_rank(fts, websearch_to_tsquery('portuguese', $2)) DESC LIMIT $3",
-                tenant, query, limit,
+                tenant, bounded, limit,
             )
             return [_row_to_fact(r) for r in rows]
 
@@ -834,6 +842,14 @@ class PostgresStore:
                 execution_id, after_id, limit,
             )
             return [_row_to_session_event(r) for r in rows]
+
+    async def last_session_event_at(self, execution_id: int) -> datetime | None:
+        async with self._pool.acquire() as conn:
+            row = await conn.fetchrow(
+                "SELECT MAX(at) AS last FROM session_event WHERE execution_id = $1",
+                execution_id,
+            )
+            return row["last"] if row else None
 
     async def tool_counts_for_execution(self, execution_id: int) -> dict[str, int]:
         async with self._pool.acquire() as conn:

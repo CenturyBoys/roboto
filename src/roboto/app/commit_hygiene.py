@@ -79,7 +79,15 @@ def install_repo_hook(repo_dir: str) -> str:
     elif os.path.isdir(os.path.join(repo_dir, ".githooks")):
         hooks_dir = os.path.join(repo_dir, ".githooks")
     else:
-        hooks_dir = os.path.join(repo_dir, ".git", "hooks")
+        # default do git: NÃO hardcodar `.git/hooks` — num WORKTREE o `.git` é um ARQUIVO (gitlink)
+        # e o hooks dir real é `.git/worktrees/<nome>/hooks`. `rev-parse --git-path hooks` resolve
+        # certo nos dois casos.
+        gp = subprocess.run(  # noqa: S603,S607 — comando fixo
+            ["git", "-C", repo_dir, "rev-parse", "--git-path", "hooks"],
+            capture_output=True, text=True,
+        )
+        rel_hooks = gp.stdout.strip() or ".git/hooks"
+        hooks_dir = rel_hooks if os.path.isabs(rel_hooks) else os.path.join(repo_dir, rel_hooks)
     os.makedirs(hooks_dir, exist_ok=True)
     target = os.path.join(hooks_dir, "commit-msg")
     chain = ""

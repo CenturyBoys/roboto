@@ -779,6 +779,41 @@ class GithubAppClient:
             if owns:
                 await client.aclose()
 
+    async def list_open_prs_titled(
+        self, repo: str
+    ) -> Result[list[tuple[int, str, str]], Error]:
+        """(número, título, autor) dos PRs abertos — alimenta a lista de 'Revisar PR' no cockpit
+        (escolher em vez de digitar o número). Mesmo endpoint, só muda o que extrai do payload."""
+        owns = self._client is None
+        client = (
+            self._client if self._client is not None else httpx.AsyncClient(timeout=self._timeout)
+        )
+        try:
+            token = await self._installation_token(client)
+            resp = await client.get(
+                f"{self._api}/repos/{repo}/pulls",
+                headers={
+                    "Authorization": f"Bearer {token}",
+                    "Accept": "application/vnd.github+json",
+                },
+                params={"state": "open", "per_page": "50"},
+            )
+            resp.raise_for_status()
+            out = [
+                (
+                    int(p["number"]),
+                    str(p.get("title") or ""),
+                    str((p.get("user") or {}).get("login", "")),
+                )
+                for p in resp.json()
+            ]
+            return Ok(out)
+        except httpx.HTTPError as exc:
+            return Err(Error("github", f"list_open_prs_titled {repo}: {exc}"))
+        finally:
+            if owns:
+                await client.aclose()
+
     async def set_issue_state_label(
         self, repo: str, number: int, label: str
     ) -> Result[None, Error]:
@@ -797,7 +832,12 @@ class GithubAppClient:
             )
             got.raise_for_status()
             current = [str(x["name"]) for x in got.json()]
-            keep = [n for n in current if not n.startswith("status:")]
+            # PRESERVA o bloqueio (humano/refino): o projetor gerencia os status derivados de run,
+            # mas NÃO tira `status:blocked`/`blocked` (quem tira é o humano ou o graph-doctor quando
+            # as deps fecham). Senão um run em WAITING sobrescreveria o bloqueio legítimo e a issue
+            # seria implementada mesmo bloqueada.
+            _preserve = ("status:blocked", "blocked")
+            keep = [n for n in current if not n.startswith("status:") or n in _preserve]
             if current == keep + [label]:
                 return Ok(None)  # já está certo — não bate na API à toa
             resp = await client.put(
@@ -809,6 +849,60 @@ class GithubAppClient:
             return Ok(None)
         except httpx.HTTPError as exc:
             return Err(Error("github", f"set_issue_state_label {repo}#{number}: {exc}"))
+        finally:
+            if owns:
+                await client.aclose()
+
+    async def add_label(self, repo: str, number: int, label: str) -> Result[None, Error]:
+        """ADICIONA uma label à issue (POST — não mexe nas demais, ao contrário do
+        ``set_issue_state_label`` que troca os `status:*`). Usado p/ MARCAR a issue canônica de
+        needs-human (ex.: 'needs-human:device'), ponto de convergência do dedup. GitHub cria a label
+        se não existir; re-adicionar é idempotente (não duplica)."""
+        owns = self._client is None
+        client = (
+            self._client if self._client is not None else httpx.AsyncClient(timeout=self._timeout)
+        )
+        try:
+            token = await self._installation_token(client)
+            resp = await client.post(
+                f"{self._api}/repos/{repo}/issues/{number}/labels",
+                headers={
+                    "Authorization": f"Bearer {token}",
+                    "Accept": "application/vnd.github+json",
+                },
+                json={"labels": [label]},
+            )
+            resp.raise_for_status()
+            return Ok(None)
+        except httpx.HTTPError as exc:
+            return Err(Error("github", f"add_label {repo}#{number}: {exc}"))
+        finally:
+            if owns:
+                await client.aclose()
+
+    async def remove_label(self, repo: str, number: int, label: str) -> Result[None, Error]:
+        """Remove UMA label da issue (DELETE). O médico do grafo usa p/ tirar o `status:blocked`
+        velho. Label ausente (404) = sucesso (idempotente — não havia o que remover)."""
+        owns = self._client is None
+        client = (
+            self._client if self._client is not None else httpx.AsyncClient(timeout=self._timeout)
+        )
+        hdr = {"Accept": "application/vnd.github+json"}
+        try:
+            token = await self._installation_token(client)
+            hdr["Authorization"] = f"Bearer {token}"
+            from urllib.parse import quote
+
+            resp = await client.delete(
+                f"{self._api}/repos/{repo}/issues/{number}/labels/{quote(label, safe='')}",
+                headers=hdr,
+            )
+            if resp.status_code == 404:
+                return Ok(None)  # a label já não estava lá
+            resp.raise_for_status()
+            return Ok(None)
+        except httpx.HTTPError as exc:
+            return Err(Error("github", f"remove_label {repo}#{number} {label}: {exc}"))
         finally:
             if owns:
                 await client.aclose()
@@ -832,6 +926,32 @@ class GithubAppClient:
             return Ok(bool(resp.json().get("merged")))
         except httpx.HTTPError as exc:
             return Err(Error("github", f"pr_merged {repo} #{number}: {exc}"))
+        finally:
+            if owns:
+                await client.aclose()
+
+    async def merge_pr(self, repo: str, number: int) -> Result[bool, Error]:
+        """Mergeia o PR (PUT .../merge, SQUASH p/ histórico limpo). Usado SÓ pelo auto-merge
+        (toggle ROBOTO_AUTO_MERGE), quando a review aprovou + CI verde. Co-autor já tirado no push.
+        True = mergeado; Err se o GitHub recusar (ex.: conflito, branch protegida)."""
+        owns = self._client is None
+        client = (
+            self._client if self._client is not None else httpx.AsyncClient(timeout=self._timeout)
+        )
+        try:
+            token = await self._installation_token(client)
+            resp = await client.put(
+                f"{self._api}/repos/{repo}/pulls/{number}/merge",
+                headers={
+                    "Authorization": f"Bearer {token}",
+                    "Accept": "application/vnd.github+json",
+                },
+                json={"merge_method": "squash"},
+            )
+            resp.raise_for_status()
+            return Ok(bool(resp.json().get("merged")))
+        except httpx.HTTPError as exc:
+            return Err(Error("github", f"merge_pr {repo} #{number}: {exc}"))
         finally:
             if owns:
                 await client.aclose()

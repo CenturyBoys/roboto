@@ -25,6 +25,8 @@ _SCENARIO = re.compile(
 )
 # menção explícita a destrinchar
 _BREAKDOWN_HINT = re.compile(r"breakdown|sub-?issue|sub-?tarefa|destrinch", re.IGNORECASE)
+# marcador de FILHA de épico ("Parte do épico #N"): quem o tem é SUB-issue, não épico.
+_CHILD_OF_EPIC = re.compile(r"parte do [eé]pico\s*#\d+", re.IGNORECASE)
 
 _CHECKBOX_THRESHOLD = 8  # muitos critérios = provável amplitude de épico
 
@@ -38,6 +40,11 @@ def is_epic(title: str, body: str) -> bool:
     if _EPIC_WORD.search(title or ""):
         return True
     body = body or ""
+    # FILHA de um épico não é épico (sem duplo nível): o esqueleto do breakdown cita "Parte do épico
+    # #N" E "Esqueleto do breakdown", disparando `_EPIC_WORD`+`_BREAKDOWN_HINT` e se auto-marcando
+    # como épico. Quem declara um épico-pai é sub-issue, ponto final.
+    if _CHILD_OF_EPIC.search(body):
+        return False
     sinais = 0
     if _EPIC_WORD.search(body):
         sinais += 1

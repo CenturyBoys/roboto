@@ -1,11 +1,11 @@
 import { useCallback, useEffect, useState } from 'react'
 import { answerInteraction, listInteractions } from '@/lib/api'
 import type { Interaction } from '@/types'
-import { Button } from './ui/button'
-import { Card } from './ui/card'
+import { ApprovalCard } from './ApprovalCard'
 
-// Inbox de HITL (Fatia 3): responder as pendências do motor pelo cockpit — decisão (botões por
-// opção) ou pergunta aberta (campo de texto). Mesmo backend do reply do Telegram (1ª válida vence).
+// Inbox de HITL (Fatia 3): responder as pendências do motor pelo cockpit. Reusa o ApprovalCard (a
+// mesma peça do fio da conversa) — aqui sem `risk` (não há ExecutionDetail), então o card cai no
+// fallback de risco por palavra. Mesmo backend do reply do Telegram (1ª válida vence).
 export function Interactions() {
   const [rows, setRows] = useState<Interaction[]>([])
   const [error, setError] = useState<string | null>(null)
@@ -43,45 +43,14 @@ export function Interactions() {
   return (
     <div className="flex flex-col gap-3">
       {rows.map((i) => (
-        <Card key={i.id}>
-          <span className="text-xs text-muted">
-            E-{i.execution_id} · {i.kind} · Q-{i.id}
-          </span>
-          <p className="mb-2 mt-1 text-sm">{i.prompt}</p>
-          {i.options.length > 0 ? (
-            <div className="flex flex-wrap gap-2">
-              {i.options.map((opt) => (
-                <Button
-                  key={opt}
-                  variant="outline"
-                  disabled={busy === i.id}
-                  onClick={() => void answer(i.id, opt)}
-                >
-                  {opt}
-                </Button>
-              ))}
-            </div>
-          ) : (
-            <div className="flex flex-wrap gap-2">
-              <input
-                value={drafts[i.id] ?? ''}
-                onChange={(e) => setDrafts((d) => ({ ...d, [i.id]: e.target.value }))}
-                onKeyDown={(e) => {
-                  if (e.key === 'Enter') void answer(i.id, drafts[i.id] ?? '')
-                }}
-                placeholder="sua resposta…"
-                className="min-w-60 flex-1 rounded-lg border border-border bg-background px-2.5 py-2 text-sm outline-none focus:border-accent"
-              />
-              <Button
-                variant="default"
-                disabled={busy === i.id}
-                onClick={() => void answer(i.id, drafts[i.id] ?? '')}
-              >
-                {busy === i.id ? 'enviando…' : 'responder'}
-              </Button>
-            </div>
-          )}
-        </Card>
+        <ApprovalCard
+          key={i.id}
+          interaction={i}
+          busy={busy === i.id}
+          reason={drafts[i.id] ?? ''}
+          onReason={(v) => setDrafts((d) => ({ ...d, [i.id]: v }))}
+          onDecide={(ans) => void answer(i.id, ans)}
+        />
       ))}
     </div>
   )

@@ -5,6 +5,7 @@
 services:
   db:
     image: postgres:16
+    restart: unless-stopped   # sem isto o db morria (Exit 255) e o app ficava em crash-loop sem db
     environment:
       POSTGRES_USER: roboto
       POSTGRES_PASSWORD: dev-only-change-me   # dev; em prod vem do ansible-vault (D4)
@@ -20,7 +21,13 @@ services:
       retries: 5
 
   app:
-    build: .
+    build:
+      context: .
+      # motor de código local (impl): Node + CLI Claude Code + claude-agent-sdk + aider. Default 0
+      # (imagem enxuta); rode o impl localmente com `WITH_ENGINE=1 docker compose up -d --build`.
+      # Evita um `up --build` sem flag rebuildar a imagem SEM o motor por cima da que o tinha.
+      args:
+        WITH_ENGINE: ${WITH_ENGINE:-0}
     command: ["python", "-m", "roboto"]   # daemon: ASGI (cockpit + webhook) + laços
     depends_on:
       db:
@@ -33,7 +40,28 @@ services:
     environment:
       DATABASE_URL: postgresql://roboto:dev-only-change-me@db:5432/roboto
       CONSOLE_TOKEN: ${CONSOLE_TOKEN:-dev-console-token}   # habilita o cockpit (bearer do console)
+      # credentials.json do host (dentro do diretório montado em /run/host-claude) p/ o auto-refresh
+      ROBOTO_CLAUDE_CREDENTIALS_FILE: /run/host-claude/.credentials.json
       # TTYD_BASE: URL do terminal web (ttyd+tmux) p/ o botão "Terminal"; vazio = botão desabilitado
+    volumes:
+      # /work PERSISTENTE (volume nomeado): o clone dos repos-alvo + os worktrees por-run vivem aqui.
+      # SEM isto, recriar o container (todo rebuild) APAGAVA trabalho em andamento — branch local não
+      # pushada some, run vira zumbi. Com o volume, trabalho sobrevive a restart/rebuild.
+      - work:/work
+      # socket do docker do HOST: o service_provision sobe os serviços efêmeros do CI do alvo
+      # (postgres/redis) como containers IRMÃOS → o CI local roda COMPLETO (o teste de integração
+      # tem banco). Sem isto, os testes com `services:` falhavam por falta de DB (bug do #289/test).
+      - /var/run/docker.sock:/var/run/docker.sock
+      # ~/.claude do HOST (login do claude), READ-ONLY: o CLI do host mantém o credentials.json fresco
+      # (renova o OAuth via refreshToken antes de vencer) e o tick `_run_token_sync` lê o accessToken
+      # atual e atualiza a conta no motor via hot-reload — auto-refresh SEM restart (resolve "token
+      # revoked"). Montamos o DIRETÓRIO (não o arquivo): o CLI renova via write+rename → mount de
+      # arquivo único fixaria o inode antigo e não veria a troca; o de diretório RASTREIA. Só assinatura.
+      - ${ROBOTO_HOST_CLAUDE_DIR:-${HOME}/.claude}:/run/host-claude:ro
+    # o daemon roda como `roboto` (não-root); p/ acessar o socket (660 root:docker), entra no grupo
+    # do socket. DOCKER_GID = GID do grupo `docker` do HOST (stat -c %g /var/run/docker.sock).
+    group_add:
+      - "${DOCKER_GID:-117}"
     ports:
       # porta dedicada do projeto no HOST = 8088 (8080/8090 são de outros serviços); container é 8080.
       # configurável: COCKPIT_PORT=9000 docker compose up  ->  http://localhost:9000
@@ -49,3 +77,4 @@ services:
 
 volumes:
   pgdata:
+  work:   # /work persistente (clone + worktrees) — sobrevive a restart/rebuild (ver app.volumes)

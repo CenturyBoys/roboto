@@ -94,7 +94,28 @@ CODEX_CAPS: dict[Capability, CapabilitySupport] = {
     ),
 }
 
+# Aider (open-source, litellm). Não-interativo (`--message --yes-always`); edita + auto-commita no
+# git. Sem stream de eventos estruturado (stdout texto) nem sessão nativa retomável.
+AIDER_CAPS: dict[Capability, CapabilitySupport] = {
+    Capability.START_HEADLESS: CapabilitySupport(
+        "native", "aider --message … --yes-always (one-shot não-interativo)", ""
+    ),
+    Capability.STREAM_EVENTS: CapabilitySupport(
+        "partial", "stdout texto por linha (sem schema de eventos)", "sem token usage confiável"
+    ),
+    Capability.APPROVE_PER_ACTION: CapabilitySupport(
+        "none", "roda full-auto (--yes-always)", "sem gate por ação"
+    ),
+    Capability.REQUEST_HUMAN_INPUT: CapabilitySupport("none", "", "não pausa no modo --message"),
+    Capability.RESUME_SESSION: CapabilitySupport(
+        "host", "opera sobre o git do repo (WIP no branch)", "sem session_id; retomada = re-rodar"
+    ),
+    Capability.INTERRUPT: CapabilitySupport("host", "terminate do processo", "cooperativo"),
+    Capability.STRUCTURED_RESULT: CapabilitySupport("none", "", "resultado via diff/commit no git"),
+}
+
 CAPABILITIES: dict[Engine, dict[Capability, CapabilitySupport]] = {
     Engine.CLAUDE_CODE: CLAUDE_CODE_CAPS,
     Engine.CODEX: CODEX_CAPS,
+    Engine.AIDER: AIDER_CAPS,
 }

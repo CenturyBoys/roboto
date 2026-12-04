@@ -45,6 +45,29 @@ def manager_prompt(which: str, red: str, issue_title: str, issue_body: str) -> s
     )
 
 
+def manager_takeover_prompt(issue_title: str, issue_body: str, failure: str) -> str:
+    """Prompt de TAKEOVER: o worker (motor barato) NÃO conseguiu implementar a task — travou/falhou
+    ANTES de abrir um PR verde. O gerente (motor forte) assume do zero no workdir e leva até o fim.
+    Mandato amplo: implemente a task pela spec; o harness commita/abre o PR depois (não commite)."""
+    return (
+        "You are the SENIOR ENGINEER / MANAGER taking over a task a junior worker could NOT "
+        "finish — it stalled or failed BEFORE producing a working change. Pick it up and "
+        "IMPLEMENT it fully.\n\n"
+        f"TASK: {issue_title}\n{issue_body}\n\n"
+        f"How the worker failed (for context, do not get stuck on it): {failure}\n\n"
+        "YOUR JOB:\n"
+        "1. Read the relevant code/tests/docs (read any referenced ADR/docs — source of truth).\n"
+        "2. Implement the task per the spec and the repo conventions. Write/adjust tests as needed "
+        "(never weaken or delete tests just to pass).\n"
+        "3. Run the repo's checks (lint/types/tests) and iterate until they pass locally. Keep "
+        "each shell command short-lived — do NOT start servers/watchers that block.\n"
+        "4. When the change is complete and green, STOP. Do NOT commit or push (harness does).\n"
+        "If it genuinely needs a HUMAN decision (ambiguous requirement, missing access) — say so "
+        "clearly and stop; a technical problem you solve yourself.\n\n"
+        "Write any human-facing text in PORTUGUESE; think and act freely like a senior engineer."
+    )
+
+
 async def run_manager(
     make_manager: MakeManager, *, tenant: str, repo: str, workdir: str, prompt: str,
     idle_timeout: float | None = None,

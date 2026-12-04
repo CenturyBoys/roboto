@@ -14,15 +14,59 @@ FROM python:3.11-slim AS runtime
 ENV PYTHONUNBUFFERED=1 PYTHONDONTWRITEBYTECODE=1 PIP_NO_CACHE_DIR=1 PIP_DISABLE_PIP_VERSION_CHECK=1
 WORKDIR /app
 
+# git é obrigatório: o orquestrador clona/commita/abre PR via SubprocessGit e instala o hook
+# anti-co-author no boot. Sem ele o daemon morre no boot (FileNotFoundError: 'git').
+RUN apt-get update && apt-get install -y --no-install-recommends git \
+    && rm -rf /var/lib/apt/lists/*
+
 # Cria o usuário ANTES e copia já com dono certo (sem `chown -R`, que duplicaria camadas).
 RUN useradd --create-home roboto
+
+# Motor de coding (OPCIONAL): por default a imagem é só o orquestrador (enxuta, prod). Ligue com
+# `--build-arg WITH_ENGINE=1` p/ rodar o impl localmente — Node + CLI do Claude Code + claude-agent-sdk
+# (motor Claude, assinatura via CLAUDE_CODE_OAUTH_TOKEN) + aider (open-source, litellm, via pipx).
+# ANTES do COPY src de propósito: independe do código → fica em CACHE (mudar .py não reinstala tudo).
+ARG WITH_ENGINE=0
+# Browsers do Playwright num path COMPARTILHADO e world-readable: o engine roda como `roboto` (não
+# root), mas o `playwright install` roda como root no build — sem isto os browsers iriam p/ /root e
+# o roboto não leria. O MCP (@playwright/mcp) e o preflight leem daqui via PLAYWRIGHT_BROWSERS_PATH.
+ENV PLAYWRIGHT_BROWSERS_PATH=/opt/ms-playwright
+RUN if [ "$WITH_ENGINE" = "1" ]; then \
+      apt-get update \
+      && apt-get install -y --no-install-recommends curl ca-certificates gnupg gettext-base \
+      && curl -fsSL https://deb.nodesource.com/setup_24.x | bash - \
+      && apt-get install -y --no-install-recommends nodejs \
+      && corepack enable \
+      && curl -fsSL https://download.docker.com/linux/static/stable/x86_64/docker-27.3.1.tgz \
+         | tar -xz -C /usr/local/bin --strip-components=1 docker/docker \
+      && curl -fsSL https://github.com/cli/cli/releases/download/v2.63.2/gh_2.63.2_linux_amd64.tar.gz \
+         | tar -xz -C /usr/local/bin --strip-components=2 gh_2.63.2_linux_amd64/bin/gh \
+      && npm install -g @anthropic-ai/claude-code @musistudio/claude-code-router \
+         @playwright/mcp playwright \
+      && npx playwright install --with-deps chromium \
+      && chmod -R a+rX /opt/ms-playwright \
+      && pip install claude-agent-sdk \
+      && pip install pipx && PIPX_HOME=/opt/pipx PIPX_BIN_DIR=/usr/local/bin pipx install aider-chat \
+      && rm -rf /var/lib/apt/lists/* ; \
+    fi
+
+# /work: onde o motor clona os repos-alvo e edita (dono roboto — o daemon roda como roboto e precisa
+# gravar aqui; o clone em si é feito no boot, ver app/workspace.py). Layer barato e cacheável.
+RUN mkdir -p /work && chown roboto:roboto /work
+
 COPY --chown=roboto:roboto pyproject.toml ./
 COPY --chown=roboto:roboto src ./src
 COPY --chown=roboto:roboto migrations ./migrations
+# ccr (template do router → OpenRouter) + entrypoint que o sobe antes do daemon.
+COPY --chown=roboto:roboto docker/ccr.config.json ./docker/ccr.config.json
+COPY docker/engine-entrypoint.sh /usr/local/bin/engine-entrypoint.sh
+RUN chmod +x /usr/local/bin/engine-entrypoint.sh
 # SPA buildado no estágio `ui` (não versionado; gerado no build).
 COPY --from=ui --chown=roboto:roboto /app/src/roboto/web/static ./src/roboto/web/static
 RUN pip install -e .
 
 USER roboto
+# Entrypoint sobe o ccr (se WITH_ENGINE + OPENROUTER_API_KEY) e então roda o CMD via exec.
+ENTRYPOINT ["/usr/local/bin/engine-entrypoint.sh"]
 # Sobe o daemon: servidor ASGI (cockpit web + webhook) + laços.
 CMD ["python", "-m", "roboto"]

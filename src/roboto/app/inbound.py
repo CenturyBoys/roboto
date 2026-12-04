@@ -10,7 +10,7 @@ from __future__ import annotations
 from dataclasses import dataclass
 from datetime import datetime
 from enum import StrEnum
-from typing import Protocol
+from typing import Any, Protocol
 
 from roboto.app.commands import parse_command
 from roboto.app.human import handle_reply
@@ -41,6 +41,13 @@ class IssueLister(Protocol):
     ) -> Result[list[tuple[int, str]], Error]: ...
 
     async def get_issue(self, repo: str, number: int) -> Result[tuple[str, str], Error]: ...
+
+    async def update_issue(
+        self, repo: str, number: int, *, title: str, body: str
+    ) -> Result[None, Error]: ...
+
+    # gate de verificabilidade: abre a issue needs-human quando um critério é irredutível (humano)
+    async def create_issue(self, repo: str, title: str, body: str) -> Result[Any, Error]: ...
 
 
 @dataclass(frozen=True)

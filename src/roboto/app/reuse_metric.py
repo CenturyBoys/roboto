@@ -57,13 +57,24 @@ def _git_has_def(workdir: str, sym: str) -> bool:
     return bool(p.stdout.strip())
 
 
-def reuse_stat(diff: str, workdir: str, *, has_def: DefSearch | None = None) -> ReuseStat:
+# teto de símbolos consultados por run: cada um é um `git grep` (I/O). Diff grande (#290: 131
+# símbolos) fazia a métrica custar caro demais; amostra os N primeiros (ordenados p/ determinismo).
+# É só um KPI best-effort — não precisa ser exaustivo.
+_MAX_SYMS = 60
+
+
+def reuse_stat(
+    diff: str, workdir: str, *, has_def: DefSearch | None = None, max_syms: int = _MAX_SYMS,
+) -> ReuseStat:
     """Conta, no código novo do diff, as chamadas que resolvem p/ símbolos já no repo. Fail-open:
-    erro na busca de um símbolo não derruba (conta como não-reusado)."""
+    erro na busca de um símbolo não derruba (conta como não-reusado). Amostra até ``max_syms``
+    símbolos (cada um é um git grep) — bound de I/O p/ não pesar num diff grande."""
     search = has_def or _git_has_def
     calls = _calls(_added_lines(diff))
     if not calls:
         return ReuseStat(0, 0)
+    if len(calls) > max_syms:
+        calls = set(sorted(calls)[:max_syms])  # amostra determinística (ordenada)
     reused = 0
     for c in calls:
         try:

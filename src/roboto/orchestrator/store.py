@@ -194,6 +194,9 @@ class Store(Protocol):
         self, execution_id: int, after_id: int, limit: int
     ) -> list[SessionEvent]: ...
 
+    # watchdog de zumbi: o `at` do ÚLTIMO evento do run (liveness do motor); None se nenhum.
+    async def last_session_event_at(self, execution_id: int) -> datetime | None: ...
+
     async def tool_counts_for_execution(self, execution_id: int) -> dict[str, int]: ...
 
     async def set_execution_pr(
@@ -714,6 +717,12 @@ class InMemoryStore:
             if e.execution_id == execution_id and e.id > after_id
         ]
         return items[:limit]
+
+    async def last_session_event_at(self, execution_id: int) -> datetime | None:
+        return max(
+            (e.at for e in self._session_events if e.execution_id == execution_id),
+            default=None,
+        )
 
     async def tool_counts_for_execution(self, execution_id: int) -> dict[str, int]:
         counts: dict[str, int] = {}

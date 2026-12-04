@@ -137,9 +137,11 @@ async def test_engine_stall_fails_instead_of_hanging(monkeypatch) -> None:  # ty
     assert store._runs[run.id].state is RunState.FAILED
 
 
-async def test_capability_matrix_covers_both_engines() -> None:
-    assert set(CAPABILITIES) == {Engine.CLAUDE_CODE, Engine.CODEX}
+async def test_capability_matrix_covers_all_engines() -> None:
+    assert set(CAPABILITIES) == {Engine.CLAUDE_CODE, Engine.CODEX, Engine.AIDER}
     for engine, caps in CAPABILITIES.items():
         assert set(caps) == set(Capability), f"{engine} faltando capacidades"
         # o ponto sensível (aprovação por ação no Codex) é 'partial' — exige PoC
     assert CAPABILITIES[Engine.CODEX][Capability.APPROVE_PER_ACTION].level == "partial"
+    # Aider roda full-auto: sem gate por ação (none)
+    assert CAPABILITIES[Engine.AIDER][Capability.APPROVE_PER_ACTION].level == "none"

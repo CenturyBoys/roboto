@@ -18,7 +18,8 @@ from roboto.app.effects import (
 from roboto.channels.telegram import TelegramChannel
 from roboto.config import Config
 from roboto.github.app import GithubAppClient
-from roboto.llm.openrouter import OpenRouterGateway
+from roboto.llm.multi import MultiProviderGateway
+from roboto.llm.providers import ProviderAccount, default_openrouter_account, merge_accounts
 from roboto.llm.routing import build_routing
 from roboto.llm.stt import WhisperTranscriber
 from roboto.orchestrator.runner import Publisher, RouterPublisher
@@ -27,11 +28,13 @@ from roboto.orchestrator.store import Store
 
 @dataclass(frozen=True)
 class Adapters:
-    gateway: OpenRouterGateway
+    gateway: MultiProviderGateway
     transcriber: WhisperTranscriber
     github: GithubAppClient
     channel: TelegramChannel
     router: RouterPublisher
+    # registro id→conta compartilhado pelo gateway e pelos motores (multi-provedor, trilha O)
+    accounts: dict[str, ProviderAccount]
 
 
 def build_adapters(config: Config, store: Store | None = None) -> Adapters:
@@ -40,9 +43,14 @@ def build_adapters(config: Config, store: Store | None = None) -> Adapters:
     routing = build_routing(
         cheap=config.cheap_model, judge=config.judge_model, frontier=config.frontier_model
     )
-    gateway = OpenRouterGateway(
-        config.models.openrouter_api_key, routing=routing, max_tokens=config.max_tokens
+    # multi-provedor (trilha O): a conta OpenRouter default (do OPENROUTER_API_KEY) + contas extra
+    # (API direta / assinatura). Um id de modelo "conta,modelo" escolhe a conta; sem prefixo cai na
+    # default — compat total com o roteamento atual (qwen/... continua indo pela OpenRouter).
+    accounts = merge_accounts(
+        default_openrouter_account(config.models.openrouter_api_key),
+        config.models.provider_accounts,
     )
+    gateway = MultiProviderGateway(accounts, routing=routing, max_tokens=config.max_tokens)
     transcriber = WhisperTranscriber(
         config.models.stt_api_key, base_url=config.models.stt_base_url
     )
@@ -71,4 +79,5 @@ def build_adapters(config: Config, store: Store | None = None) -> Adapters:
         github=github,
         channel=channel,
         router=router,
+        accounts=accounts,
     )

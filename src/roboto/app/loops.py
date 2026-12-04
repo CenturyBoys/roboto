@@ -8,13 +8,18 @@ não derruba o laço.
 from __future__ import annotations
 
 import asyncio
+import logging
+import os
 from collections.abc import Awaitable, Callable
 from datetime import datetime
+from typing import Protocol
 
+from roboto.agents.breakdown import is_epic
 from roboto.agents.refiner import IssueDraft
 from roboto.agents.review import check_issue_readiness
 from roboto.app.code_intel_brief import code_intel_brief
 from roboto.app.engine_loop import TurnOutcome, drive_turn
+from roboto.app.epic_driver import drive_epic
 from roboto.app.epic_signal import assess_epic, epic_advisory
 from roboto.app.inbound import IssueLister, dispatch_inbound
 from roboto.app.memory import recall_block
@@ -26,10 +31,10 @@ from roboto.channels.port import Channel
 from roboto.engines.port import CodingEngine
 from roboto.llm.decide import Decider
 from roboto.llm.port import ModelGateway, Transcriber
-from roboto.orchestrator.model import RunState
+from roboto.orchestrator.model import Error, GithubEvent, RunState
 from roboto.orchestrator.store import Store
 from roboto.persona import anchor_line
-from roboto.result import Err, Ok
+from roboto.result import Err, Ok, Result
 
 # Marcadores que delimitam o CORPO LIMPO da issue na saída do refino: o motor pode narrar/pensar
 # fora deles, mas o "📝 Aplicar na issue" extrai só o que está ENTRE eles (sem preâmbulo).
@@ -129,6 +134,7 @@ async def process_refine_tick(
     decider: Decider | None = None,
     code_intel: bool = False,
     persona: str = "",
+    auto_apply_dor: bool = False,
 ) -> None:
     """Refino ENGINE-SCOPED (trilha O, Fatia 6/C): o motor LÊ o repo e propõe a issue fundamentada.
 
@@ -213,10 +219,40 @@ async def process_refine_tick(
             "(vale dentro de subtítulos '### ...').\n\nCorpo anterior:\n" + body
         )
 
+    # GATE DE VERIFICABILIDADE shift-left (Verifier's Law): classifica os Critérios de aceite.
+    # Critério IRREDUTÍVEL (device físico real, QA manual, decisão de produto) → abre issue
+    # needs-human JÁ AGORA (antes de gastar impl+correção) e a issue segue só no verificável. Mata o
+    # desperdício do #431 (60k tokens p/ descobrir "precisa de device") na raiz.
+    if body and run.issue_id.isdigit():
+        from roboto.app.verify_gate import evaluate, extract_criteria, needs_human_body
+
+        _gv = evaluate(extract_criteria(body))
+        if _gv.needs_human:
+            await github.create_issue(
+                run.repo,
+                f"[needs-human] #{run.issue_id}: verificação humana",
+                needs_human_body(int(run.issue_id), _gv.humano),
+            )
+            await store.append_session_event(
+                run.tenant, run.id, "message", now(),
+                text=f"🧑‍💼 refino: {len(_gv.humano)} critério(s) IRREDUTÍVEL(is) → "
+                "abri issue needs-human; a issue segue só com o verificável.",
+            )
+
     # refino é TERMINAL após propor (não há PR a verificar): vai a DONE para NÃO segurar o lock
     # (tenant, issue) em 'verifying'/'running' — senão trava a implementação na mesma issue (#165).
     await store.set_state(run.id, RunState.DONE, now())
-    if verdict is not None and verdict.ready:
+    # AUTO-APPLY do DoR (régua de autonomia): aplicar o corpo refinado na issue é ação de BAIXO
+    # risco (edição reversível de registro). No free/normal (`auto_apply_dor`) um DoR que PASSOU no
+    # gate aplica sozinho — sem round-trip humano. No careful, vira proposta (OK manual).
+    # Alto risco (merge/delete) NUNCA entra aqui. Se o update falhar, cai no caminho manual.
+    aplicado = False
+    if auto_apply_dor and verdict is not None and verdict.ready and body and run.issue_id.isdigit():
+        upd = await github.update_issue(run.repo, int(run.issue_id), title=title, body=body)
+        aplicado = isinstance(upd, Ok)
+    if aplicado:
+        nota = "✅ DoR aplicado automaticamente na issue (autonomia free/normal)."
+    elif verdict is not None and verdict.ready:
         nota = "✅ DoR: proposta pronta para aplicar."
     elif verdict is not None:
         nota = f"⚠️ DoR ainda incompleto após correção: {'; '.join(verdict.missing)}"
@@ -240,6 +276,145 @@ async def process_refine_tick(
             run.tenant, f"Refino #{run.issue_id} ({title}): {resumo}",
             kind="decisão", ref=f"#{run.issue_id}", now=now(), unique_by_ref=True,
         )
+
+
+class _EpicSource(Protocol):
+    async def list_open_issues_full(
+        self, repo: str, *, limit: int = 20
+    ) -> Result[list[tuple[int, str, str, list[str], str]], Error]: ...
+
+    async def get_issue(self, repo: str, number: int) -> Result[tuple[str, str], Error]: ...
+
+
+async def process_driver_tick(
+    store: Store,
+    github: _EpicSource,
+    *,
+    tenant: str,
+    repos: list[str],
+    now: Callable[[], datetime],
+    budget_usd: float = 0.0,
+    wip_limit: int = 0,
+    autonomy: str = "free",
+) -> None:
+    """Auto-advance do épico (régua de autonomia): o harness chama o próximo passo sozinho. No
+    free/normal, re-roda o driver dos ÉPICOS abertos pra mover cada filha pela escada do passo —
+    esqueleto→`refine`, pronta→`impl` (roteado por DoR) — respeitando o TETO de budget do épico e o
+    WIP. NÃO auto-subdivide (criar sub-issue é ação maior → fica no ▶ manual) e NÃO mergeia (o merge
+    é sempre humano). No `careful` o driver só anda no botão ▶. É o que fecha o laço: você liga o
+    nível e o fleet avança refine→impl→PR sozinho, parando no gate humano do merge."""
+    if autonomy not in ("free", "normal"):
+        return
+    moment = now()
+    runs = await store.list_runs(tenant, 300)
+    active = {RunState.QUEUED, RunState.RUNNING, RunState.VERIFYING}
+    # BACKOFF (anti-burn): não re-despacha pra sempre uma issue que FALHA. Passou de N falhas de
+    # impl, o driver PARA de re-tentar — precisa de humano. Era a causa do "15 runs da mesma issue
+    # queimando sem fechar". ROBOTO_DRIVER_MAX_FAILS (0 = sem limite). O ▶ manual ignora o backoff.
+    _max_fails = int(os.environ.get("ROBOTO_DRIVER_MAX_FAILS", "3") or "3")
+
+    async def _subdivide(_n: int) -> list[int]:
+        return []  # auto-subdividir cria issue nova → ação maior; fica no ▶ manual
+
+    for repo in repos:
+        listed = await github.list_open_issues_full(repo, limit=100)
+        if not isinstance(listed, Ok):
+            continue
+        epics = [n for (n, title, body, _lb, _st) in listed.value if is_epic(title, body)]
+        if not epics:
+            continue
+
+        async def _list_full(r: str) -> list[tuple[int, str, str, list[str], str]]:
+            res = await github.list_open_issues_full(r, limit=100)
+            return list(res.value) if isinstance(res, Ok) else []
+
+        async def _is_active(n: int, _repo: str = repo) -> bool:
+            return any(
+                x.agent in ("impl", "refine") and x.repo == _repo and x.issue_id == str(n)
+                and x.state in active
+                for x in runs
+            )
+
+        async def _dispatch(n: int, _repo: str = repo) -> bool:
+            # BACKOFF: issue que já falhou demais → não re-despacha (para o burn; chama humano).
+            if _max_fails > 0:
+                fails = sum(
+                    1 for x in runs
+                    if x.agent == "impl" and x.repo == _repo and x.issue_id == str(n)
+                    and x.state is RunState.FAILED
+                )
+                if fails >= _max_fails:
+                    logging.getLogger(__name__).warning(
+                        "driver: #%s falhou %dx — backoff, não re-despacho (precisa de humano)",
+                        n, fails,
+                    )
+                    return False
+            # mesma régua do botão: esqueleto (DoR incompleto) → refine; pronta → impl.
+            agent = "impl"
+            got = await github.get_issue(_repo, n)
+            if isinstance(got, Ok):
+                title, body = got.value
+                if not check_issue_readiness(IssueDraft(title=title, body=body)).ready:
+                    agent = "refine"
+            ev = GithubEvent(
+                tenant=tenant, repo=_repo, issue_id=str(n), agent=agent,
+                idempotency_key=f"{agent}:{_repo}:{n}:{moment.isoformat()}",
+            )
+            await store.insert_run_if_absent(ev, moment)
+            return True
+
+        async def _spend_for(nums: list[int]) -> float:
+            alvo = {str(n) for n in nums}
+            total = 0.0
+            for x in runs:
+                if x.issue_id in alvo:
+                    _tok, cost = await store.cost_for_execution(x.id)
+                    total += cost
+            return total
+
+        for epic in epics:
+            await drive_epic(
+                repo=repo, epic=epic, list_full=_list_full, is_active=_is_active,
+                dispatch=_dispatch, wip_limit=wip_limit, budget_usd=budget_usd,
+                spend_for=_spend_for, subdivide=_subdivide,
+            )
+
+
+async def process_stall_watchdog(
+    store: Store, *, tenant: str, now: datetime, zombie_timeout_s: float,
+    is_live: Callable[[int], bool], verbose: bool = False,
+) -> list[int]:
+    """Watchdog de RUN ZUMBI (fora do motor). O idle-timeout do motor vive DENTRO do processo; se
+    ele morre calado (crash, OOM, saída sem atualizar estado), ninguém marca o run → fica RUNNING
+    pra sempre. Aqui, do lado do daemon: run RUNNING mudo há > zombie_timeout (e SEM sessão viva no
+    hub, que tem ciclo próprio) = processo morto → dead_letter (marca FAILED + GRAVA o motivo, que
+    vira observável). Devolve os ids reclamados. O silêncio é o heartbeat: motor vivo emite evento,
+    ou o próprio idle-timeout dele mata antes — silêncio longo só acontece com processo morto."""
+    log = logging.getLogger(__name__)
+    mortos: list[int] = []
+    for r in await store.list_runs(tenant, 200):
+        if r.state is not RunState.RUNNING or is_live(r.id):
+            continue
+        last = await store.last_session_event_at(r.id) or r.updated_at
+        silencio = (now - last).total_seconds()
+        if silencio > zombie_timeout_s:
+            motivo = (
+                f"watchdog: run RUNNING sem evento há {int(silencio)}s "
+                f"(> {int(zombie_timeout_s)}s) — processo do motor morto/sumido"
+            )
+            await store.dead_letter_run(r.id, motivo, now)
+            await store.append_session_event(r.tenant, r.id, "message", now, text="⚠️ " + motivo)
+            log.warning(
+                "watchdog: run %s (issue %s) zumbi → FAILED [%ds mudo]",
+                r.id, r.issue_id, int(silencio),
+            )
+            mortos.append(r.id)
+        elif verbose:
+            log.debug(
+                "watchdog: run %s RUNNING ok, %ds de silêncio (limite %ds)",
+                r.id, int(silencio), int(zombie_timeout_s),
+            )
+    return mortos
 
 
 async def poll_tick(

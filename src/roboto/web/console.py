@@ -9,6 +9,7 @@ O terminal tmux (ttyd/Wetty) é infra à parte; aqui só devolvemos a URL config
 from __future__ import annotations
 
 import asyncio
+import hashlib
 import json
 import os
 from collections.abc import AsyncIterator, Awaitable, Callable
@@ -33,14 +34,17 @@ from roboto.agents.review import (
 )
 from roboto.app.breakdown_apply import materialize_breakdown
 from roboto.app.budget import assess as assess_budget
+from roboto.app.claude_login import ClaudeLogin
 from roboto.app.comment_poll import BOT_MARKER
 from roboto.app.deps import blocking_labels
-from roboto.app.epic_driver import drive_epic
+from roboto.app.epic_driver import drive_epic, plan_epic
 from roboto.app.issue_graph import IssueGraph, RawIssue, build_graph
 from roboto.app.jev_guard import assess as assess_risk
 from roboto.app.jev_guard import files_from_diff
+from roboto.app.live_accounts import LiveAccounts
 from roboto.app.live_models import LiveModels
 from roboto.app.loops import ISSUE_BODY_END, ISSUE_BODY_START
+from roboto.app.policy import Autonomy
 from roboto.app.session_hub import SessionHub
 from roboto.app.task_class import TaskType, classificar_task, is_single_deliverable
 from roboto.app.tmux_copilot import session_name
@@ -133,6 +137,12 @@ class IssueSource(Protocol):
 
     async def get_pr(self, repo: str, number: int) -> Result[tuple[str, str], Error]: ...
 
+    async def list_open_prs_titled(
+        self, repo: str
+    ) -> Result[list[tuple[int, str, str]], Error]: ...
+
+    async def check_failures(self, repo: str, number: int) -> Result[str, Error]: ...
+
     async def get_pr_diff(self, repo: str, number: int) -> Result[str, Error]: ...
 
     async def submit_review(
@@ -166,8 +176,12 @@ _MANIFEST_JSON = (
 
 # O service worker cacheia SÓ o shell (navegação) p/ abrir offline; dados/API vão SEMPRE à rede —
 # carregam o bearer e nunca podem ser cacheados. Ter um handler de fetch é o que torna instalável.
+# AUTO-UPDATE (#): `SHELL` carrega o hash do BUILD (``__SHELL_VERSION__`` → hash do index.html). A
+# cada deploy novo o conteúdo do sw.js MUDA → o browser detecta um SW novo → install re-cacheia o
+# shell fresco → activate apaga o velho → clients.claim + o front recarrega (controllerchange). Sem
+# isso o `v1` fixo nunca mudava e a aba ficava presa no shell em cache (bug do "carregando…").
 _SERVICE_WORKER_JS = """\
-const SHELL='potter-shell-v1';
+const SHELL='potter-shell-__SHELL_VERSION__';
 self.addEventListener('install',e=>{e.waitUntil(caches.open(SHELL).then(c=>c.add('/')));
  self.skipWaiting();});
 self.addEventListener('activate',e=>{e.waitUntil(caches.keys().then(ks=>Promise.all(
@@ -175,6 +189,16 @@ self.addEventListener('activate',e=>{e.waitUntil(caches.keys().then(ks=>Promise.
 self.addEventListener('fetch',e=>{ if(e.request.mode==='navigate'){
  e.respondWith(fetch(e.request).catch(()=>caches.match('/'))); } });
 """
+
+
+def _sw_version() -> str:
+    """Versão do shell = hash do index.html BUILDADO. Muda a cada build (os assets re-hasheiam) →
+    o sw.js muda → o browser detecta SW novo e auto-atualiza. ``dev`` quando não há build."""
+    try:
+        content = _SPA_INDEX.read_bytes() if _SPA_INDEX.is_file() else b"dev"
+    except OSError:
+        content = b"dev"
+    return hashlib.sha256(content).hexdigest()[:12]
 
 
 def _graph_dict(repo: str, graph: IssueGraph) -> dict[str, object]:
@@ -274,7 +298,12 @@ async def _manifest(request: Request) -> Response:  # PWA (público; não expõe
 
 
 async def _service_worker(request: Request) -> Response:  # PWA (público)
-    return Response(_SERVICE_WORKER_JS, media_type="text/javascript")
+    sw = _SERVICE_WORKER_JS.replace("__SHELL_VERSION__", _sw_version())
+    # no-cache: o browser SEMPRE revalida o sw.js (senão serviria o SW velho em cache e o
+    # auto-update nunca dispararia). O conteúdo versionado faz o resto.
+    return Response(
+        sw, media_type="text/javascript", headers={"Cache-Control": "no-cache, max-age=0"}
+    )
 
 
 def shell_routes() -> list[BaseRoute]:
@@ -308,6 +337,7 @@ def console_routes(
     budget_usd: float = 0.0,  # teto mensal de gasto de API (trilha L); 0 = sem teto
     wip_limit: int = 0,  # cap de runs ativos / backpressure (trilha J); 0 = sem limite
     live_models: LiveModels | None = None,  # switcher de modelo por etapa (hot-reload, trilha I)
+    live_accounts: LiveAccounts | None = None,  # contas de provedor (multi-provedor, trilha O)
     engine: str = "",  # ROBOTO_ENGINE: ""=sem motor → runs ficam na fila (aviso no cockpit, #277)
 ) -> list[BaseRoute]:
     def _unauthorized(request: Request) -> bool:
@@ -319,7 +349,51 @@ def console_routes(
 
     async def healthz(request: Request) -> JSONResponse:
         # `engine` vazio → nenhum laço processa runs (ficam na fila); o front avisa (#277).
-        return JSONResponse({"ok": True, "mode": "running", "engine": engine})
+        # `autonomy` = modo atual (careful/normal/free) — a UI mostra o ícone no card do agente.
+        return JSONResponse({
+            "ok": True, "mode": "running", "engine": engine,
+            "autonomy": os.environ.get("ROBOTO_AUTONOMY", "free"),
+        })
+
+    async def autonomy_set(request: Request) -> JSONResponse:
+        # régua de autonomia ao vivo (trilha O): persiste no app_config + aplica no os.environ (os
+        # laços driver/refino leem de lá por tick → vale na hora). O gate por-ação (ROBOTO_APPROVAL)
+        # é construído no boot → mudar o NÍVEL vale já p/ driver/DoR; p/ o gate por-ação, restart.
+        if _unauthorized(request):
+            return JSONResponse({"error": "unauthorized"}, status_code=401)
+        payload = await request.json()
+        level = str(payload.get("level", "")).strip() if isinstance(payload, dict) else ""
+        if level not in (a.value for a in Autonomy):
+            return JSONResponse({"error": f"nível inválido: {level!r}"}, status_code=400)
+        os.environ["ROBOTO_AUTONOMY"] = level
+        await store.set_app_config({"ROBOTO_AUTONOMY": level}, datetime.now(UTC))
+        return JSONResponse({"autonomy": level})
+
+    # flags booleanas do fleet, ao vivo (env → chave de app_config). close_minors = polir menores;
+    # auto_merge = mergear PR aprovado+CI verde (inverte D7; default off).
+    _FLAGS = {"close_minors": "ROBOTO_CLOSE_MINORS", "auto_merge": "ROBOTO_AUTO_MERGE"}
+
+    def _flag_on(env_key: str) -> bool:
+        return os.environ.get(env_key, "0") in ("1", "true", "yes")
+
+    async def flags_get(request: Request) -> JSONResponse:
+        if _unauthorized(request):
+            return JSONResponse({"error": "unauthorized"}, status_code=401)
+        return JSONResponse({name: _flag_on(env) for name, env in _FLAGS.items()})
+
+    async def flags_set(request: Request) -> JSONResponse:
+        # persiste no app_config + aplica no os.environ (os laços leem por-run/por-tick).
+        if _unauthorized(request):
+            return JSONResponse({"error": "unauthorized"}, status_code=401)
+        payload = await request.json()
+        if not isinstance(payload, dict) or not any(k in payload for k in _FLAGS):
+            return JSONResponse({"error": f"flag inválida (use {list(_FLAGS)})"}, status_code=400)
+        for name, env in _FLAGS.items():
+            if name in payload:
+                val = "1" if bool(payload.get(name)) else "0"
+                os.environ[env] = val
+                await store.set_app_config({env: val}, datetime.now(UTC))
+        return JSONResponse({name: _flag_on(env) for name, env in _FLAGS.items()})
 
     async def costs(request: Request) -> JSONResponse:
         if _unauthorized(request):
@@ -395,7 +469,14 @@ def console_routes(
         if _unauthorized(request):
             return JSONResponse({"error": "unauthorized"}, status_code=401)
         runs = await store.list_runs(tenant, 100)
-        return JSONResponse({"executions": [_run_dict(r) for r in runs]})
+        # "ao vivo": a sessão interativa (co-piloto/resolução) é rastreada pelo hub, não pela
+        # máquina de estado do run — que fica "queued". Expõe o sinal p/ a UI mostrar "ao vivo".
+        items = []
+        for r in runs:
+            d = _run_dict(r)
+            d["live"] = hub is not None and hub.get(r.id) is not None
+            items.append(d)
+        return JSONResponse({"executions": items})
 
     async def execution_detail(request: Request) -> JSONResponse:
         if _unauthorized(request):
@@ -657,7 +738,19 @@ def console_routes(
         native = await issues.native_issue_links(repo, [r.number for r in raws])
         native_edges = native.value if isinstance(native, Ok) else []  # Err → degrada p/ só nossas
         graph = build_graph(raws, native_edges)
-        return JSONResponse(_graph_dict(repo, graph))
+        payload = _graph_dict(repo, graph)
+        # driver no mapa (pedido do dono): autonomia (liga/desliga o auto-advance) + issues com run
+        # ATIVO agora → o front acende o ▶ driver no épico que está sendo avançado.
+        _active = {RunState.QUEUED, RunState.RUNNING, RunState.VERIFYING}
+        _runs = await store.list_runs(tenant, 300)
+        payload["driver"] = {
+            "autonomy": os.environ.get("ROBOTO_AUTONOMY", "free"),
+            "active_issues": sorted(
+                {int(r.issue_id) for r in _runs
+                 if r.repo == repo and r.issue_id.isdigit() and r.state in _active}
+            ),
+        }
+        return JSONResponse(payload)
 
     async def issue_detail(request: Request) -> JSONResponse:
         # Corpo da issue + check de DoR (determinístico, sem LLM) — base do refino (Fatia 6).
@@ -830,6 +923,19 @@ def console_routes(
         )
         return JSONResponse({"ok": True})
 
+    async def list_prs_action(request: Request) -> JSONResponse:
+        # PRs ABERTOS do repo → tela 'Revisar PR' (escolher da lista em vez de digitar o nº).
+        if _unauthorized(request):
+            return JSONResponse({"error": "unauthorized"}, status_code=401)
+        repo = request.query_params.get("repo") or default_repo
+        if issues is None or not repo:
+            return JSONResponse({"error": "GitHub não configurado"}, status_code=409)
+        res = await issues.list_open_prs_titled(repo)
+        if isinstance(res, Err):
+            return JSONResponse({"error": str(res.error)}, status_code=502)
+        prs = [{"number": n, "title": t, "author": a} for (n, t, a) in res.value]
+        return JSONResponse({"repo": repo, "prs": prs})
+
     async def review_pr_action(request: Request) -> JSONResponse:
         # Revisar QUALQUER PR aberto (do time/bot, não só do fleet) com o revisor deepseek (JUDGE)
         # e postar o parecer como comentário. reviewer≠autor: o autor é o dono real do PR.
@@ -874,6 +980,21 @@ def console_routes(
             await store.set_state(run.id, RunState.FAILED, when)
             return JSONResponse({"error": res.error.message, "run_id": run.id}, status_code=502)
         findings = res.value
+        # GATE DE CI (não aprova sobre CI vermelha): o juiz lê o DIFF e é CEGO ao build/teste. Se os
+        # checks do PR estão vermelhos, injeta um BLOQUEADOR — passar no LLM não cobre CI quebrado
+        # (#333: bump do renovate que quebrou o `verify`, e o review aprovava assim mesmo).
+        ci = await issues.check_failures(repo, number)
+        if isinstance(ci, Ok) and ci.value.strip():
+            from roboto.agents.review import Finding
+
+            findings = [
+                Finding(
+                    titulo="CI vermelho — checks falhando (resolver antes de aprovar)",
+                    severidade="bloqueador", arquivo="-", linha=0, confianca="alta",
+                    evidencia=ci.value.strip()[:1000],
+                ),
+                *findings,
+            ]
         inline, body, aprovado = montar_review(findings)
         body += f"\n{BOT_MARKER}"
         # tenta INLINE (submit_review); se o GitHub recusar as linhas (fora do diff), cai no resumo
@@ -992,16 +1113,27 @@ def console_routes(
             return list(res.value) if isinstance(res, Ok) else []
 
         async def _is_active(n: int) -> bool:
+            # refine TAMBÉM conta como ativo: um esqueleto despachado pra refine não pode ser
+            # re-despachado a cada drive (senão enfileira refine em cima de refine).
             return any(
-                x.agent == "impl" and x.repo == repo and x.issue_id == str(n)
+                x.agent in ("impl", "refine") and x.repo == repo and x.issue_id == str(n)
                 and x.state in active_states
                 for x in runs
             )
 
         async def _dispatch(n: int) -> bool:
+            # roteia por DoR: esqueleto de breakdown (DoR incompleto: sem Contexto/Escopo/Critérios/
+            # DoD) vai pra REFINE primeiro; só a issue PRONTA vai pra impl. Sem isto o driver manda
+            # o esqueleto pro impl, o gate recusa e a cadeia do épico TRAVA no 1º esqueleto.
+            agent = "impl"
+            got = await issues.get_issue(repo, n)
+            if isinstance(got, Ok):
+                title, body = got.value
+                if not check_issue_readiness(IssueDraft(title=title, body=body)).ready:
+                    agent = "refine"
             ev = GithubEvent(
-                tenant=tenant, repo=repo, issue_id=str(n), agent="impl",
-                idempotency_key=f"impl:{repo}:{n}:{when.isoformat()}",
+                tenant=tenant, repo=repo, issue_id=str(n), agent=agent,
+                idempotency_key=f"{agent}:{repo}:{n}:{when.isoformat()}",
             )
             await store.insert_run_if_absent(ev, when)
             return True
@@ -1032,6 +1164,15 @@ def console_routes(
             applied = await materialize_breakdown(issues, repo, n, step.value.breakdown)
             return [c.number for c in applied.value] if isinstance(applied, Ok) else []
 
+        # AUTO-BREAKDOWN do épico-RAIZ (▶ cria as issues): épico sem filhas → destrincha ELE MESMO
+        # antes de drivar (senão o ▶ num épico cru não tinha o que despachar). Só no ▶ MANUAL (1
+        # épico) — NUNCA no tick autônomo (destrincharia TODOS de uma vez). Idempotente: só total=0.
+        # Se o breakdown pedir pergunta (épico raso), volta [] (sem efeito).
+        raiz_subdividida: list[int] = []
+        _plan0 = plan_epic(epic, await _list_full(repo))
+        if _plan0.total == 0:
+            raiz_subdividida = await _subdivide(epic)
+
         res = await drive_epic(
             repo=repo, epic=epic, list_full=_list_full, is_active=_is_active,
             dispatch=_dispatch, wip_limit=wip_limit, budget_usd=budget_usd,
@@ -1041,9 +1182,37 @@ def console_routes(
             "epic": epic, "total": res.plan.total, "ready": res.plan.ready,
             "waiting": res.plan.waiting, "to_subdivide": res.plan.to_subdivide,
             "dispatched": res.dispatched, "subdivided": res.subdivided,
+            "epic_subdividido": raiz_subdividida,  # sub-issues criadas destrinchando o épico-raiz
             "spent_usd": round(res.spent_usd, 4), "budget_usd": res.budget_usd,
             "budget_blocked": res.budget_blocked,
         })
+
+    async def issue_resolve_action(request: Request) -> JSONResponse:
+        # RESOLUÇÃO conversacional de uma needs-human (trilha O): abre uma SESSÃO VIVA do motor
+        # (agent='resolve', persona de PARCEIRO) ancorada na issue p/ o humano RESOLVER conversando.
+        # NÃO é harness, é problem-solving com o motor. O cockpit abre o Chat nesse run.
+        if _unauthorized(request):
+            return JSONResponse({"error": "unauthorized"}, status_code=401)
+        repo = request.query_params.get("repo") or default_repo
+        number = int(request.path_params["number"])
+        if not repo:
+            return JSONResponse({"error": "repo não configurado"}, status_code=409)
+        if start_session is None:
+            return JSONResponse(
+                {"error": "sessão viva indisponível (sem motor claude_code)"}, status_code=409
+            )
+        when = datetime.now(UTC)
+        ev = GithubEvent(
+            tenant=tenant, repo=repo, issue_id=str(number), agent="resolve",
+            idempotency_key=f"resolve:{repo}:{number}:{when.isoformat()}",
+        )
+        run, _ = await store.insert_run_if_absent(ev, when)
+        await start_session(
+            run,
+            "Vamos resolver esta issue juntos. O fleet não conseguiu verificar — me ajude a "
+            "entender as opções (device farm, QA manual, mock, adiar), decidir e registrar.",
+        )
+        return JSONResponse({"run_id": run.id})
 
     async def correct_pr_action(request: Request) -> JSONResponse:
         # B: corrigir um PR JÁ ABERTO conforme o review. Enfileira um run `agent='correct'` que o
@@ -1132,6 +1301,70 @@ def console_routes(
         stages = await live_models.set_models(updates)
         return JSONResponse({"stages": stages})
 
+    async def accounts_list(request: Request) -> JSONResponse:
+        # contas de provedor (multi-provedor, trilha O) — forma pública, sem segredo.
+        if _unauthorized(request):
+            return JSONResponse({"error": "unauthorized"}, status_code=401)
+        if live_accounts is None:
+            return JSONResponse({"error": "contas indisponíveis"}, status_code=409)
+        return JSONResponse({"accounts": live_accounts.snapshot()})
+
+    async def accounts_save(request: Request) -> JSONResponse:
+        # cria/atualiza conta; segredo ausente preserva o atual (a UI manda redacted). Hot-reload.
+        if _unauthorized(request):
+            return JSONResponse({"error": "unauthorized"}, status_code=401)
+        if live_accounts is None:
+            return JSONResponse({"error": "contas indisponíveis"}, status_code=409)
+        payload = await request.json()
+        spec = {str(k): str(v) for k, v in payload.items()} if isinstance(payload, dict) else {}
+        res = await live_accounts.save(spec)
+        if isinstance(res, Err):
+            return JSONResponse({"error": res.error.message}, status_code=400)
+        return JSONResponse({"accounts": res.value})
+
+    async def accounts_delete(request: Request) -> JSONResponse:
+        if _unauthorized(request):
+            return JSONResponse({"error": "unauthorized"}, status_code=401)
+        if live_accounts is None:
+            return JSONResponse({"error": "contas indisponíveis"}, status_code=409)
+        res = await live_accounts.delete(request.path_params["account_id"])
+        if isinstance(res, Err):
+            return JSONResponse({"error": res.error.message}, status_code=400)
+        return JSONResponse({"accounts": res.value})
+
+    # Login mágico de assinatura Claude (trilha O): roda o `claude setup-token` no backend e devolve
+    # o LINK; o humano autoriza e cola o CÓDIGO; salvamos o token como conta anthropic_subscription.
+    claude_login = ClaudeLogin()
+
+    async def oauth_start(request: Request) -> JSONResponse:
+        if _unauthorized(request):
+            return JSONResponse({"error": "unauthorized"}, status_code=401)
+        res = await claude_login.start()
+        if isinstance(res, Err):
+            return JSONResponse({"error": res.error.message}, status_code=409)
+        return JSONResponse(res.value)  # {login_id, url}
+
+    async def oauth_submit(request: Request) -> JSONResponse:
+        if _unauthorized(request):
+            return JSONResponse({"error": "unauthorized"}, status_code=401)
+        if live_accounts is None:
+            return JSONResponse({"error": "contas indisponíveis"}, status_code=409)
+        payload = await request.json()
+        data = {str(k): str(v) for k, v in payload.items()} if isinstance(payload, dict) else {}
+        tok = await claude_login.submit(data.get("login_id", ""), data.get("code", ""))
+        if isinstance(tok, Err):
+            return JSONResponse({"error": tok.error.message}, status_code=400)
+        # grava o token colhido como conta de assinatura (anthropic_subscription)
+        saved = await live_accounts.save({
+            "id": data.get("id", "max"),
+            "kind": "anthropic_subscription",
+            "label": data.get("label", "Claude (assinatura)"),
+            "oauth_token": tok.value,
+        })
+        if isinstance(saved, Err):
+            return JSONResponse({"error": saved.error.message}, status_code=400)
+        return JSONResponse({"accounts": saved.value})
+
     async def dead_letter_list(request: Request) -> JSONResponse:
         if _unauthorized(request):
             return JSONResponse({"error": "unauthorized"}, status_code=401)
@@ -1180,6 +1413,7 @@ def console_routes(
         Route("/issues/{number:int}/refine-engine", refine_with_engine, methods=["POST"]),
         Route("/issues/{number:int}/implement", implement_with_engine, methods=["POST"]),
         Route("/epics/{number:int}/drive", drive_epic_action, methods=["POST"]),
+        Route("/issues/{number:int}/resolve", issue_resolve_action, methods=["POST"]),
         Route("/issues/{number:int}/breakdown", issue_breakdown_propose, methods=["POST"]),
         Route("/issues/{number:int}/breakdown/apply", issue_breakdown_apply, methods=["POST"]),
         Route(
@@ -1187,6 +1421,7 @@ def console_routes(
             issue_breakdown_draft,
             methods=["GET", "PUT", "DELETE"],
         ),
+        Route("/prs", list_prs_action, methods=["GET"]),
         Route("/prs/{number:int}/review", review_pr_action, methods=["POST"]),
         Route("/prs/{number:int}/correct", correct_pr_action, methods=["POST"]),
         Route("/executions/{run_id:int}/proposal", proposal),
@@ -1197,6 +1432,14 @@ def console_routes(
         Route("/overview", overview),
         Route("/models", models_list),
         Route("/models", models_update, methods=["PUT"]),
+        Route("/autonomy", autonomy_set, methods=["PUT"]),
+        Route("/flags", flags_get),
+        Route("/flags", flags_set, methods=["PUT"]),
+        Route("/accounts", accounts_list),
+        Route("/accounts", accounts_save, methods=["POST"]),
+        Route("/accounts/oauth/start", oauth_start, methods=["POST"]),
+        Route("/accounts/oauth/submit", oauth_submit, methods=["POST"]),
+        Route("/accounts/{account_id:str}", accounts_delete, methods=["DELETE"]),
     ]
 
 

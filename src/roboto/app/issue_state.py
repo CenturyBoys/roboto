@@ -38,8 +38,16 @@ _BY_AGENT_STATE: dict[tuple[str, RunState], str] = {
     ("correct", RunState.DONE): "status:done",
 }
 _BY_STATE: dict[RunState, str] = {
-    RunState.WAITING: "status:blocked",
-    RunState.FAILED: "status:blocked",
+    # ESPERA ≠ BLOQUEIO: run em WAITING vira `status:waiting` (NÃO `status:blocked`). Senão o gate
+    # recusava re-tentar a issue, que ia pra WAITING de novo → projetava blocked → loop (igual ao
+    # FAILED). `status:blocked` é SÓ bloqueio real (humano/refino + graph-doctor); o projetor o
+    # PRESERVA (não sobrescreve — ver set_issue_state_label). `status:waiting` não bloqueia o gate.
+    RunState.WAITING: "status:waiting",
+    # FALHA ≠ BLOQUEIO: run que falhou vira `status:failed` (NÃO `status:blocked`). Senão o dep-gate
+    # recusava re-tentar a issue (que não está bloqueada por dep nenhuma) e o graph-doctor brigava
+    # com o projetor — a issue se auto-travava pelo próprio erro. `status:failed` não bloqueia: o
+    # driver re-despacha quando a causa some; o graph-doctor (só mexe em `status:blocked`) ignora.
+    RunState.FAILED: "status:failed",
 }
 
 STATUS_PREFIX = "status:"

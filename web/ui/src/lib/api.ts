@@ -12,21 +12,23 @@ import type {
   IssueList,
   Overview,
   PrDiff,
+  ProviderAccountPublic,
   RefineStep,
   SetupStatus,
   StageModel,
   Terminal,
 } from '@/types'
 
-// O bearer do console (CONSOLE_TOKEN) vive no localStorage; toda chamada o injeta no header.
-const TOKEN_KEY = 'rtok'
+import { getActiveConnection, setActiveToken } from '@/lib/connections'
 
+// A conexão ATIVA (torre de controle, multi-backend) é a fonte da base URL + do bearer. `getToken`/
+// `setToken` operam sobre ela (compat com o input "Token do console" do menu). Ver `connections.ts`.
 export function getToken(): string {
-  return localStorage.getItem(TOKEN_KEY) ?? ''
+  return getActiveConnection().token
 }
 
 export function setToken(token: string): void {
-  localStorage.setItem(TOKEN_KEY, token)
+  setActiveToken(token)
 }
 
 export class ApiError extends Error {
@@ -41,9 +43,11 @@ export class ApiError extends Error {
 }
 
 async function api<T>(path: string, init?: RequestInit): Promise<T> {
-  const res = await fetch(path, {
+  // prefixa a base da conexão ativa (''=mesmo host); remoto exige CORS no backend (próximo corte).
+  const conn = getActiveConnection()
+  const res = await fetch(`${conn.url}${path}`, {
     ...init,
-    headers: { ...init?.headers, Authorization: `Bearer ${getToken()}` },
+    headers: { ...init?.headers, Authorization: `Bearer ${conn.token}` },
   })
   if (!res.ok) {
     const detail = await res
@@ -87,12 +91,17 @@ export type DriveResult = {
   to_subdivide: number[]
   dispatched: number[]
   subdivided: number[]
+  epic_subdividido: number[] // sub-issues criadas destrinchando o épico-raiz (▶ auto-breakdown)
   spent_usd: number
   budget_usd: number
   budget_blocked: boolean
 }
 export const driveEpic = (n: number) =>
   api<DriveResult>(`/epics/${n}/drive`, { method: 'POST' })
+// Resolver uma needs-human CONVERSANDO com o motor: abre uma sessão viva (agent='resolve') ancorada
+// na issue e devolve o run_id p/ o cockpit abrir o Chat. Não é harness — é problem-solving com o motor.
+export const resolveIssue = (n: number) =>
+  api<{ run_id: number }>(`/issues/${n}/resolve`, { method: 'POST' })
 // Breakdown de épico (#203): PROPÕE sub-issues esqueleto — não cria nada. 409 se não parece épico.
 export const proposeBreakdown = (n: number, transcript: [string, string][]) =>
   api<BreakdownStep>(`/issues/${n}/breakdown`, {
@@ -115,6 +124,31 @@ export const saveModels = (updates: Record<string, string>) =>
     headers: { 'content-type': 'application/json' },
     body: JSON.stringify({ updates }),
   })
+// Contas de provedor (multi-provedor, trilha O): CRUD + hot-reload. A listagem nunca traz segredo.
+export const listAccounts = () =>
+  api<{ accounts: ProviderAccountPublic[] }>(`/accounts`)
+// Criar/atualizar: segredo em branco PRESERVA o atual (não precisa re-colar p/ trocar o label).
+export const saveAccount = (spec: Record<string, string>) =>
+  api<{ accounts: ProviderAccountPublic[] }>(`/accounts`, {
+    method: 'POST',
+    headers: { 'content-type': 'application/json' },
+    body: JSON.stringify(spec),
+  })
+export const deleteAccount = (id: string) =>
+  api<{ accounts: ProviderAccountPublic[] }>(`/accounts/${encodeURIComponent(id)}`, {
+    method: 'DELETE',
+  })
+// Login mágico de assinatura Claude: start roda `claude setup-token` no backend e devolve o link;
+// submit entrega o código colado e grava o token como conta anthropic_subscription.
+export const oauthStart = () =>
+  api<{ login_id: string; url: string }>(`/accounts/oauth/start`, { method: 'POST' })
+export const oauthSubmit = (body: Record<string, string>) =>
+  api<{ accounts: ProviderAccountPublic[] }>(`/accounts/oauth/submit`, {
+    method: 'POST',
+    headers: { 'content-type': 'application/json' },
+    body: JSON.stringify(body),
+  })
+
 // Rascunho DURÁVEL do breakdown (#203): salvo no backend → sobrevive a F5 e troca de dispositivo.
 export const getBreakdownDraft = (n: number) =>
   api<{ items: BreakdownItem[] | null }>(`/issues/${n}/breakdown/draft`)
@@ -136,6 +170,9 @@ export const reviewPr = (n: number) =>
 // branch do PR (checkout → review → corrige → force-push → re-review). Acompanhe em Execuções.
 export const correctPr = (n: number) =>
   api<{ run_id: number }>(`/prs/${n}/correct`, { method: 'POST' })
+// PRs abertos do repo — pra escolher na tela de Revisar PR em vez de digitar o número.
+export type OpenPr = { number: number; title: string; author: string }
+export const listOpenPrs = () => api<{ repo: string; prs: OpenPr[] }>('/prs')
 export const listInteractions = () => api<{ interactions: Interaction[] }>('/interactions')
 export const answerInteraction = (id: number, answer: string) =>
   api<{ id: number; accepted: boolean; status: string }>(`/interactions/${id}/answer`, {
@@ -179,6 +216,34 @@ export const revertExecution = (id: number) =>
 
 // Setup mode (trilha O): o daemon serve /healthz com o modo; a tela de config usa status/save.
 export const getHealth = () => api<Health>('/healthz')
+// Saúde de UMA conexão específica (ponto verde/âmbar/vermelho do agente no sidebar) — não usa a
+// conexão ativa: aponta direto pra `conn` pra sondar backends que NÃO estão selecionados.
+export async function probeHealth(conn: { url: string; token: string }): Promise<Health> {
+  const res = await fetch(`${conn.url}/healthz`, {
+    headers: { Authorization: `Bearer ${conn.token}` },
+  })
+  if (!res.ok) throw new ApiError(res.status)
+  return (await res.json()) as Health
+}
+// Régua de autonomia ao vivo (trilha O): muda o nível (careful/normal/free); persiste no app_config.
+export const setAutonomy = (level: string) =>
+  api<{ autonomy: string }>(`/autonomy`, {
+    method: 'PUT',
+    headers: { 'content-type': 'application/json' },
+    body: JSON.stringify({ level }),
+  })
+// Flags booleanas do fleet (ao vivo). close_minors = polir menores; auto_merge = mergear PR
+// aprovado+CI verde (inverte D7 "merge humano"; default off).
+export type FleetFlags = { close_minors: boolean; auto_merge: boolean }
+export const getFlags = () => api<FleetFlags>('/flags')
+export const setFlag = (flag: Partial<FleetFlags>) =>
+  api<FleetFlags>(`/flags`, {
+    method: 'PUT',
+    headers: { 'content-type': 'application/json' },
+    body: JSON.stringify(flag),
+  })
+export const setCloseMinors = (close_minors: boolean) => setFlag({ close_minors })
+export const setAutoMerge = (auto_merge: boolean) => setFlag({ auto_merge })
 export const getSetupStatus = () => api<SetupStatus>('/setup/status')
 export const saveSetup = (values: Record<string, string>) =>
   api<SetupStatus & { saved: string[] }>('/setup', {

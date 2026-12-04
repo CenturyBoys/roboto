@@ -48,3 +48,17 @@ def test_busca_que_falha_nao_derruba() -> None:
 
     rs = reuse_stat(_DIFF, "/w", has_def=boom)
     assert rs.reused == 0 and rs.total == 2  # fail-open: conta como não-reusado
+
+
+def test_amostra_bound_de_simbolos() -> None:
+    # diff grande (muitos símbolos) → cada símbolo é um git grep; o teto evita congelar o ciclo.
+    # Monta 200 chamadas distintas; com max_syms=5 só 5 são consultadas (total<=5).
+    added = "".join(f"+  foo{i}()\n" for i in range(200))
+    calls_seen: list[str] = []
+
+    def spy(_wd: str, sym: str) -> bool:
+        calls_seen.append(sym)
+        return True
+
+    rs = reuse_stat(added, "/w", has_def=spy, max_syms=5)
+    assert rs.total == 5 and len(calls_seen) == 5  # amostrou, não consultou os 200

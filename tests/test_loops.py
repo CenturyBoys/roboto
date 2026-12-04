@@ -3,15 +3,53 @@
 from __future__ import annotations
 
 import asyncio
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 
-from roboto.app.loops import poll_tick, run_periodic
+from roboto.app.loops import poll_tick, process_stall_watchdog, run_periodic
 from roboto.channels.model import InboundMessage, MessageKind, OutboundMessage
 from roboto.llm.stub import StubModelGateway, StubTranscriber
+from roboto.orchestrator.model import GithubEvent, RunState
 from roboto.orchestrator.store import InMemoryStore
 from roboto.result import Ok
 
 _T0 = datetime(2026, 1, 1, tzinfo=UTC)
+
+
+async def _running_run(store: InMemoryStore, when: datetime, issue: str = "7") -> int:
+    ev = GithubEvent(
+        tenant="acme", repo="acme/app", issue_id=issue, agent="impl", idempotency_key=f"k{issue}"
+    )
+    run, _ = await store.insert_run_if_absent(ev, when)
+    await store.set_state(run.id, RunState.RUNNING, when)  # updated_at = when (sem evento ainda)
+    return run.id
+
+
+async def test_watchdog_mata_run_zumbi_e_grava_motivo() -> None:
+    store = InMemoryStore()
+    rid = await _running_run(store, _T0)  # RUNNING, "última atividade" = _T0
+    agora = _T0 + timedelta(seconds=1200)  # 20min de silêncio > limite 900s
+    mortos = await process_stall_watchdog(
+        store, tenant="acme", now=agora, zombie_timeout_s=900.0, is_live=lambda _rid: False,
+    )
+    assert mortos == [rid]
+    run = next(r for r in await store.list_runs("acme", 10) if r.id == rid)
+    assert run.state is RunState.FAILED  # reclamado
+    evs = await store.session_events(rid, 0, 50)
+    assert any("watchdog" in e.text for e in evs)  # motivo GRAVADO (observável)
+
+
+async def test_watchdog_poupa_run_vivo_e_sessao_viva() -> None:
+    store = InMemoryStore()
+    recente = await _running_run(store, _T0, issue="7")  # pouca atividade atrás → não é zumbi
+    vivo_hub = await _running_run(store, _T0 - timedelta(hours=1), issue="8")  # velho MAS no hub
+    agora = _T0 + timedelta(seconds=120)  # só 2min p/ o recente
+    mortos = await process_stall_watchdog(
+        store, tenant="acme", now=agora, zombie_timeout_s=900.0,
+        is_live=lambda rid: rid == vivo_hub,  # #8 tem sessão viva no hub → pular
+    )
+    assert mortos == []  # nenhum morto: um é recente, o outro está vivo no hub
+    estados = {r.id: r.state for r in await store.list_runs("acme", 10)}
+    assert estados[recente] is RunState.RUNNING and estados[vivo_hub] is RunState.RUNNING
 
 
 async def test_run_periodic_stops_after_ticks() -> None:

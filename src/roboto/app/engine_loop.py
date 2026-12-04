@@ -31,20 +31,38 @@ ENGINE_IDLE_TIMEOUT = float(os.environ.get("ROBOTO_ENGINE_IDLE_TIMEOUT", "300"))
 _COST_PER_MTOK = 0.4  # custo aprox. Qwen/OpenRouter ($/milhão de tokens) — medir/afinar (L)
 
 
+def _default_idle_timeout() -> float:
+    """Timeout de inatividade efetivo, lido em CALL-TIME: ROBOTO_ENGINE_IDLE_TIMEOUT do os.environ
+    (configurável ao vivo — ex.: subir p/ aguentar o backoff de rate-limit da assinatura num issue
+    pesado) com fallback na constante do módulo (monkeypatchada em teste)."""
+    raw = os.environ.get("ROBOTO_ENGINE_IDLE_TIMEOUT")
+    return float(raw) if raw else ENGINE_IDLE_TIMEOUT
+
+
 async def guarded_events(
     events: AsyncIterator[EngineEvent], idle_timeout: float | None = None
 ) -> AsyncIterator[EngineEvent]:
     """Repassa os eventos do motor com watchdog de INATIVIDADE: se passar `idle_timeout`s sem
     nenhum evento, levanta `TimeoutError` em vez de pendurar o turno. O chamador trata como FAILED,
     então o run sai de RUNNING (destrava o lock por issue e permite retry). `idle_timeout=None` lê
-    `ENGINE_IDLE_TIMEOUT` em call-time (monkeypatchável em teste)."""
-    timeout = ENGINE_IDLE_TIMEOUT if idle_timeout is None else idle_timeout
+    `ROBOTO_ENGINE_IDLE_TIMEOUT` em call-time (fallback na constante, monkeypatchável em teste)."""
+    timeout = _default_idle_timeout() if idle_timeout is None else idle_timeout
     it = events.__aiter__()
     while True:
         try:
             event = await asyncio.wait_for(it.__anext__(), timeout)
         except StopAsyncIteration:
             return
+        except TimeoutError:
+            # watchdog disparou: FECHA o gerador do motor antes de propagar. Sem o aclose(), o
+            # subprocesso do CLI (e o Bash pendurado dentro dele) ficava ÓRFÃO vivo — consumindo
+            # cota/rate-limit e, no pior caso, segurando o repo. aclose() joga GeneratorExit no
+            # `async for message in query(...)` → o SDK encerra o subprocesso. Best-effort.
+            try:
+                await it.aclose()  # type: ignore[attr-defined]
+            except Exception:  # noqa: BLE001 — limpeza best-effort; o FAILED do chamador prevalece
+                pass
+            raise
         yield event
 
 

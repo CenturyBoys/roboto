@@ -23,6 +23,8 @@ from collections.abc import Callable
 from datetime import datetime
 
 from roboto.app.session_hub import SessionHub
+from roboto.engines.auth import resolve_engine_auth
+from roboto.llm.providers import ProviderAccount
 from roboto.orchestrator.model import Engine, Run
 from roboto.orchestrator.store import Store
 
@@ -47,6 +49,7 @@ async def drive_session(
     workdir: str,
     now: Callable[[], datetime],
     model: str = "",
+    accounts: dict[str, ProviderAccount] | None = None,
     mcp_servers: dict[str, object] | None = None,
     initial_prompt: str | None = None,
 ) -> None:
@@ -84,8 +87,33 @@ async def drive_session(
         )
 
     # Motor fixo do PoC: sem isto o CLI cai num default (ex.: um "claude-opus-*" inexistente no
-    # roteamento via ccr/OpenRouter), que derrubava a sessão do chat com erro de modelo.
-    model = model or os.environ.get("ROBOTO_COPILOT_MODEL", "").strip() or "qwen/qwen3-coder"
+    # roteamento via ccr/OpenRouter), que derrubava a sessão do chat com erro de modelo. Default cai
+    # no MOTOR do fleet (ROBOTO_ENGINE_MODEL, ex.: `max,sonnet`) antes do qwen: a sessão de
+    # resolução conversa na MESMA conta do ciclo, não num provedor solto.
+    model = (
+        model
+        or os.environ.get("ROBOTO_COPILOT_MODEL", "").strip()
+        or os.environ.get("ROBOTO_ENGINE_MODEL", "").strip()
+        or "qwen/qwen3-coder"
+    )
+
+    # AUTH por-run — a MESMA resolução do motor batch (`ClaudeCodeEngine._resolve_auth`). Sem isto o
+    # co-piloto abria o SDK SEM credencial: ambiente limpo (sem ccr global nem OAuth) → "Not logged
+    # in · Please run /login". Assinatura (`max,sonnet`) → OAuth + modelo pelado; legado (qwen) →
+    # aponta pro ccr das vars ROBOTO_CCR_*. O `env` vai no ClaudeAgentOptions (precede o herdado).
+    _auth = resolve_engine_auth(model, accounts or {})
+    engine_model = _auth.model or None
+    if not _auth.env_set and not _auth.env_unset:
+        engine_env: dict[str, str] = {}
+        _ccr = os.environ.get("ROBOTO_CCR_BASE_URL", "").strip()
+        if _ccr:
+            engine_env["ANTHROPIC_BASE_URL"] = _ccr
+            engine_env["ANTHROPIC_AUTH_TOKEN"] = os.environ.get("ROBOTO_CCR_AUTH_TOKEN", "")
+    else:
+        engine_env = dict(_auth.env_set)
+        for _k in _auth.env_unset:
+            if _k != "ANTHROPIC_BASE_URL":  # "" confundiria o CLI; o env herdado já está limpo
+                engine_env[_k] = ""
 
     # RETOMA a última sessão nativa do run (o refino / a mensagem anterior do chat): o motor volta
     # COM o contexto já lido, então responde DIRETO em vez de revarrer o repo do zero a cada
@@ -105,7 +133,8 @@ async def drive_session(
             # teto por mensagem: alto o bastante pra uma resposta real (ler pontual + responder) sem
             # empacar, mas ainda um backstop contra runaway. Com `resume`, raramente chega perto.
             max_turns=24,
-            model=model or None,
+            model=engine_model,
+            env=engine_env,
             mcp_servers=mcp_servers,
             resume=resume_id,
             disallowed_tools=blocked_tools if read_only else [],

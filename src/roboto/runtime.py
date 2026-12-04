@@ -14,14 +14,24 @@ from __future__ import annotations
 import asyncio
 import logging
 import os
+from collections.abc import Callable
 from datetime import UTC, datetime
 
 from roboto.app.compose import build_adapters
-from roboto.app.live_models import LiveModels
-from roboto.app.loops import poll_tick, process_refine_tick, process_run_tick, run_periodic
+from roboto.app.live_accounts import AccountSink, LiveAccounts
+from roboto.app.live_models import LiveModels, SwitchableEngine
+from roboto.app.loops import (
+    poll_tick,
+    process_driver_tick,
+    process_refine_tick,
+    process_run_tick,
+    process_stall_watchdog,
+    run_periodic,
+)
 from roboto.app.mcp_config import build_mcp_servers
 from roboto.app.session_hub import SessionHub
 from roboto.config import BOOTSTRAP_KEYS, Config, load_config, settable_from_env
+from roboto.engines.port import CodingEngine
 from roboto.engines.stub import StubEngine
 from roboto.llm.decide import Decider
 from roboto.orchestrator.core import publish_outbox, sweep
@@ -41,7 +51,54 @@ def _now() -> datetime:
     return datetime.now(UTC)
 
 
+# Persona do agente de RESOLUÇÃO (needs-human): parceiro de decisão, não implementador.
+_RESOLVE_PERSONA = (
+    "Você é um PARCEIRO DE RESOLUÇÃO. Esta issue foi encaminhada pro humano porque o fleet NÃO "
+    "consegue VERIFICÁ-LA sozinho (device físico real, QA manual ou decisão de produto). Seu "
+    "objetivo NÃO é implementar — é ajudar o humano a DECIDIR e DOCUMENTAR: pesquise alternativas "
+    "(device farm, BrowserStack, QA manual, mock, adiar), exponha trade-offs claros, rascunhe o "
+    "plano. Se a solução tiver parte VERIFICÁVEL (ex.: um e2e), proponha-a como issue nova pro "
+    "fleet executar (via gh). Ao fim, quando decidirem: poste a decisão como comentário na issue "
+    "(gh), e FECHE a needs-human (gh issue close) OU abra o follow-up. Você NÃO encosta no "
+    "irredutível (não há celular físico aqui) — ajuda a escolher o caminho e registra."
+)
+
+
+def _probe_chromium() -> bool:
+    """Sobe o chromium do Playwright headless e confere que ele RESPONDE (binário existe + libs de
+    sistema OK). True = saudável. Determinístico, sem rede. Chamado 1x no boot (preflight)."""
+    import glob
+    import subprocess
+
+    base = os.environ.get("PLAYWRIGHT_BROWSERS_PATH") or os.path.expanduser(
+        "~/.cache/ms-playwright"
+    )
+    # Playwright novo (Chrome for Testing) instala em `chrome-linux64/chrome`; o antigo em
+    # `chrome-linux/chrome`. Glob cobre os dois (senão falso-negativo "chromium não sobe").
+    cands = sorted(glob.glob(f"{base}/chromium-*/chrome-linux*/chrome"))
+    if not cands:
+        return False
+    try:
+        r = subprocess.run(  # noqa: S603 — binário fixo do playwright, args fixos
+            [cands[-1], "--headless", "--no-sandbox", "--disable-gpu", "--version"],
+            capture_output=True, timeout=30,
+        )
+        return r.returncode == 0
+    except (OSError, subprocess.SubprocessError):
+        return False
+
+
 async def _run_daemon(config: Config, store: Store) -> None:
+    # VERBOSE (ROBOTO_VERBOSE): sobe o logger `roboto` p/ DEBUG — testes locais e correção de falhas
+    # nossas (ver os pontos: claim, stall, watchdog, refresh de token). Garante um handler se o
+    # ambiente não configurou logging (fora do uvicorn). Off = INFO (barulho mínimo em produção).
+    if config.verbose:
+        _root = logging.getLogger("roboto")
+        _root.setLevel(logging.DEBUG)
+        if not logging.getLogger().handlers:
+            logging.basicConfig(level=logging.DEBUG)
+        logger.info("modo VERBOSE ligado (DEBUG) — diagnóstico detalhado")
+
     adapters = build_adapters(config, store)  # router inclui telegram_question
     hub = SessionHub()  # sessões vivas do co-piloto (Fatia 5); o driver interativo as registra
 
@@ -60,6 +117,12 @@ async def _run_daemon(config: Config, store: Store) -> None:
         },
     )
 
+    # contas de provedor ao vivo (multi-provedor, trilha O): CRUD + hot-reload. Sinks = gateway +
+    # motores (appendados quando construídos abaixo). Mesma lista por referência — requests só
+    # chegam pós-boot, então os motores já estão lá.
+    account_sinks: list[AccountSink] = [adapters.gateway]
+    live_accounts = LiveAccounts(store, _now, adapters.accounts, account_sinks)
+
     async def start_live_session(run: Run, initial_prompt: str) -> bool:
         """Abre uma sessão viva/steerable sob demanda para `run`, ligando o driver
         interativo (`drive_session`/`ClaudeSDKClient`) como task de fundo — é o que
@@ -76,9 +139,11 @@ async def _run_daemon(config: Config, store: Store) -> None:
         hub.open(run.id)  # abre já: a próxima mensagem do chat acha a LiveSession (sem corrida)
         # refino é read-only (lê p/ fundamentar, não implementa) — vale nos dois drivers
         read_only = run.agent == "refine"
-        # busca web (Tavily) só no refino (H): fundamentar a issue com fontes externas (#203)
+        # busca web (Tavily): refino (fundamentar issue, #203) E resolução (pesquisar alternativas:
+        # device farm/QA/workaround p/ o handoff). Web = agente que DECIDE, não que implementa.
+        web = run.agent in ("refine", "resolve")
         mcp: dict[str, object] | None = build_mcp_servers(
-            code_intel=config.code_intel, tavily_key=config.tavily_api_key, web=read_only
+            code_intel=config.code_intel, tavily_key=config.tavily_api_key, web=web
         )
 
         # injeta o contexto da issue (repo + #N + corpo) ANTES da mensagem do humano — senão o
@@ -93,6 +158,11 @@ async def _run_daemon(config: Config, store: Store) -> None:
                     f"(cwd {f'/work/{run.repo}'}).\nTítulo: {title}\nCorpo atual:\n{body}\n\n"
                     f"Mensagem do humano: {initial_prompt}"
                 )
+        # PERSONA de RESOLUÇÃO (trilha O): a needs-human não se implementa — se RESOLVE conversando.
+        # O motor é PARCEIRO (decidir+documentar), não implementador: pode comentar/fechar a issue e
+        # abrir follow-up VERIFICÁVEL (gh), mas NÃO encosta no irredutível (device físico).
+        if run.agent == "resolve":
+            prompt = _RESOLVE_PERSONA + "\n\n" + prompt
 
         async def _drive() -> None:
             try:
@@ -111,6 +181,7 @@ async def _run_daemon(config: Config, store: Store) -> None:
                     await drive_session(
                         store, hub, run=run, chat_id=config.chat_id,
                         workdir=f"/work/{run.repo}", now=_now,
+                        accounts=adapters.accounts,  # MESMA auth do motor (OAuth assinatura/ccr)
                         mcp_servers=mcp, initial_prompt=prompt,
                     )
             except Exception:  # noqa: BLE001 — task de fundo: loga e encerra limpo
@@ -124,6 +195,7 @@ async def _run_daemon(config: Config, store: Store) -> None:
     app = build_app(
         store, config=config, hub=hub, issue_source=adapters.github,
         gateway=adapters.gateway, start_session=start_live_session, live_models=live_models,
+        live_accounts=live_accounts,
     )
     stop = asyncio.Event()
 
@@ -146,12 +218,17 @@ async def _run_daemon(config: Config, store: Store) -> None:
     from roboto.app.preflight import check as preflight_check
 
     _free_mb = shutil.disk_usage("/").free // (1024 * 1024)
+    # HEALTH do chromium (pedido do dono): sobe o browser headless 1x no boot e confere que ele
+    # RESPONDE — pega "libs faltando / binário ausente" ANTES do motor tentar reproduzir UI e
+    # estourar no meio do run. Só com browser ligado. Em thread (launch bloqueante), best-effort.
+    _browser_ok = await asyncio.to_thread(_probe_chromium) if config.browser else None
     _pf = preflight_check(
         env=os.environ,
         required_keys=("OPENROUTER_API_KEY",),
         workdir=f"/work/{config.default_repo}",
         min_disk_mb=500,
         disk_free_mb=_free_mb,
+        browser_ok=_browser_ok,
     )
     for _c in _pf.checks:
         print(f"[preflight] {'✓' if _c.ok else '✗'} {_c.name}: {_c.detail}")
@@ -178,73 +255,104 @@ async def _run_daemon(config: Config, store: Store) -> None:
             )
 
         tasks.append(run_periodic(_run_stub, 5.0, stop))
-    elif config.engine == "claude_code":
+    elif config.engine in ("claude_code", "codex", "aider"):
         from roboto.app.git_ops import SubprocessGit
         from roboto.app.pr_cycle import process_correct_tick, process_pr_run_tick
         from roboto.app.scope import process_scope_tick
-        from roboto.engines.claude_code import ClaudeCodeEngine
 
-        # imagem roda NÃO-root -> bypassPermissions (full-auto: git/pnpm/abrir PR).
-        # code-intel (ide_cc) ligado por config -> navegação semântica, menos token (F).
-        # impl NÃO recebe busca web (least-privilege, H) — só o refiner (abaixo).
-        mcp: dict[str, object] | None = build_mcp_servers(code_intel=config.code_intel)
-        # Modelo FIXO (ccr→OpenRouter/Qwen): sem isto o CLI cai no default (claude-opus-*), que o
-        # ccr não roteia → a query falha com "selected model ... may not exist". O co-piloto já
-        # fixava; o batch (impl/refino) precisa do mesmo pino.
-        # DEVE bater com um id do poc/ccr.config.json (senão ccr responde unrecognized_model e o
-        # run trava em running). Env p/ não voltar a driftar quando o ccr mudar o id.
-        engine_model = os.environ.get("ROBOTO_ENGINE_MODEL", "qwen/qwen3-coder-next")
-        # max_turns=80: implementação é mais longa que o refino (editar + rodar checks + corrigir),
-        # mas ainda um backstop contra flail infinito (ex.: loop tentando instalar deps).
-        claude = ClaudeCodeEngine(
-            model=engine_model, permission_mode="bypassPermissions", mcp_servers=mcp,
-            max_turns=120,  # folga p/ motor verborrágico (devstral explora muito); #232
-            max_resumes=2,  # ao bater o teto, RESUME e conclui (WIP no /work) em vez de FAILED
-            # liga reasoning p/ modelos reasoning-mandatory via ccr (gpt-oss); 0 = desligado
-            max_thinking_tokens=int(os.environ.get("ROBOTO_THINKING_TOKENS", "0") or "0"),
-            # budget de tokens (#242 Fatia 2): estourou → não resume e termina (corta o burn de
-            # flailing, ex.: exec #80 = 194k). 0 = desligado. ROBOTO_TURN_TOKEN_BUDGET.
-            token_budget=int(os.environ.get("ROBOTO_TURN_TOKEN_BUDGET", "0") or "0"),
-            # buffer do SDK (#70/#83): default 1MB mata run verboso. Sobe p/ 10MB. 0 = default.
-            max_buffer_size=int(os.environ.get("ROBOTO_MAX_BUFFER_SIZE", str(10 * 1024 * 1024))),
-            # cap de flailing (#96): corta o run que loopa (172 tools, 3.4M) mid-stream. 0=sem cap.
-            max_tools=int(os.environ.get("ROBOTO_MAX_TOOLS", "80") or "80"),
-        )
-        # ESCADA worker→gerente→humano (fatia 1, épico #322): fábrica do motor-GERENTE (modelo
-        # FORTE, agêntico) que o pr_cycle chama ANTES de escalar pro humano quando o worker empaca.
-        # Mais turnos/tools que o worker — é o resgate. Só liga se ROBOTO_MANAGER_MODEL setado.
-        _manager_model = os.environ.get("ROBOTO_MANAGER_MODEL", "")
+        # motores CLI "simples" (Codex/Aider) vs. Claude Code. Codex/Aider são CodingEngine como o
+        # Claude Code — os mesmos ticks os consomem; v1 deles não tem manager/aprovação-por-ação
+        # (rodam full-auto, sem hook de permissão) → essas features ficam OFF.
+        is_cli_simple = config.engine in ("codex", "aider")
+        impl_engine: SwitchableEngine
+        if is_cli_simple:
+            cli_model = os.environ.get("ROBOTO_ENGINE_MODEL", "")
+            refine_cli_model = config.refine_model or cli_model
+            if config.engine == "codex":
+                from roboto.engines.codex import CodexEngine
 
-        def _make_manager() -> ClaudeCodeEngine:
-            return ClaudeCodeEngine(
-                model=_manager_model, permission_mode="bypassPermissions", mcp_servers=mcp,
-                max_turns=120, max_tools=120, max_buffer_size=10 * 1024 * 1024,
+                # "conta,modelo" (ex.: "openai,gpt-5-codex"); openai_subscription usa o $CODEX_HOME.
+                impl_engine = CodexEngine(model=cli_model, accounts=adapters.accounts)
+                refiner_engine: SwitchableEngine = CodexEngine(
+                    model=refine_cli_model, accounts=adapters.accounts
+                )
+            else:
+                from roboto.engines.aider import AiderEngine
+
+                # open-source: "openrouter,qwen/…" vira openrouter/qwen/… no litellm (mesmo LLM).
+                impl_engine = AiderEngine(model=cli_model, accounts=adapters.accounts)
+                refiner_engine = AiderEngine(
+                    model=refine_cli_model, accounts=adapters.accounts
+                )
+            make_manager: Callable[[], CodingEngine] | None = None
+        else:
+            from roboto.engines.claude_code import ClaudeCodeEngine
+
+            # imagem roda NÃO-root -> bypassPermissions (full-auto: git/pnpm/abrir PR).
+            # code-intel (ide_cc) ligado por config -> navegação semântica, menos token (F).
+            # impl NÃO recebe busca web (least-privilege, H) — só o refiner (abaixo).
+            # impl/gerente ganham o Playwright (browser headless): sobem o serviço e navegam nele
+            # p/ reproduzir/validar UI (header da câmera, e2e). Refino NÃO (least-privilege).
+            mcp: dict[str, object] | None = build_mcp_servers(
+                code_intel=config.code_intel, browser=config.browser
             )
+            # Modelo FIXO (ccr→OpenRouter/Qwen): sem isto o CLI cai no default (claude-opus-*), que
+            # o ccr não roteia → a query falha ("selected model may not exist"). O co-piloto já
+            # fixava; o batch (impl/refino) precisa do mesmo pino.
+            engine_model = os.environ.get("ROBOTO_ENGINE_MODEL", "qwen/qwen3-coder-next")
+            impl_engine = ClaudeCodeEngine(
+                model=engine_model, permission_mode="bypassPermissions", mcp_servers=mcp,
+                max_turns=120,  # folga p/ motor verborrágico (devstral explora muito); #232
+                max_resumes=2,  # ao bater o teto, RESUME e conclui (WIP no /work) em vez de FAILED
+                max_thinking_tokens=int(os.environ.get("ROBOTO_THINKING_TOKENS", "0") or "0"),
+                token_budget=int(os.environ.get("ROBOTO_TURN_TOKEN_BUDGET", "0") or "0"),
+                max_buffer_size=int(
+                    os.environ.get("ROBOTO_MAX_BUFFER_SIZE", str(10 * 1024 * 1024))
+                ),
+                max_tools=int(os.environ.get("ROBOTO_MAX_TOOLS", "80") or "80"),
+                accounts=adapters.accounts,  # multi-provedor (O): assinatura/API direta por prefixo
+            )
+            # ESCADA worker→gerente→humano (#322): fábrica do motor-GERENTE (modelo FORTE) que o
+            # pr_cycle chama ANTES de escalar pro humano quando o worker empaca. Só se setado.
+            _manager_model = os.environ.get("ROBOTO_MANAGER_MODEL", "")
 
-        make_manager = _make_manager if _manager_model else None
-        # motor dedicado ao refino (read-only por prompt): evita corrida com o ciclo de PR.
-        # max_turns=60: refino é LER+PROPOR; o PROMPT força parar em ~10 consultas, mas issues de
-        # "discovery" puxam o modelo a explorar — teto um pouco maior como rede, e o prompt obriga
-        # a terminar com a proposta (senão batia no teto em 0 mensagens e falhava).
-        # least privilege (H): o refino é read-only (LÊ e PROPÕE a issue) — negar mutação/shell
-        # fecha a brecha por política determinística, não só pelo prompt "read-only por prompt".
-        from roboto.app.tool_policy import disallowed_tools_for
+            def _make_manager() -> CodingEngine:
+                return ClaudeCodeEngine(
+                    model=_manager_model, permission_mode="bypassPermissions", mcp_servers=mcp,
+                    max_turns=120, max_tools=120, max_buffer_size=10 * 1024 * 1024,
+                    accounts=adapters.accounts,
+                )
 
-        # refiner: só code-intel. A busca web é HARNESS-DRIVEN (pre-step no process_refine_tick
-        # roda o Tavily e injeta as fontes no prompt) — modelo local não invoca MCP de forma
-        # confiável (#203, teste 2026-11-04: GLM travou no ToolSearch).
-        refine_mcp = build_mcp_servers(code_intel=config.code_intel)
-        refiner_engine = ClaudeCodeEngine(
-            model=config.refine_model or engine_model,  # REFINE_MODEL: raciocínio forte no refino
-            permission_mode="bypassPermissions",
-            disallowed_tools=disallowed_tools_for("refine"),
-            mcp_servers=refine_mcp,
-            max_turns=60,
-        )
+            make_manager = _make_manager if _manager_model else None
+            # refiner read-only (least-privilege, H): nega mutação/shell por política determinista.
+            from roboto.app.tool_policy import disallowed_tools_for
+
+            refine_mcp = build_mcp_servers(code_intel=config.code_intel)
+            refiner_engine = ClaudeCodeEngine(
+                model=config.refine_model or engine_model,
+                permission_mode="bypassPermissions",
+                disallowed_tools=disallowed_tools_for("refine"),
+                mcp_servers=refine_mcp,
+                max_turns=60,
+                accounts=adapters.accounts,
+            )
         # liga os motores ao switcher (trilha I): troca de REFINE_MODEL/ROBOTO_ENGINE_MODEL na UI
         # chama engine.set_model() e vale do próximo run — sem restart.
-        live_models.register_engine("impl", claude)
+        live_models.register_engine("impl", impl_engine)
         live_models.register_engine("refine", refiner_engine)
+        # motores também são sinks de contas (hot-reload de credencial sem restart, trilha O)
+        account_sinks.extend([impl_engine, refiner_engine])
+        # provisiona o /work: a imagem do compose não tem o entrypoint do poc que clona o repo —
+        # sem isto o ciclo do motor falha com "No such file or directory: /work/<repo>". Clona os
+        # repos-alvo (idempotente) via GITHUB_API_TOKEN, com a identidade do fleet.
+        from roboto.app.workspace import ensure_repo_cloned
+
+        for repo_alvo in sorted(config.repos):
+            cloned = await ensure_repo_cloned(repo_alvo, token=config.github.api_token)
+            if isinstance(cloned, Err):
+                logger.warning("workspace: %s", cloned.error.message)
+            else:
+                logger.info("workspace: repo pronto em %s", cloned.value)
         # Jev (degrau-2): decide a CRITICIDADE da pesquisa web no refino (trilha I/#222). Vazio =
         # sem Jev → o gate cai no keyword determinístico (degrau-1). Isolado atrás da porta Decider.
         refine_decider: Decider | None = None
@@ -270,26 +378,32 @@ async def _run_daemon(config: Config, store: Store) -> None:
 
         async def _run_refine() -> None:
             # refino engine-scoped (Fatia 6/C): o motor LÊ o repo e propõe a issue (feed ao vivo)
+            # régua de autonomia: SÓ no `free` um DoR validado aplica sozinho na issue; em `normal`
+            # e `careful` fica PROPOSTA p/ OK humano (aplicar o refino na issue pede aprovação).
+            # Alto risco (merge/delete) nunca é auto, em nível nenhum.
+            _apply_dor = os.environ.get("ROBOTO_AUTONOMY", "free") == "free"
             await process_refine_tick(
                 refiner_engine, store, adapters.github,
                 tenant=config.tenant, chat_id=config.chat_id, now=_now,
                 tavily_key=config.tavily_api_key, gateway=adapters.gateway,
                 decider=refine_decider, code_intel=config.code_intel,
-                persona=config.refine_persona,
+                persona=config.refine_persona, auto_apply_dor=_apply_dor,
             )
 
         # gate por ação no loop (#271, opt-in via ROBOTO_APPROVAL=1). Default OFF → fluxo autônomo
         # intacto. Nível FREE = só irreversível/high-risk pede humano (ROBOTO_AUTONOMY troca).
         from roboto.app.policy import policy_from_autonomy
 
-        _approval_on = os.environ.get("ROBOTO_APPROVAL", "") in ("1", "true", "yes")
+        # codex v1 não tem gate por ação no caminho `exec` → approval só no Claude Code.
+        _approval_raw = os.environ.get("ROBOTO_APPROVAL", "") in ("1", "true", "yes")
+        _approval_on = _approval_raw and not is_cli_simple
         _autonomy = os.environ.get("ROBOTO_AUTONOMY", "free")
         _approval_policy = policy_from_autonomy(_autonomy) if _approval_on else None
 
-        async def _run_claude() -> None:
+        async def _run_impl() -> None:
             # ciclo completo: motor->git->PR->review(≠autor)->correção. Merge = gate humano (D7).
             await process_pr_run_tick(
-                claude,
+                impl_engine,
                 adapters.gateway,
                 adapters.github,
                 store,
@@ -306,12 +420,16 @@ async def _run_daemon(config: Config, store: Store) -> None:
                 hub=hub if _approval_on else None,  # gate por ação (#271)
                 approval_policy=_approval_policy,
                 make_manager=make_manager,  # escada worker→gerente→humano (fatia 1, #322)
+                github_token=config.github.api_token,  # worktree isolado por-run (anti-contenção)
+                repo_bases=config.repo_bases,  # base POR-REPO (#331)
+                repo_models=config.repo_models,  # modelo do motor POR-REPO (#331 p2)
+                repo_personas=config.repo_personas,  # persona do impl POR-REPO (#331 p2)
             )
 
         async def _run_scope() -> None:
             # motor escaneia o repo (leitura) e monta a issue -> proposta no Telegram (G/F/I)
             await process_scope_tick(
-                claude, store, tenant=config.tenant, workdir_root="/work", now=_now
+                impl_engine, store, tenant=config.tenant, workdir_root="/work", now=_now
             )
 
         async def _close_merged() -> None:
@@ -325,9 +443,10 @@ async def _run_daemon(config: Config, store: Store) -> None:
         async def _run_correct() -> None:
             # B: corrige um PR já aberto conforme o review (no branch do PR). reviewer≠autor.
             await process_correct_tick(
-                claude, adapters.gateway, adapters.github, store,
+                impl_engine, adapters.gateway, adapters.github, store,
                 tenant=config.tenant, workdir_root="/work", reviewer="review",
                 git_factory=lambda ws: SubprocessGit(ws), now=_now, base=config.base_branch,
+                repo_bases=config.repo_bases,  # base POR-REPO (#331)
             )
 
         async def _run_revert() -> None:
@@ -338,6 +457,7 @@ async def _run_daemon(config: Config, store: Store) -> None:
                 adapters.github, store,
                 tenant=config.tenant, workdir_root="/work",
                 git_factory=lambda ws: SubprocessGit(ws), now=_now, base=config.base_branch,
+                repo_bases=config.repo_bases,  # base POR-REPO (#331)
             )
 
         # gatilho por POLLING (#166): sem webhook, o daemon detecta PR estabilizado (debounce) e
@@ -372,7 +492,143 @@ async def _run_daemon(config: Config, store: Store) -> None:
                 adapters.github, store, tenant=config.tenant, repos=poll_repos, now=_now
             )
 
-        tasks.append(run_periodic(_run_claude, 5.0, stop))
+        # AUTO-ADVANCE do épico (régua de autonomia): no free/normal o driver vira TICK — move cada
+        # filha refine→impl conforme fica pronta, com teto de budget do épico + WIP. No careful fica
+        # só no ▶ manual. Merge sempre humano. O harness chama o próximo passo sozinho.
+        _epic_budget = float(os.environ.get("ROBOTO_EPIC_BUDGET_USD", "0") or "0")
+
+        async def _run_driver() -> None:
+            # lê a autonomia POR-TICK do os.environ (o switch ao vivo via /autonomy a atualiza) —
+            # senão o nível ficava preso no valor do boot e ligar `free` no cockpit não valia p/ o
+            # driver (igual ao gate de refino em _run_refine, que já relê por-tick).
+            _autonomy_now = os.environ.get("ROBOTO_AUTONOMY", "free")
+            await process_driver_tick(
+                store, adapters.github, tenant=config.tenant, repos=poll_repos, now=_now,
+                budget_usd=_epic_budget, wip_limit=config.wip_limit, autonomy=_autonomy_now,
+            )
+
+        async def _run_budget_guard() -> None:
+            # KILL-SWITCH de budget (anti-burn): gasto do MÊS >= teto → PAUSA o fleet (autonomia →
+            # careful, sem novos despachos). Live-config via ROBOTO_BUDGET_USD (0 = sem teto). O
+            # humano religa (free/normal) quando renovar o teto. Era o que faltava p/ não torrar sem
+            # trava. Lê o teto por-tick (configurável no cockpit).
+            from roboto.app.budget import assess as _assess_budget
+
+            cap = float(os.environ.get("ROBOTO_BUDGET_USD", "0") or "0")
+            if cap <= 0:
+                return
+            month0 = _now().replace(day=1, hour=0, minute=0, second=0, microsecond=0)
+            spent = await store.spend_since(config.tenant, month0)
+            if _assess_budget(spent, cap).over and os.environ.get("ROBOTO_AUTONOMY") != "careful":
+                os.environ["ROBOTO_AUTONOMY"] = "careful"
+                await store.set_app_config({"ROBOTO_AUTONOMY": "careful"}, _now())
+                logger.warning(
+                    "budget: gasto US$%.2f >= teto US$%.2f — PAUSEI o fleet (careful)", spent, cap
+                )
+
+        async def _run_token_sync() -> None:
+            # AUTO-REFRESH do token de assinatura, SEM restart. Dois caminhos (ver [[token_sync]]):
+            # 1) HOST: o CLI do host renova o credentials.json (montado read-only) — se o host está
+            #    acordado, basta ler o accessToken fresco.
+            # 2) CONTAINER (host-independente): se o host dorme, o token vence e a frota morre de
+            #    madrugada. Então NÓS renovamos via refreshToken contra o endpoint OAuth e
+            #    persistimos num CACHE gravável (/work) — o refreshToken ROTACIONA, tem que durar.
+            # Escolhe a fonte mais FRESCA (host vs cache); se perto de vencer, renova; hot-reload se
+            # o accessToken mudou (o token é lido POR-RUN no events(), então não toca run em curso).
+            import httpx
+
+            from roboto.app.token_sync import (
+                DEFAULT_CREDENTIALS_PATH,
+                Credentials,
+                fresher,
+                needs_refresh,
+                read_credentials,
+                refresh_oauth,
+                write_credentials,
+            )
+
+            acc = live_accounts.engine_subscription()
+            if acc is None:
+                return
+            host_path = os.environ.get("ROBOTO_CLAUDE_CREDENTIALS_FILE", DEFAULT_CREDENTIALS_PATH)
+            cache_path = os.environ.get(
+                "ROBOTO_CLAUDE_TOKEN_CACHE", "/work/.roboto-oauth-cache.json"
+            )
+            now_ms = int(_now().timestamp() * 1000)
+            cur = fresher(read_credentials(host_path), read_credentials(cache_path))
+            # sem arquivo nenhum: usa o token que já está na conta (seed) como base de refresh
+            if cur is None and acc.oauth_token:
+                cur = Credentials(access_token=acc.oauth_token)
+
+            if cur is not None and needs_refresh(cur, now_ms) and cur.refresh_token:
+                async def _post(
+                    url: str, payload: dict[str, object]
+                ) -> tuple[int, dict[str, object]]:
+                    async with httpx.AsyncClient(timeout=30.0) as c:
+                        r = await c.post(url, json=payload)
+                        try:
+                            body = r.json()
+                        except ValueError:
+                            body = {}
+                        return r.status_code, body if isinstance(body, dict) else {}
+
+                novo = await refresh_oauth(
+                    cur.refresh_token, now_ms, post=_post,
+                    token_url=os.environ.get("ROBOTO_OAUTH_TOKEN_URL")
+                    or "https://console.anthropic.com/v1/oauth/token",
+                    client_id=os.environ.get("ROBOTO_OAUTH_CLIENT_ID")
+                    or "9d1c250a-e61b-44d9-88ed-5944d1962f5e",
+                )
+                if novo is not None:
+                    write_credentials(cache_path, novo)  # persiste (refreshToken rotaciona!)
+                    cur = novo
+                    logger.info(
+                        "token-sync: token RENOVADO pelo container (refresh_token, sem host)"
+                    )
+
+            if cur is not None and cur.access_token and cur.access_token != acc.oauth_token:
+                await live_accounts.save(
+                    {"id": acc.id, "kind": acc.kind.value, "oauth_token": cur.access_token}
+                )
+                logger.info("token-sync: oauth da assinatura atualizado (hot-reload)")
+
+        async def _run_stall_watchdog() -> None:
+            # WATCHDOG de run zumbi: o idle-timeout vive DENTRO do motor; se o processo morre
+            # calado, ninguém marca o run → fica RUNNING pra sempre (foi o #468/run 176). Aqui, do
+            # lado do daemon: run RUNNING mudo há > zombie_timeout → FAILED + GRAVA o motivo.
+            idle = int(os.environ.get("ROBOTO_ENGINE_IDLE_TIMEOUT", "300") or "300")
+            zt = int(os.environ.get("ROBOTO_ZOMBIE_TIMEOUT", "0") or "0") or max(900, idle * 3)
+            await process_stall_watchdog(
+                store, tenant=config.tenant, now=_now(), zombie_timeout_s=float(zt),
+                is_live=lambda rid: hub.get(rid) is not None, verbose=config.verbose,
+            )
+
+        async def _run_graph_doctor() -> None:
+            # médico do grafo: remove `status:blocked` obsoleto (deps #N já fechadas) → destrava a
+            # cadeia do épico sozinho. RODA ANTES do driver (próximo tick já vê a issue pronta).
+            from roboto.app.graph_doctor import process_graph_doctor_tick
+
+            curados = await process_graph_doctor_tick(
+                adapters.github, repos=poll_repos, now=_now
+            )
+            if curados:
+                logger.info("graph-doctor: destravei %s", curados)
+
+        async def _run_epic_closing() -> None:
+            # review de FECHAMENTO de épico: épico cujas filhas TODAS fecharam → valida a meta
+            # ponta a ponta e posta comentário de conclusão (NÃO fecha; gate humano). Idempotente.
+            from roboto.app.epic_closing import process_epic_closing_tick
+
+            # autoclose (decisão do dono): completo+0 lacunas → FECHA o épico; lacuna → abre
+            # follow-up e o driver segue. 0/off = só posta o parecer (gate humano fecha). Live.
+            _autoclose = os.environ.get("ROBOTO_EPIC_AUTOCLOSE", "1") not in ("0", "false", "no")
+            acoes = await process_epic_closing_tick(
+                adapters.github, adapters.gateway, repos=poll_repos, autoclose=_autoclose
+            )
+            if acoes:
+                logger.info("epic-closing: %s", acoes)
+
+        tasks.append(run_periodic(_run_impl, 5.0, stop))
         tasks.append(run_periodic(_run_scope, 5.0, stop))
         tasks.append(run_periodic(_run_refine, 5.0, stop))
         tasks.append(run_periodic(_run_correct, 5.0, stop))
@@ -381,8 +637,25 @@ async def _run_daemon(config: Config, store: Store) -> None:
         tasks.append(run_periodic(_run_comments, 30.0, stop))
         tasks.append(run_periodic(_run_labels, 20.0, stop))
         tasks.append(run_periodic(_close_merged, 15.0, stop))
+        tasks.append(run_periodic(_run_graph_doctor, 90.0, stop))  # cura stale blocks (grafo)
+        tasks.append(run_periodic(_run_epic_closing, 300.0, stop))  # parecer de fechamento de épico
+        tasks.append(run_periodic(_run_driver, 60.0, stop))  # auto-advance do épico (free/normal)
+        tasks.append(run_periodic(_run_budget_guard, 120.0, stop))  # kill-switch budget (anti-burn)
+        tasks.append(run_periodic(_run_token_sync, 90.0, stop))  # auto-refresh token assinatura (O)
+        tasks.append(run_periodic(_run_stall_watchdog, 60.0, stop))  # mata run zumbi + grava motivo
 
-    await asyncio.gather(*tasks)
+    # watchdog do event-loop: se o loop CONGELAR (chamada síncrona bloqueante → cockpit cai, laços
+    # param), dumpa o stack de todas as threads pro log — pra achar a linha exata do hang (o freeze
+    # que derrubou o servidor). Configurável; thread separada acorda mesmo com o loop travado.
+    from roboto.app.loop_watchdog import LoopWatchdog
+
+    _stall = float(os.environ.get("ROBOTO_LOOP_STALL_SECONDS", "20") or "20")
+    watchdog = LoopWatchdog(stall_seconds=_stall)
+    watchdog.start()
+    try:
+        await asyncio.gather(*tasks)
+    finally:
+        watchdog.stop()
 
 
 async def _run_setup(store: Store, bootstrap: dict[str, str]) -> None:
@@ -441,6 +714,14 @@ async def main() -> int:
                 print(f"modo setup: {loaded.error.message}")
                 await _run_setup(store, bootstrap)
                 continue  # config salva pela tela -> recarrega e reavalia
+            # config vive no banco (trilha O): aplica no os.environ TODAS as chaves salvas — vários
+            # laços leem direto de lá (ROBOTO_ENGINE_MODEL/STRONG_MODEL no pr_cycle/runtime,
+            # ROBOTO_AUTONOMY no driver/refino, ROBOTO_FORTE_* etc). Sem isso o `os.environ.get()`
+            # caía no DEFAULT e o prefixo da conta de assinatura (ex.: `xama,`) NUNCA chegava no
+            # engine → sem auth. `stored` são só SETTABLE_KEYS (nenhuma bootstrap), então é seguro.
+            for env_key, env_val in stored.items():
+                if env_val:
+                    os.environ[env_key] = env_val
             await _run_daemon(loaded.value, store)
             return 0
     finally:

@@ -66,8 +66,31 @@ import types  # noqa: E402
 
 import pytest  # noqa: E402
 
-from roboto.engines.claude_code import _is_max_turns, _over_token_budget  # noqa: E402
+from roboto.engines.claude_code import (  # noqa: E402
+    _bash_timeout_env,
+    _is_max_turns,
+    _over_token_budget,
+)
 from roboto.engines.port import EngineEventKind  # noqa: E402
+
+
+def test_bash_timeout_env_default_abaixo_do_idle(monkeypatch: pytest.MonkeyPatch) -> None:
+    # anti-stall: o teto por-comando do Bash tem de ficar ABAIXO do watchdog de inatividade (300s)
+    # p/ o CLI matar um comando pendurado ANTES do idle-timeout abortar o turno (e vazar o órfão).
+    monkeypatch.delenv("ROBOTO_BASH_DEFAULT_TIMEOUT_MS", raising=False)
+    monkeypatch.delenv("ROBOTO_BASH_MAX_TIMEOUT_MS", raising=False)
+    env = _bash_timeout_env()
+    assert env["BASH_DEFAULT_TIMEOUT_MS"] == "120000"
+    assert env["BASH_MAX_TIMEOUT_MS"] == "240000"
+    assert int(env["BASH_MAX_TIMEOUT_MS"]) < 300_000  # < ENGINE_IDLE_TIMEOUT default
+
+
+def test_bash_timeout_env_configuravel(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("ROBOTO_BASH_DEFAULT_TIMEOUT_MS", "90000")
+    monkeypatch.setenv("ROBOTO_BASH_MAX_TIMEOUT_MS", "180000")
+    env = _bash_timeout_env()
+    assert env["BASH_DEFAULT_TIMEOUT_MS"] == "90000"
+    assert env["BASH_MAX_TIMEOUT_MS"] == "180000"
 
 
 def test_is_max_turns() -> None:
@@ -151,6 +174,24 @@ async def test_max_turns_without_resume_fails(monkeypatch: pytest.MonkeyPatch) -
     kinds = [e.kind async for e in eng.events()]
     assert EngineEventKind.FAILED in kinds  # sem resume → falha (comportamento antigo)
     assert len(fake._calls) == 1  # type: ignore[attr-defined]
+
+
+async def test_tokens_expostos_mesmo_na_falha(monkeypatch: pytest.MonkeyPatch) -> None:
+    # ANTI-BURN/custo: um run que FALHA (sem FINISHED) ainda expõe os tokens acumulados via as
+    # propriedades tokens_in/out → o ciclo grava o custo da falha no llm_call (antes sumia e o
+    # driver re-despachava cego). Espelho atualizado no ResultMessage.
+    seg = [
+        AssistantMessage([_Text("trabalhando")]),
+        ResultMessage("s1", "error", "deu ruim", {"input_tokens": 7000, "output_tokens": 300}),
+    ]
+    fake = _fake_sdk([seg])
+    monkeypatch.setitem(sys.modules, "claude_agent_sdk", fake)
+    eng = ClaudeCodeEngine(max_resumes=0)
+    await eng.start(_spec())
+    assert eng.tokens_in == 0 and eng.tokens_out == 0  # antes de rodar: zerado
+    kinds = [e.kind async for e in eng.events()]
+    assert EngineEventKind.FINISHED not in kinds  # NÃO concluiu
+    assert eng.tokens_in == 7000 and eng.tokens_out == 300  # mas o custo ficou EXPOSTO pro ciclo
 
 
 def test_accepts_max_tools() -> None:

@@ -1,0 +1,945 @@
+import { useEffect, useState } from 'react'
+import {
+  deleteAccount,
+  getModels,
+  listAccounts,
+  oauthStart,
+  oauthSubmit,
+  saveAccount,
+  saveModels,
+} from '@/lib/api'
+import type { ProviderAccountPublic, StageModel } from '@/types'
+import { Button } from './ui/button'
+import { Card, CardTitle } from './ui/card'
+import { Icon } from './ui/icon'
+import { useToast } from './ui/toast'
+
+// Tela ÚNICA "Contas e modelos" (trilha O): funde as contas de provedor + o switcher de modelos,
+// AGRUPADOS POR PROVEDOR. Cada provedor é uma seção com suas CONTAS (cards: papéis Gateway/Motor +
+// bloqueio) e suas REGRAS DE MODELO (as etapas globais que roteiam pra ele). O id da conta é o
+// prefixo do modelo: "id,modelo" roteia aquela etapa pra conta. Layout conforme o parecer de UX.
+
+// ───────────────────────────── marca / tipos de conta ─────────────────────────────
+type Kind = ProviderAccountPublic['kind']
+
+type ProviderDef = { slug: string; name: string; color: string; kinds: Kind[] }
+// ordem FIXA (não alfabética): completo → default do roteamento → terceiro (memória muscular).
+const PROVIDERS: ProviderDef[] = [
+  { slug: 'anthropic', name: 'Anthropic', color: 'D97757', kinds: ['anthropic_api', 'anthropic_subscription'] },
+  { slug: 'openrouter', name: 'OpenRouter', color: '8B5CF6', kinds: ['openrouter'] },
+  { slug: 'openai', name: 'OpenAI', color: '10A37F', kinds: ['openai_api', 'openai_subscription'] },
+]
+const DEFAULT_ACCOUNT_ID = 'openrouter' // conta default (OpenRouter) — não editável aqui
+
+const brandSlug = (kind: string): string =>
+  kind.startsWith('anthropic') ? 'anthropic' : kind.startsWith('openai') ? 'openai' : 'openrouter'
+const providerBySlug = (slug: string): ProviderDef =>
+  PROVIDERS.find((p) => p.slug === slug) ?? PROVIDERS[0]
+
+type KindDef = { label: string; short: string; cred: 'api_key' | 'oauth_token'; hint: string; secretPrefix?: string }
+const KINDS: Record<Kind, KindDef> = {
+  anthropic_api: { label: 'Anthropic (API key)', short: 'API key', cred: 'api_key', hint: 'Chave sk-ant-… — serve gateway e motor.', secretPrefix: 'sk-ant-' },
+  openai_api: { label: 'OpenAI (API key)', short: 'API key', cred: 'api_key', hint: 'Chave sk-… (formato OpenAI) — serve o gateway.', secretPrefix: 'sk-' },
+  openrouter: { label: 'OpenRouter (API key)', short: 'API key', cred: 'api_key', hint: 'Chave sk-or-… — agregador, serve o gateway.', secretPrefix: 'sk-or-' },
+  anthropic_subscription: { label: 'Anthropic — assinatura (Max/Pro)', short: 'Assinatura', cred: 'oauth_token', hint: 'Conecte sua assinatura Claude (Max/Pro) — só motor.' },
+  openai_subscription: { label: 'ChatGPT — assinatura (Codex)', short: 'Assinatura', cred: 'oauth_token', hint: 'Token da conta ChatGPT (Codex) — só motor.' },
+}
+const KEY_URL: Record<string, { url: string; label: string }> = {
+  anthropic: { url: 'https://console.anthropic.com/settings/keys', label: 'console.anthropic.com' },
+  openai: { url: 'https://platform.openai.com/api-keys', label: 'platform.openai.com' },
+  openrouter: { url: 'https://openrouter.ai/keys', label: 'openrouter.ai/keys' },
+}
+const SETUP_CMD: Record<string, string> = {
+  anthropic_subscription: 'claude setup-token',
+  openai_subscription: 'codex login',
+}
+const AMBER = 'f59e0b'
+
+// ───────────────────────────── roteamento de modelo (prefixo) ─────────────────────────────
+const prefixOf = (v: string) => (v.includes(',') ? v.split(',', 1)[0].trim() : '')
+const modelPartOf = (v: string) => (v.includes(',') ? v.slice(v.indexOf(',') + 1).trim() : v.trim())
+
+// avatar com tint da marca + logo oficial (Simple Icons). Fallback: monograma.
+function BrandAvatar({ slug, size = 32, logo = 18 }: { slug: string; size?: number; logo?: number }) {
+  const p = providerBySlug(slug)
+  const [failed, setFailed] = useState(false)
+  return (
+    <span
+      style={{ backgroundColor: `#${p.color}1F`, boxShadow: `inset 0 0 0 1px #${p.color}40`, width: size, height: size }}
+      className="inline-flex shrink-0 items-center justify-center rounded-lg"
+    >
+      {failed ? (
+        <span style={{ color: `#${p.color}` }} className="font-semibold">{p.name[0]}</span>
+      ) : (
+        <img src={`https://cdn.simpleicons.org/${p.slug}/${p.color}`} alt={p.name} width={logo} height={logo} onError={() => setFailed(true)} />
+      )}
+    </span>
+  )
+}
+
+function SecretField(props: {
+  value: string
+  onChange: (v: string) => void
+  placeholder: string
+  show: boolean
+  onToggle: () => void
+  wrong: boolean
+  wrongHint: string
+}) {
+  return (
+    <div>
+      <div className="relative">
+        <input
+          type={props.show ? 'text' : 'password'}
+          value={props.value}
+          placeholder={props.placeholder}
+          onChange={(e) => props.onChange(e.target.value)}
+          className="w-full rounded border border-border bg-background px-2 py-1 pr-9 font-mono text-xs outline-none focus:border-accent"
+        />
+        <button
+          type="button"
+          aria-label={props.show ? 'ocultar' : 'mostrar'}
+          onClick={props.onToggle}
+          className="absolute right-2 top-1/2 -translate-y-1/2 text-muted hover:text-foreground"
+        >
+          <Icon name="eye" className="h-4 w-4" />
+        </button>
+      </div>
+      {props.value.trim() && (
+        <div className={'mt-1 text-xs ' + (props.wrong ? 'text-amber-400' : 'text-muted')}>
+          {props.wrong ? props.wrongHint : `${props.value.trim().length} caracteres`}
+        </div>
+      )}
+    </div>
+  )
+}
+
+// switch de papel: 3 estados — verde ON, cinza OFF-capaz, AUSENTE+"não disponível" se incapaz.
+function RoleToggle({
+  label, capable, on, disabled, hint, onToggle,
+}: { label: string; capable: boolean; on: boolean; disabled: boolean; hint: string; onToggle: () => void }) {
+  if (!capable) {
+    return (
+      <div className="flex items-center justify-between py-1" title={hint}>
+        <span className="text-xs text-muted/60">{label}</span>
+        <span className="text-[10px] uppercase tracking-wide text-muted/50">não disponível</span>
+      </div>
+    )
+  }
+  return (
+    <div className="flex items-center justify-between py-1">
+      <span className={'text-xs ' + (on ? 'text-foreground' : 'text-muted')}>{label}</span>
+      <button
+        type="button"
+        role="switch"
+        aria-checked={on}
+        aria-label={`${label}: ${on ? 'ligado' : 'desligado'}`}
+        disabled={disabled}
+        onClick={onToggle}
+        className={
+          'relative h-5 w-9 shrink-0 rounded-full transition-colors disabled:opacity-40 ' +
+          (on ? 'bg-green-500/70' : 'bg-muted/30')
+        }
+      >
+        <span className={'absolute top-0.5 h-4 w-4 rounded-full bg-white transition-all ' + (on ? 'left-[18px]' : 'left-0.5')} />
+      </button>
+    </div>
+  )
+}
+
+const emptyForm = { id: '', kind: 'anthropic_api' as Kind, label: '', base_url: '', secret: '' }
+
+export function ProvidersPanel() {
+  const [accounts, setAccounts] = useState<ProviderAccountPublic[] | null>(null)
+  const [stages, setStages] = useState<StageModel[] | null>(null)
+  const [draft, setDraft] = useState<Record<string, string>>({})
+  const [busy, setBusy] = useState(false)
+  const [flash, setFlash] = useState('')
+  const [confirmDel, setConfirmDel] = useState<string | null>(null)
+  const [collapsed, setCollapsed] = useState<Record<string, boolean>>(() => {
+    try {
+      return JSON.parse(localStorage.getItem('providers.collapsed') ?? '{}') as Record<string, boolean>
+    } catch {
+      return {}
+    }
+  })
+  // form inline de conta: provedor-alvo (slug) + id em edição (ou null = criar). Um por vez.
+  const [formSlug, setFormSlug] = useState<string | null>(null)
+  const [editingId, setEditingId] = useState<string | null>(null)
+  const [form, setForm] = useState(emptyForm)
+  const [showSecret, setShowSecret] = useState(false)
+  const [login, setLogin] = useState<{ login_id: string; url: string } | null>(null)
+  const [code, setCode] = useState('')
+  const [manualOpen, setManualOpen] = useState(false)
+  const [copied, setCopied] = useState(false)
+  // "+ regra": provedor onde o seletor de etapa está aberto
+  const [addRuleSlug, setAddRuleSlug] = useState<string | null>(null)
+  const toast = useToast()
+
+  async function reloadAccounts() {
+    setAccounts((await listAccounts()).accounts)
+  }
+  async function load() {
+    try {
+      await reloadAccounts()
+    } catch {
+      toast('Erro ao carregar as contas (token?).', 'error')
+    }
+    try {
+      const { stages } = await getModels()
+      setStages(stages)
+      setDraft(Object.fromEntries(stages.map((s) => [s.key, s.value])))
+    } catch {
+      toast('Erro ao carregar os modelos (token?).', 'error')
+    }
+  }
+  useEffect(() => {
+    void load()
+  }, [])
+
+  function toggleCollapse(slug: string) {
+    setCollapsed((c) => {
+      const next = { ...c, [slug]: !c[slug] }
+      localStorage.setItem('providers.collapsed', JSON.stringify(next))
+      return next
+    })
+  }
+
+  // ─── conta: provedor de cada etapa (p/ particionar as regras) ───
+  function stageSlug(key: string): string {
+    const prefix = prefixOf(draft[key] ?? '')
+    if (!prefix) return DEFAULT_ACCOUNT_ID // sem prefixo = conta default OpenRouter
+    const acc = accounts?.find((a) => a.id === prefix)
+    return acc ? brandSlug(acc.kind) : DEFAULT_ACCOUNT_ID // id cru do ccr → cai no default
+  }
+
+  // aviso de escopo: a conta escolhida não serve o papel da etapa (incapaz, bloqueada ou papel off).
+  function scopeWarn(stage: StageModel, value: string): string {
+    const prefix = prefixOf(value)
+    if (!prefix) return ''
+    const acc = accounts?.find((a) => a.id === prefix)
+    if (!acc) return ''
+    if (stage.scope === 'gateway' && !acc.enabled_gateway)
+      return acc.supports_gateway
+        ? `"${acc.id}" está bloqueada ou com o papel Gateway desligado — a regra não vai aplicar.`
+        : `"${acc.id}" não serve o Gateway (assinatura/OpenRouter). Use uma conta com API key.`
+    if (stage.scope === 'engine' && !acc.enabled_engine)
+      return acc.supports_engine
+        ? `"${acc.id}" está bloqueada ou com o papel Motor desligado — a regra não vai aplicar.`
+        : `"${acc.id}" não serve o Motor.`
+    return ''
+  }
+
+  // ─── mutações de conta (salvam só o patch; segredo/omitidos preservados pelo backend) ───
+  async function patchAccount(a: ProviderAccountPublic, patch: Record<string, string>) {
+    if (a.id === DEFAULT_ACCOUNT_ID) return // default não é editável aqui
+    setBusy(true)
+    try {
+      setAccounts((await saveAccount({ id: a.id, kind: a.kind, ...patch })).accounts)
+    } catch (e) {
+      toast(e instanceof Error ? e.message : 'Erro ao atualizar a conta.', 'error')
+    } finally {
+      setBusy(false)
+    }
+  }
+  async function remove(id: string) {
+    setConfirmDel(null)
+    setBusy(true)
+    try {
+      setAccounts((await deleteAccount(id)).accounts)
+      toast('Conta removida e aplicada ao vivo.', 'success')
+    } catch (e) {
+      toast(e instanceof Error ? e.message : 'Erro ao remover.', 'error')
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  // ─── form de conta ───
+  const kindDef = KINDS[form.kind]
+  const isSubscription = form.kind.endsWith('subscription')
+  const secretLooksWrong =
+    !editingId && !!form.secret.trim() && !!kindDef.secretPrefix && !form.secret.trim().startsWith(kindDef.secretPrefix)
+
+  function openForm(slug: string) {
+    const p = providerBySlug(slug)
+    setFormSlug(slug)
+    setEditingId(null)
+    setForm({ ...emptyForm, kind: p.kinds[0] })
+    setShowSecret(false)
+    setLogin(null)
+    setCode('')
+    setManualOpen(false)
+    setAddRuleSlug(null)
+  }
+  function openEdit(a: ProviderAccountPublic) {
+    setFormSlug(brandSlug(a.kind))
+    setEditingId(a.id)
+    setForm({ id: a.id, kind: a.kind as Kind, label: a.label, base_url: a.base_url, secret: '' })
+    setShowSecret(false)
+  }
+  function closeForm() {
+    setFormSlug(null)
+    setEditingId(null)
+    setForm(emptyForm)
+    setLogin(null)
+    setCode('')
+    setManualOpen(false)
+  }
+
+  async function submitForm() {
+    const id = form.id.trim()
+    if (!id) return toast('Dê um id à conta (vira o prefixo do modelo).', 'error')
+    if (/[,\s]/.test(id)) return toast('O id não pode ter vírgula nem espaço.', 'error')
+    setBusy(true)
+    try {
+      const spec: Record<string, string> = { id, kind: form.kind, label: form.label }
+      if (form.base_url.trim()) spec.base_url = form.base_url.trim()
+      if (form.secret.trim()) spec[kindDef.cred] = form.secret.trim()
+      setAccounts((await saveAccount(spec)).accounts)
+      setFlash(id)
+      window.setTimeout(() => setFlash(''), 1200)
+      closeForm()
+      toast('Conta salva e aplicada ao vivo ⚡', 'success')
+    } catch (e) {
+      toast(e instanceof Error ? e.message : 'Erro ao salvar a conta.', 'error')
+    } finally {
+      setBusy(false)
+    }
+  }
+  async function startLogin() {
+    setBusy(true)
+    try {
+      const res = await oauthStart()
+      setLogin(res)
+      window.open(res.url, '_blank', 'noopener')
+    } catch (e) {
+      toast(e instanceof Error ? e.message : 'Erro ao iniciar o login.', 'error')
+    } finally {
+      setBusy(false)
+    }
+  }
+  async function finishLogin() {
+    if (!login || !code.trim()) return
+    setBusy(true)
+    try {
+      const res = await oauthSubmit({
+        login_id: login.login_id, code: code.trim(),
+        id: form.id.trim() || 'max', label: form.label || 'Claude (assinatura)',
+      })
+      setAccounts(res.accounts)
+      closeForm()
+      toast('Assinatura conectada e salva ⚡', 'success')
+    } catch (e) {
+      toast(e instanceof Error ? e.message : 'Código inválido — tente de novo.', 'error')
+      setLogin(null)
+      setCode('')
+    } finally {
+      setBusy(false)
+    }
+  }
+  function copyCmd() {
+    void navigator.clipboard?.writeText(SETUP_CMD[form.kind] ?? '')
+    setCopied(true)
+    window.setTimeout(() => setCopied(false), 1500)
+  }
+
+  // ─── regras de modelo ───
+  function pickRuleAccount(key: string, accountId: string) {
+    setDraft((d) => {
+      const model = modelPartOf(d[key] ?? '')
+      return { ...d, [key]: accountId ? `${accountId},${model}` : model }
+    })
+  }
+  function setRuleModel(key: string, model: string) {
+    setDraft((d) => {
+      const prefix = prefixOf(d[key] ?? '')
+      return { ...d, [key]: prefix ? `${prefix},${model}` : model }
+    })
+  }
+  function addRule(slug: string, stageKey: string) {
+    // mapeia a etapa pra este provedor: escolhe a 1ª conta capaz do escopo dela (ou "" se default)
+    const stage = stages?.find((s) => s.key === stageKey)
+    const firstAcc =
+      slug === DEFAULT_ACCOUNT_ID
+        ? ''
+        : (accounts ?? []).find(
+            (a) => brandSlug(a.kind) === slug && (stage?.scope === 'engine' ? a.supports_engine : a.supports_gateway),
+          )?.id ?? ''
+    setDraft((d) => ({ ...d, [stageKey]: firstAcc ? `${firstAcc},` : '' }))
+    setAddRuleSlug(null)
+  }
+  const dirty = stages?.some((s) => (draft[s.key] ?? '') !== s.value) ?? false
+  const pendingRestart = stages?.some((s) => (draft[s.key] ?? '') !== s.value && !s.live) ?? false
+  const pendingCount = stages?.filter((s) => (draft[s.key] ?? '') !== s.value).length ?? 0
+
+  async function applyModels() {
+    if (!stages) return
+    const updates: Record<string, string> = {}
+    for (const s of stages) {
+      const v = draft[s.key] ?? ''
+      if (v !== s.value) updates[s.key] = v
+    }
+    if (Object.keys(updates).length === 0) return
+    setBusy(true)
+    try {
+      const res = await saveModels(updates)
+      setStages(res.stages)
+      setDraft(Object.fromEntries(res.stages.map((s) => [s.key, s.value])))
+      toast(pendingRestart ? 'Aplicado — etapas de restart valem no próximo boot.' : 'Modelos aplicados ao vivo ⚡', 'success')
+    } catch {
+      toast('Erro ao aplicar os modelos.', 'error')
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  // ───────────────────────────── render ─────────────────────────────
+  if (accounts === null || stages === null) {
+    return (
+      <Card>
+        <CardTitle>Contas e modelos</CardTitle>
+        <p className="text-muted">carregando…</p>
+      </Card>
+    )
+  }
+
+  return (
+    <Card className="relative">
+      <CardTitle>Contas e modelos</CardTitle>
+      <p className="mb-4 text-sm text-muted">
+        Por provedor: as <b>contas</b> (credencial + papéis Gateway/Motor) e as <b>regras de modelo</b>
+        {' '}(as etapas que roteiam pra ele). O <b>id</b> da conta é o prefixo:{' '}
+        <span className="font-mono text-foreground">id,modelo</span>.
+      </p>
+
+      <div className="space-y-3 pb-20">
+        {PROVIDERS.map((p) => {
+          const provAccounts = accounts.filter((a) => brandSlug(a.kind) === p.slug)
+          const provStages = stages.filter((s) => stageSlug(s.key) === p.slug)
+          const anyEnabled = provAccounts.some((a) => a.enabled_gateway || a.enabled_engine)
+          const orphan = provStages.some((s) =>
+            s.scope === 'gateway'
+              ? !provAccounts.some((a) => a.enabled_gateway)
+              : !provAccounts.some((a) => a.enabled_engine),
+          )
+          // OpenRouter default sempre serve o gateway → nunca "órfão" nas etapas default
+          const isDefaultProvider = p.slug === DEFAULT_ACCOUNT_ID
+          const status = orphan && !isDefaultProvider ? 'atencao' : anyEnabled || isDefaultProvider ? 'ativo' : provAccounts.length ? 'ocioso' : 'vazio'
+          const isOpen = !collapsed[p.slug]
+          return (
+            <section key={p.slug} className="rounded-lg border border-border bg-background/30">
+              {/* header */}
+              <div className="flex items-center gap-2 p-3">
+                <button
+                  type="button"
+                  aria-label={isOpen ? 'recolher' : 'expandir'}
+                  onClick={() => toggleCollapse(p.slug)}
+                  className="flex h-8 w-8 items-center justify-center rounded text-muted hover:text-foreground"
+                >
+                  {isOpen ? '▾' : '▸'}
+                </button>
+                <BrandAvatar slug={p.slug} />
+                <div className="min-w-0 flex-1">
+                  <div className="flex items-center gap-2">
+                    <span className="font-medium text-foreground">{p.name}</span>
+                    <StatusDot status={status} />
+                  </div>
+                  <span className="text-xs text-muted">
+                    {provAccounts.length} {provAccounts.length === 1 ? 'conta' : 'contas'} · {provStages.length}{' '}
+                    {provStages.length === 1 ? 'etapa' : 'etapas'}
+                  </span>
+                </div>
+                <Button variant="ghost" size="sm" onClick={() => openForm(p.slug)}>
+                  <Icon name="plus" className="h-4 w-4" /> conta
+                </Button>
+              </div>
+
+              {isOpen && (
+                <div className="space-y-4 border-t border-border p-3">
+                  {/* form inline de conta (novo/editar) */}
+                  {formSlug === p.slug && (
+                    <AccountFormView
+                      provider={p}
+                      form={form}
+                      setForm={setForm}
+                      editing={editingId !== null}
+                      kindDef={kindDef}
+                      isSubscription={isSubscription}
+                      secretLooksWrong={secretLooksWrong}
+                      showSecret={showSecret}
+                      setShowSecret={setShowSecret}
+                      busy={busy}
+                      login={login}
+                      code={code}
+                      setCode={setCode}
+                      manualOpen={manualOpen}
+                      setManualOpen={setManualOpen}
+                      copied={copied}
+                      onCopyCmd={copyCmd}
+                      onStartLogin={startLogin}
+                      onFinishLogin={finishLogin}
+                      onSubmit={submitForm}
+                      onClose={closeForm}
+                    />
+                  )}
+
+                  {/* cards de conta (flex-wrap) */}
+                  {provAccounts.length === 0 && formSlug !== p.slug ? (
+                    <p className="text-xs text-muted">Nenhuma conta neste provedor. Use “＋ conta”.</p>
+                  ) : (
+                    <div className="flex flex-wrap gap-3">
+                      {provAccounts.map((a) => (
+                        <AccountCard
+                          key={a.id}
+                          account={a}
+                          flash={flash === a.id}
+                          busy={busy}
+                          confirmDel={confirmDel === a.id}
+                          onEdit={() => openEdit(a)}
+                          onAskDelete={() => setConfirmDel(a.id)}
+                          onCancelDelete={() => setConfirmDel(null)}
+                          onDelete={() => void remove(a.id)}
+                          onToggleGateway={() => void patchAccount(a, { use_gateway: a.use_gateway ? 'false' : 'true' })}
+                          onToggleEngine={() => void patchAccount(a, { use_engine: a.use_engine ? 'false' : 'true' })}
+                          onToggleBlock={() => void patchAccount(a, { blocked: a.blocked ? 'false' : 'true' })}
+                        />
+                      ))}
+                    </div>
+                  )}
+
+                  {/* regras de modelo */}
+                  <div>
+                    <div className="mb-2 flex items-center justify-between">
+                      <span className="text-[11px] font-medium uppercase tracking-wide text-muted">
+                        Etapas roteadas para {p.name}
+                      </span>
+                      <button
+                        type="button"
+                        onClick={() => setAddRuleSlug(addRuleSlug === p.slug ? null : p.slug)}
+                        className="text-xs text-accent hover:underline"
+                      >
+                        ＋ regra
+                      </button>
+                    </div>
+
+                    {addRuleSlug === p.slug && (
+                      <AddRulePicker
+                        stages={stages}
+                        currentSlugOf={stageSlug}
+                        targetSlug={p.slug}
+                        onPick={(key) => addRule(p.slug, key)}
+                      />
+                    )}
+
+                    {provStages.length === 0 ? (
+                      <p className="text-xs text-muted">Nenhuma etapa roteia pra aqui.</p>
+                    ) : (
+                      <div className="space-y-2">
+                        {provStages.map((s) => {
+                          const value = draft[s.key] ?? ''
+                          const warn = scopeWarn(s, value)
+                          const isDefaultRule = isDefaultProvider && !prefixOf(value)
+                          const options = accounts.filter(
+                            (a) => brandSlug(a.kind) === p.slug && (s.scope === 'engine' ? a.supports_engine : a.supports_gateway),
+                          )
+                          return (
+                            <div key={s.key} className="rounded border border-border bg-background/40 p-2">
+                              <div className="flex flex-wrap items-center gap-2">
+                                <span className="text-sm font-medium">{s.label}</span>
+                                <span className="rounded bg-background px-1 text-[10px] uppercase text-muted">
+                                  {s.scope === 'engine' ? 'motor' : 'gateway'}
+                                </span>
+                                <span className={s.live ? 'text-[10px] text-green-300' : 'text-[10px] text-accent'}>
+                                  {s.live ? '· ao vivo' : '· restart'}
+                                </span>
+                                {isDefaultRule && (
+                                  <span className="rounded bg-background px-1 text-[10px] uppercase text-muted">padrão</span>
+                                )}
+                                <span className="flex-1" />
+                                {!isDefaultRule && (
+                                  <button
+                                    type="button"
+                                    aria-label="remover regra"
+                                    title="voltar ao default (tira a etapa deste provedor)"
+                                    onClick={() => setDraft((d) => ({ ...d, [s.key]: '' }))}
+                                    className="text-xs text-muted hover:text-red-300"
+                                  >
+                                    ✕
+                                  </button>
+                                )}
+                              </div>
+                              <div className="mt-1 flex gap-1">
+                                {options.length > 0 && (
+                                  <select
+                                    value={prefixOf(value)}
+                                    onChange={(e) => pickRuleAccount(s.key, e.target.value)}
+                                    className="rounded border border-border bg-background px-1 py-1 text-xs outline-none focus:border-accent"
+                                    title="conta deste provedor que atende a etapa"
+                                  >
+                                    <option value="">{isDefaultProvider ? 'default' : 'conta…'}</option>
+                                    {options.map((a) => (
+                                      <option key={a.id} value={a.id}>{a.id}</option>
+                                    ))}
+                                  </select>
+                                )}
+                                <input
+                                  value={modelPartOf(value)}
+                                  placeholder={`modelo (default: ${s.default || 'do motor'})`}
+                                  onChange={(e) => setRuleModel(s.key, e.target.value)}
+                                  className="w-full rounded border border-border bg-background px-2 py-1 font-mono text-xs outline-none focus:border-accent"
+                                />
+                              </div>
+                              {warn && <div className="mt-1 text-xs text-amber-400">⚠ {warn}</div>}
+                              <div className="mt-1 text-[11px] text-muted">
+                                efetivo: <span className="font-mono text-foreground">{(draft[s.key] ?? '') || s.default || '(default do motor)'}</span>
+                              </div>
+                            </div>
+                          )
+                        })}
+                      </div>
+                    )}
+                  </div>
+                </div>
+              )}
+            </section>
+          )
+        })}
+      </div>
+
+      {/* apply bar sticky — só quando há diffs de modelo não aplicados */}
+      {dirty && (
+        <div className="sticky bottom-0 -mx-4 -mb-4 mt-2 flex items-center justify-between gap-3 border-t border-border bg-surface/95 px-4 py-3 backdrop-blur">
+          <span className="text-xs text-muted">
+            {pendingCount} {pendingCount === 1 ? 'alteração' : 'alterações'} de modelo pendente{pendingCount === 1 ? '' : 's'}
+            {pendingRestart && <span className="ml-1 text-accent">· alguma exige restart</span>}
+          </span>
+          <Button variant="default" disabled={busy} onClick={() => void applyModels()}>
+            {busy ? 'aplicando…' : 'Aplicar ao vivo'}
+          </Button>
+        </div>
+      )}
+    </Card>
+  )
+}
+
+function StatusDot({ status }: { status: string }) {
+  const map: Record<string, { c: string; t: string }> = {
+    ativo: { c: 'bg-green-400', t: 'ativo' },
+    ocioso: { c: 'bg-muted', t: 'ocioso' },
+    atencao: { c: 'bg-amber-400 animate-pulse', t: 'atenção' },
+    vazio: { c: 'bg-muted/40', t: 'sem conta' },
+  }
+  const s = map[status] ?? map.vazio
+  return (
+    <span className="inline-flex items-center gap-1 text-[10px] text-muted">
+      <span className={'h-1.5 w-1.5 rounded-full ' + s.c} />
+      {s.t}
+    </span>
+  )
+}
+
+function AccountCard(props: {
+  account: ProviderAccountPublic
+  flash: boolean
+  busy: boolean
+  confirmDel: boolean
+  onEdit: () => void
+  onAskDelete: () => void
+  onCancelDelete: () => void
+  onDelete: () => void
+  onToggleGateway: () => void
+  onToggleEngine: () => void
+  onToggleBlock: () => void
+}) {
+  const a = props.account
+  const isDefault = a.id === DEFAULT_ACCOUNT_ID
+  const hasCred = a.has_api_key || a.has_oauth_token
+  const stripe = a.blocked ? `#${AMBER}` : hasCred ? `#${providerBySlug(brandSlug(a.kind)).color}` : `#${AMBER}`
+  return (
+    <div
+      style={{ borderLeftColor: stripe, borderLeftWidth: 3 }}
+      className={
+        'flex w-full min-w-[260px] max-w-[340px] flex-1 flex-col rounded-lg border border-border bg-background/40 p-3 transition-colors ' +
+        (props.flash ? 'ring-1 ring-green-500/40 ' : '')
+      }
+    >
+      {a.blocked && (
+        <div className="-mx-3 -mt-3 mb-2 rounded-t-lg bg-amber-500/15 px-3 py-1 text-[11px] text-amber-300">
+          🔒 Bloqueada — não entra em nenhum run
+        </div>
+      )}
+      <div className={a.blocked ? 'opacity-60' : ''}>
+        <div className="flex items-start justify-between gap-2">
+          <div className="min-w-0">
+            <div className="flex items-center gap-2">
+              <span className="truncate font-mono text-sm text-foreground">{a.id}</span>
+              {isDefault && <span className="rounded bg-background px-1 text-[10px] uppercase text-muted">padrão</span>}
+            </div>
+            {a.label && <span className="text-xs text-muted">{a.label}</span>}
+          </div>
+          {!isDefault && (
+            <div className="flex items-center gap-1">
+              {props.confirmDel ? (
+                <>
+                  <button disabled={props.busy} onClick={props.onDelete} className="rounded px-1.5 py-0.5 text-xs text-red-300 hover:text-red-200">
+                    confirmar
+                  </button>
+                  <button disabled={props.busy} onClick={props.onCancelDelete} className="rounded px-1.5 py-0.5 text-xs text-muted hover:text-foreground">
+                    cancelar
+                  </button>
+                </>
+              ) : (
+                <>
+                  <button aria-label="editar" disabled={props.busy} onClick={props.onEdit} className="flex h-8 w-8 items-center justify-center rounded text-muted hover:text-foreground">
+                    ✎
+                  </button>
+                  <button aria-label="remover" disabled={props.busy} onClick={props.onAskDelete} className="flex h-8 w-8 items-center justify-center rounded text-muted hover:text-red-300">
+                    🗑
+                  </button>
+                </>
+              )}
+            </div>
+          )}
+        </div>
+
+        <div className="mt-2 border-t border-border pt-1">
+          <RoleToggle
+            label="Gateway"
+            capable={a.supports_gateway}
+            on={a.use_gateway && a.supports_gateway}
+            disabled={props.busy || a.blocked || isDefault}
+            hint="OpenRouter/assinatura podem não servir o gateway cru."
+            onToggle={props.onToggleGateway}
+          />
+          <RoleToggle
+            label="Motor"
+            capable={a.supports_engine}
+            on={a.use_engine && a.supports_engine}
+            disabled={props.busy || a.blocked || isDefault}
+            hint="Só API direta Anthropic / assinatura servem o motor."
+            onToggle={props.onToggleEngine}
+          />
+        </div>
+      </div>
+
+      {!isDefault && (
+        <div className="mt-2 flex justify-end border-t border-border pt-2">
+          <button
+            type="button"
+            disabled={props.busy}
+            onClick={props.onToggleBlock}
+            className={'rounded px-2 py-1 text-xs ' + (a.blocked ? 'text-green-300 hover:text-green-200' : 'text-amber-400 hover:text-amber-300')}
+          >
+            {a.blocked ? '🔓 Desbloquear' : '🔒 Bloquear conta'}
+          </button>
+        </div>
+      )}
+    </div>
+  )
+}
+
+// seletor do "+ regra": lista as etapas que HOJE não roteiam p/ este provedor (mover = explícito).
+function AddRulePicker(props: {
+  stages: StageModel[]
+  currentSlugOf: (key: string) => string
+  targetSlug: string
+  onPick: (key: string) => void
+}) {
+  const candidates = props.stages.filter((s) => props.currentSlugOf(s.key) !== props.targetSlug)
+  if (candidates.length === 0)
+    return <p className="mb-2 text-xs text-muted">Todas as etapas já roteiam pra aqui.</p>
+  return (
+    <div className="mb-2 rounded border border-accent/40 bg-accent/5 p-2">
+      <div className="mb-1 text-[11px] text-muted">Mapear uma etapa para este provedor:</div>
+      <div className="flex flex-wrap gap-1">
+        {candidates.map((s) => (
+          <button
+            key={s.key}
+            type="button"
+            onClick={() => props.onPick(s.key)}
+            className="rounded border border-border bg-background px-2 py-1 text-xs hover:border-accent"
+            title={`hoje em ${props.currentSlugOf(s.key)}`}
+          >
+            {s.label} <span className="text-muted">(de {providerBySlug(props.currentSlugOf(s.key)).name})</span>
+          </button>
+        ))}
+      </div>
+    </div>
+  )
+}
+
+// form inline de conta — reaproveita os caminhos existentes (API key + login mágico de assinatura).
+function AccountFormView(props: {
+  provider: ProviderDef
+  form: typeof emptyForm
+  setForm: React.Dispatch<React.SetStateAction<typeof emptyForm>>
+  editing: boolean
+  kindDef: KindDef
+  isSubscription: boolean
+  secretLooksWrong: boolean
+  showSecret: boolean
+  setShowSecret: React.Dispatch<React.SetStateAction<boolean>>
+  busy: boolean
+  login: { login_id: string; url: string } | null
+  code: string
+  setCode: (v: string) => void
+  manualOpen: boolean
+  setManualOpen: React.Dispatch<React.SetStateAction<boolean>>
+  copied: boolean
+  onCopyCmd: () => void
+  onStartLogin: () => void
+  onFinishLogin: () => void
+  onSubmit: () => void
+  onClose: () => void
+}) {
+  const { form, setForm, provider } = props
+  const brand = provider.slug
+  const key = KEY_URL[brand]
+  return (
+    <div className="rounded-lg border border-accent/40 bg-accent/5 p-3">
+      <div className="mb-2 flex items-center justify-between">
+        <span className="text-xs font-medium uppercase tracking-wide text-muted">
+          {props.editing ? `Editar conta "${form.id}"` : `Nova conta ${provider.name}`}
+        </span>
+        <button type="button" aria-label="fechar" onClick={props.onClose} className="text-muted hover:text-foreground">
+          <Icon name="close" className="h-4 w-4" />
+        </button>
+      </div>
+
+      {/* kind: só quando o provedor tem mais de um (API vs assinatura) */}
+      {!props.editing && provider.kinds.length > 1 && (
+        <div className="mb-2 flex gap-2">
+          {provider.kinds.map((k) => (
+            <button
+              key={k}
+              type="button"
+              aria-label={KINDS[k].label}
+              onClick={() => setForm((f) => ({ ...f, kind: k }))}
+              className={'rounded border px-2 py-1 text-xs ' + (form.kind === k ? 'border-accent text-accent' : 'border-border text-muted hover:text-foreground')}
+            >
+              {KINDS[k].short}
+            </button>
+          ))}
+        </div>
+      )}
+
+      <div className="space-y-2">
+        <input
+          value={form.id}
+          disabled={props.editing}
+          placeholder="id (prefixo do modelo), ex.: max, anthropic"
+          onChange={(e) => setForm((f) => ({ ...f, id: e.target.value }))}
+          className="w-full rounded border border-border bg-background px-2 py-1 font-mono text-xs outline-none focus:border-accent disabled:opacity-50"
+        />
+        <input
+          value={form.label}
+          placeholder="rótulo (opcional)"
+          onChange={(e) => setForm((f) => ({ ...f, label: e.target.value }))}
+          className="w-full rounded border border-border bg-background px-2 py-1 text-xs outline-none focus:border-accent"
+        />
+        {!props.isSubscription && (
+          <input
+            value={form.base_url}
+            placeholder="base_url (opcional — default do provedor)"
+            onChange={(e) => setForm((f) => ({ ...f, base_url: e.target.value }))}
+            className="w-full rounded border border-border bg-background px-2 py-1 font-mono text-xs outline-none focus:border-accent"
+          />
+        )}
+      </div>
+
+      <div className="mt-2 space-y-2">
+        <p className="text-xs text-muted">{props.kindDef.hint}</p>
+        {props.isSubscription && form.kind === 'anthropic_subscription' ? (
+          <div className="space-y-2">
+            {!props.login ? (
+              <button type="button" onClick={props.onStartLogin} disabled={props.busy} className="rounded bg-accent/15 px-2 py-1 text-xs font-medium text-accent hover:bg-accent/25 disabled:opacity-50">
+                {props.busy ? 'abrindo o login…' : 'Conectar assinatura Claude'}
+              </button>
+            ) : (
+              <div className="space-y-2">
+                <a href={props.login.url} target="_blank" rel="noreferrer" className="block break-all text-xs text-accent hover:underline">
+                  1) Abrir e autorizar na Claude ↗ (se não abriu sozinho)
+                </a>
+                <input
+                  value={props.code}
+                  onChange={(e) => props.setCode(e.target.value)}
+                  placeholder="2) cole o código que a página mostrou"
+                  className="w-full rounded border border-border bg-background px-2 py-1 font-mono text-xs outline-none focus:border-accent"
+                />
+                <button type="button" onClick={props.onFinishLogin} disabled={props.busy || !props.code.trim()} className="rounded bg-accent/15 px-2 py-1 text-xs font-medium text-accent hover:bg-accent/25 disabled:opacity-50">
+                  {props.busy ? 'salvando…' : '3) Concluir e salvar'}
+                </button>
+              </div>
+            )}
+            <button type="button" onClick={() => props.setManualOpen((v) => !v)} className="text-[11px] text-muted hover:text-foreground">
+              {props.manualOpen ? '▾ ocultar modo manual' : '▸ ou colar o token manualmente'}
+            </button>
+            {props.manualOpen && (
+              <ManualToken {...props} />
+            )}
+          </div>
+        ) : props.isSubscription ? (
+          <ManualToken {...props} withSave />
+        ) : (
+          <>
+            {key && (
+              <a href={key.url} target="_blank" rel="noreferrer" className="inline-block text-xs text-accent hover:underline">
+                obter a chave em {key.label} ↗
+              </a>
+            )}
+            <SecretField
+              value={form.secret}
+              onChange={(v) => setForm((f) => ({ ...f, secret: v }))}
+              placeholder={props.editing ? 'API key (em branco = mantém o atual)' : 'cole a API key'}
+              show={props.showSecret}
+              onToggle={() => props.setShowSecret((v) => !v)}
+              wrong={props.secretLooksWrong}
+              wrongHint={`⚠ não parece ${props.kindDef.label} (esperado começar com ${props.kindDef.secretPrefix})`}
+            />
+            <div className="flex gap-2">
+              <Button variant="default" disabled={props.busy} onClick={props.onSubmit}>
+                {props.busy ? 'salvando…' : props.editing ? 'Salvar' : 'Adicionar'}
+              </Button>
+              <Button variant="ghost" disabled={props.busy} onClick={props.onClose}>cancelar</Button>
+            </div>
+          </>
+        )}
+      </div>
+    </div>
+  )
+}
+
+function ManualToken(props: {
+  form: typeof emptyForm
+  setForm: React.Dispatch<React.SetStateAction<typeof emptyForm>>
+  editing: boolean
+  showSecret: boolean
+  setShowSecret: React.Dispatch<React.SetStateAction<boolean>>
+  busy: boolean
+  copied: boolean
+  onCopyCmd: () => void
+  onSubmit: () => void
+  withSave?: boolean
+}) {
+  return (
+    <div className="space-y-2 rounded border border-border p-2">
+      <button type="button" onClick={props.onCopyCmd} className="rounded border border-border px-2 py-1 font-mono text-[11px] text-muted hover:text-foreground">
+        {props.copied ? 'copiado ✓' : `copiar: ${SETUP_CMD[props.form.kind] ?? ''}`}
+      </button>
+      <div className="text-[11px] text-muted">rode no seu terminal e cole o token:</div>
+      <SecretField
+        value={props.form.secret}
+        onChange={(v) => props.setForm((f) => ({ ...f, secret: v }))}
+        placeholder={props.editing ? 'token (em branco = mantém o atual)' : 'cole o token'}
+        show={props.showSecret}
+        onToggle={() => props.setShowSecret((v) => !v)}
+        wrong={false}
+        wrongHint=""
+      />
+      <Button variant="default" disabled={props.busy} onClick={props.onSubmit}>
+        {props.busy ? 'salvando…' : 'Salvar token'}
+      </Button>
+    </div>
+  )
+}

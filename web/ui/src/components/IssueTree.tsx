@@ -1,8 +1,10 @@
 import { useEffect, useMemo, useState, type ReactNode } from 'react'
-import { driveEpic, getIssueTree, type DriveResult } from '@/lib/api'
+import { driveEpic, getIssueTree, resolveIssue, type DriveResult } from '@/lib/api'
+import { autonomyMeta } from '@/lib/autonomy'
 import type { IssueGraph } from '@/types'
 import { Card } from './ui/card'
 import { Button } from './ui/button'
+import { useToast } from './ui/toast'
 
 // Mapa de issues (árvore/DAG): cruza as NOSSAS deps (épico→filha, depende-de) com as NATIVAS do
 // GitHub (sub-issues/tracked/xref). Renderiza a HIERARQUIA indentada (épico → filha → folha) e, em
@@ -19,9 +21,30 @@ function stateDot(isEpic: boolean, blocked: boolean, state: string | null): stri
   return 'bg-green-400' // aberta e livre
 }
 
-export function IssueTree({ onSelect }: { onSelect: (n: number) => void }) {
+export function IssueTree({
+  onSelect,
+  onOpenExec,
+}: {
+  onSelect: (n: number) => void
+  onOpenExec?: (runId: number) => void
+}) {
   const [graph, setGraph] = useState<IssueGraph | null>(null)
   const [error, setError] = useState<string | null>(null)
+  const [resolving, setResolving] = useState<number | null>(null)
+  const toast = useToast()
+
+  async function doResolve(n: number) {
+    setResolving(n)
+    try {
+      const { run_id } = await resolveIssue(n)
+      toast('Sessão de resolução aberta — converse com o motor 💬', 'success')
+      onOpenExec?.(run_id) // leva pro Chat da execução
+    } catch {
+      toast('Erro ao abrir a sessão (token?).', 'error')
+    } finally {
+      setResolving(null)
+    }
+  }
   // driver de épico: por épico, 'loading' enquanto roda, ou o resultado (prontas/despachadas/etc).
   const [drive, setDrive] = useState<Record<number, 'loading' | DriveResult>>({})
 
@@ -39,9 +62,15 @@ export function IssueTree({ onSelect }: { onSelect: (n: number) => void }) {
   }
 
   useEffect(() => {
-    getIssueTree()
-      .then(setGraph)
-      .catch(() => setError('erro ao carregar (token correto?)'))
+    // auto-refresh (igual Monitor/Custos/Execuções): o mapa é vivo — issue fechada/nova aparece sem
+    // F5. Antes buscava 1x ao montar → épico fechado continuava no mapa até sair e voltar.
+    const load = () =>
+      getIssueTree()
+        .then(setGraph)
+        .catch(() => setError('erro ao carregar (token correto?)'))
+    void load()
+    const t = setInterval(() => void load(), 8000)
+    return () => clearInterval(t)
   }, [])
 
   // índices derivados do grafo (hierarquia, bloqueios, xref) — memoizados por grafo.
@@ -68,6 +97,38 @@ export function IssueTree({ onSelect }: { onSelect: (n: number) => void }) {
     }
     return { byNumber, children, hasParent, blockers, xref }
   }, [graph])
+
+  // estado do DRIVER por épico (pedido do dono): com o auto-advance ligado (normal/livre), o botão
+  // ▶ driver do épico ACENDE quando alguma filha (toda a subárvore) tem run ativo agora; fica
+  // "armado" (apagado) quando ligado mas ocioso; e neutro no cauteloso. Dado vem de graph.driver.
+  const driverByEpic = useMemo(() => {
+    const map = new Map<number, { state: 'active' | 'armed' | 'off'; kids: number[] }>()
+    const autonomy = graph?.driver?.autonomy ?? 'free'
+    const on = autonomy === 'free' || autonomy === 'normal'
+    const active = new Set(graph?.driver?.active_issues ?? [])
+    for (const n of graph?.nodes ?? []) {
+      if (!n.is_epic) continue
+      if (!on) {
+        map.set(n.number, { state: 'off', kids: [] })
+        continue
+      }
+      const kids: number[] = []
+      const seen = new Set<number>()
+      const walk = (p: number) => {
+        for (const k of idx.children.get(p) ?? []) {
+          if (seen.has(k)) continue
+          seen.add(k)
+          if (active.has(k)) kids.push(k)
+          walk(k)
+        }
+      }
+      walk(n.number)
+      map.set(n.number, { state: kids.length ? 'active' : 'armed', kids: kids.sort((a, b) => a - b) })
+    }
+    return map
+  }, [graph, idx])
+
+  const autonomyMode = graph?.driver?.autonomy ?? ''
 
   if (error) return <p className="text-muted">{error}</p>
   if (!graph) return <p className="text-muted">carregando…</p>
@@ -115,18 +176,73 @@ export function IssueTree({ onSelect }: { onSelect: (n: number) => void }) {
               📦 épico
             </span>
           )}
-          {node.is_epic && (
+          {node.is_epic && (() => {
+            const dv = driverByEpic.get(num) ?? { state: 'off' as const, kids: [] as number[] }
+            const loading = drive[num] === 'loading'
+            // cor do botão por estado do auto-advance: ATIVO = accent aceso + ponto pulsante;
+            // ARMADO = outline apagado; OFF (cauteloso) = outline neutro (padrão).
+            const cls =
+              dv.state === 'active'
+                ? 'h-6 px-2 py-0 text-[11px] border-accent bg-accent/15 text-accent hover:bg-accent/25'
+                : dv.state === 'armed'
+                  ? 'h-6 px-2 py-0 text-[11px] text-muted'
+                  : 'h-6 px-2 py-0 text-[11px]'
+            const title =
+              dv.state === 'active'
+                ? `Driver automático avançando este épico — rodando agora: ${dv.kids.map((k) => `#${k}`).join(', ')}`
+                : dv.state === 'armed'
+                  ? 'Driver automático armado — despacha as filhas prontas deste épico sem humano'
+                  : 'Driver: despacha as filhas prontas (ordem das deps), subdivide filha-épico, respeita o teto de budget'
+            const label = loading
+              ? '▶ rodando…'
+              : dv.state === 'active'
+                ? `driver · ${dv.kids.length === 1 ? `#${dv.kids[0]}` : dv.kids.length}`
+                : '▶ driver'
+            return (
             <Button
               variant="outline"
-              className="h-6 px-2 py-0 text-[11px]"
-              disabled={drive[num] === 'loading'}
+              className={cls}
+              disabled={loading}
               onClick={() => void doDrive(num)}
-              title="Driver: despacha as filhas prontas (ordem das deps), subdivide filha-épico, respeita o teto de budget"
+              title={title}
+              data-driver={dv.state}
             >
-              {drive[num] === 'loading' ? '▶ rodando…' : '▶ driver'}
+              {dv.state === 'active' && !loading && (
+                <span className="relative mr-1 inline-flex h-1.5 w-1.5 align-middle">
+                  <span className="absolute inline-flex h-full w-full animate-ping rounded-full bg-accent opacity-75 motion-reduce:hidden" />
+                  <span className="relative inline-flex h-1.5 w-1.5 rounded-full bg-accent" />
+                </span>
+              )}
+              {label}
             </Button>
+            )
+          })()}
+          {/* gate de verificabilidade: issue encaminhada pro humano (device físico, decisão, QA) */}
+          {node.title.startsWith('[needs-human]') && (
+            <span
+              className="shrink-0 rounded bg-amber-500/20 px-1.5 py-0.5 text-[11px] font-medium text-amber-300"
+              title="O fleet não consegue verificar isto sozinho (device físico, QA manual ou decisão de produto) — precisa de você"
+            >
+              🧑‍💼 precisa humano
+            </span>
           )}
-          <span className="min-w-0 text-sm">{node.title}</span>
+          <span className="min-w-0 text-sm">
+            {node.title.replace(/^\[needs-human\]\s*/, '')}
+          </span>
+          {node.title.startsWith('[needs-human]') && onOpenExec && (
+            <button
+              type="button"
+              disabled={resolving === node.number}
+              onClick={(e) => {
+                e.stopPropagation()
+                void doResolve(node.number)
+              }}
+              className="shrink-0 rounded-md border border-accent/60 px-2 py-0.5 text-[11px] font-medium text-accent transition hover:bg-accent/10 disabled:opacity-50"
+              title="Abre uma sessão viva do motor pra vocês resolverem isto conversando"
+            >
+              {resolving === node.number ? 'abrindo…' : '💬 Resolver com o motor'}
+            </button>
+          )}
           {node.labels.map((l) => (
             <span
               key={l}
@@ -166,12 +282,18 @@ export function IssueTree({ onSelect }: { onSelect: (n: number) => void }) {
                 </span>
               ) : (
                 <span>
+                  {r.epic_subdividido?.length > 0 && (
+                    <span className="text-accent">
+                      🧩 destrinchei o épico em {r.epic_subdividido.length} issues (
+                      {r.epic_subdividido.map((n) => `#${n}`).join(', ')}){' · '}
+                    </span>
+                  )}
                   {r.dispatched.length > 0 ? (
                     <span className="text-green-400">
                       ▶ despachei {r.dispatched.map((n) => `#${n}`).join(', ')}
                     </span>
                   ) : (
-                    <span>nada pronto p/ despachar</span>
+                    <span>{r.epic_subdividido?.length > 0 ? 'issues criadas' : 'nada pronto p/ despachar'}</span>
                   )}
                   {r.subdivided.length > 0 && (
                     <span className="text-accent">
@@ -200,6 +322,14 @@ export function IssueTree({ onSelect }: { onSelect: (n: number) => void }) {
         <span>
           mapa de <span className="font-mono">{graph.repo}</span> · {graph.nodes.length} issue(s)
         </span>
+        {autonomyMode && (
+          <span
+            className="flex items-center gap-1 rounded-full bg-surface px-2 py-0.5 text-[11px]"
+            title={`Autonomia: ${autonomyMeta(autonomyMode).label} — ${autonomyMeta(autonomyMode).hint}`}
+          >
+            {autonomyMeta(autonomyMode).icon} {autonomyMeta(autonomyMode).label}
+          </span>
+        )}
         <span className="flex items-center gap-1">
           <span className="inline-block h-2 w-2 rounded-full bg-accent" /> épico
         </span>

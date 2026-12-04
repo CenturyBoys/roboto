@@ -13,12 +13,13 @@ import logging
 import os
 import re
 import socket
-from collections.abc import Callable
+from collections.abc import Callable, Mapping
 from datetime import datetime
 from typing import Protocol
 
 from roboto.agents.refiner import IssueDraft
 from roboto.agents.review import (
+    Finding,
     PullRequest,
     ReviewVerdict,
     check_issue_readiness,
@@ -47,7 +48,12 @@ from roboto.app.engine_loop import guarded_events
 from roboto.app.git_ops import GitError
 from roboto.app.i18n_assist import apply_i18n_stubs
 from roboto.app.jev_guard import assess as assess_risk
-from roboto.app.manager import MakeManager, manager_prompt, run_manager
+from roboto.app.manager import (
+    MakeManager,
+    manager_prompt,
+    manager_takeover_prompt,
+    run_manager,
+)
 from roboto.app.memory import recall_block
 from roboto.app.policy import Policy
 from roboto.app.provider_errors import classify_provider_error
@@ -75,6 +81,15 @@ from roboto.app.task_class import TaskType, classificar_task
 from roboto.app.tiering import precisa_forte
 from roboto.app.transient import is_transient
 from roboto.app.verify import VerifyResult, arquivos_ts, secao_verify, verificar
+from roboto.app.verify_gate import (
+    VerifyTier,
+    canonical_human_label,
+    classify,
+    human_category,
+    needs_human_body,
+)
+from roboto.app.workspace import ensure_run_worktree, remove_run_worktree
+from roboto.engines.auth import bypasses_ccr
 from roboto.engines.port import CodingEngine, EngineEventKind, RunSpec
 from roboto.github.app import IssueRef
 from roboto.llm.decide import Decider
@@ -86,7 +101,10 @@ from roboto.persona import anchor_line
 from roboto.result import Err, Ok, Result
 
 _log = logging.getLogger(__name__)
-_COST_PER_MTOK = 0.4  # custo aprox. Qwen/OpenRouter ($/milhão de tokens) — medir/afinar (L)
+# custo aprox. ($/milhão de tokens) — CONFIGURÁVEL via ROBOTO_COST_PER_MTOK. Default 0.4 (Qwen),
+# mas com o motor em Sonnet/OpenRouter o custo é ~10x: subestimar deixa o budget-guard CEGO (o teto
+# nunca dispara). Afinar por modelo ativo no cockpit (L). Lido no boot via config→os.environ.
+_COST_PER_MTOK = float(os.environ.get("ROBOTO_COST_PER_MTOK", "0.4") or "0.4")
 _MAX_RUN_ATTEMPTS = 3  # teto de re-tentativas em erro transitório (B) antes de FAILED terminal
 _STALL_RETRY_LIMIT = 1  # motor travado (idle-timeout): quantas re-tentativas AUTOMÁTICAS (decisão do dono)  # noqa: E501
 
@@ -114,6 +132,7 @@ class GitOps(Protocol):
     async def reset_to_base(self, base: str) -> None: ...  # limpa /work p/ a base (isolamento #225)
     async def checkout_remote(self, name: str) -> None: ...  # entra na branch REMOTA do PR (B)
     async def commit_all(self, message: str) -> None: ...
+    async def strip_coauthors(self, base: str) -> None: ...  # garante 'sem co-autor' antes do push
     async def push(self, name: str) -> None: ...
     # mensagens dos commits da branch vs base — vira a "história da implementação" no corpo do PR
     async def log_since(self, base: str) -> str: ...
@@ -139,6 +158,12 @@ class GithubPrOps(Protocol):
 
     async def comment_pr(self, repo: str, number: int, body: str) -> Result[None, Error]: ...
 
+    # gate de verificabilidade: lê os comentários do PR p/ a marca de idempotência do needs-human
+    async def get_pr_comments(self, repo: str, number: int) -> Result[list[str], Error]: ...
+
+    # auto-merge (toggle ROBOTO_AUTO_MERGE): mergeia o PR aprovado + CI verde. Default off (D7).
+    async def merge_pr(self, repo: str, number: int) -> Result[bool, Error]: ...
+
     # resumo dos checks que FALHARAM no head do PR (erro REAL da CI p/ alimentar a correção, #233)
     async def check_failures(self, repo: str, number: int) -> Result[str, Error]: ...
 
@@ -160,6 +185,9 @@ class GithubPrOps(Protocol):
     async def list_open_issues_rich(
         self, repo: str, *, limit: int = 20
     ) -> Result[list[tuple[int, str, list[str]]], Error]: ...
+
+    # gate de verificabilidade: MARCA a issue canônica de needs-human (convergência do dedup)
+    async def add_label(self, repo: str, number: int, label: str) -> Result[None, Error]: ...
 
     # fleet "levanta a mão": self-assign ao pegar a task (#150) — best-effort
     async def add_assignee(
@@ -292,6 +320,92 @@ def _should_polish_minors(
     )
 
 
+_NEEDS_HUMAN_MARK = "<!-- roboto:needs-human -->"
+
+
+async def route_human_blockers(
+    findings: list[Finding], issues: list[str], aprovado: bool, *,
+    github: GithubPrOps, store: Store | None, run: Run, pr_number: int, now: datetime | None,
+) -> tuple[bool, list[str]]:
+    """GATE DE VERIFICABILIDADE (rede de segurança, Verifier's Law) — usado no impl E no correct.
+    Separa o bloqueador que o fleet VERIFICA (código/esforço → ficam no loop) do IRREDUTÍVEL
+    (humano: device físico, QA manual, decisão de produto → vira issue needs-human e NÃO barra o PR
+    verificável). Idempotente pela marca no PR. Devolve (aprovado_sem_humano, issues_sem_humano)."""
+    humano = {
+        f for f in findings
+        if f.severidade == "bloqueador"
+        and classify(f"{f.titulo} {f.recomendacao}") is VerifyTier.HUMANO
+    }
+    if not humano:
+        return aprovado, issues
+    aprov = not any(f.severidade == "bloqueador" and f not in humano for f in findings)
+    filtrado = [
+        i for f, i in zip(findings, issues, strict=True)
+        if not (f.severidade == "bloqueador" and f in humano)
+    ]
+    coms = await github.get_pr_comments(run.repo, pr_number)
+    ja_criou = isinstance(coms, Ok) and any(_NEEDS_HUMAN_MARK in c for c in coms.value)
+    if not ja_criou:
+        origem = int(run.issue_id) if run.issue_id.isdigit() else 0
+        txt = [f"{f.titulo} — {f.recomendacao}" for f in humano]
+        # CATEGORIA do irredutível (device/qa/produto/ux) → converge numa issue CANÔNICA por tipo.
+        categoria = human_category(" ".join(f"{f.titulo} {f.recomendacao}" for f in humano))
+        label = canonical_human_label(categoria)
+        canon = await _canonical_needs_human(github, run.repo, label)
+        if canon is not None:
+            # JÁ EXISTE a canônica (ex.: #439) → NÃO duplica: aponta o PR e a origem pra ela.
+            await github.comment_pr(
+                run.repo, canon,
+                f"🔁 PR #{pr_number} (origem #{run.issue_id}) também aguarda este irredutível "
+                f"({categoria}):\n" + "\n".join(f"- {t}" for t in txt),
+            )
+            pr_msg = (
+                _NEEDS_HUMAN_MARK + f"\n🧑‍💼 {len(humano)} bloqueador(es) irredutível(is) "
+                f"({categoria}) → converge na needs-human canônica #{canon}; sigo no verificável."
+            )
+            ev_msg = (
+                f"🔁 {len(humano)} irredutível(is) ({categoria}) → convergiram na #{canon} "
+                "(sem duplicar); sigo com o verificável."
+            )
+        else:
+            # PRIMEIRA da categoria → cria e MARCA como canônica (próximas convergem aqui).
+            novo = await github.create_issue(
+                run.repo, f"[needs-human] #{run.issue_id}: {next(iter(humano)).titulo}"[:70],
+                needs_human_body(origem, txt),
+            )
+            if isinstance(novo, Ok):
+                await github.add_label(run.repo, novo.value.number, label)
+            pr_msg = (
+                _NEEDS_HUMAN_MARK + f"\n🧑‍💼 {len(humano)} bloqueador(es) irredutível(is) "
+                "(device físico/QA manual/decisão) → abri issue **needs-human**; "
+                "sigo no verificável."
+            )
+            ev_msg = (
+                f"🧑‍💼 {len(humano)} bloqueador(es) IRREDUTÍVEL(is) → needs-human; "
+                "sigo com o verificável."
+            )
+        await github.comment_pr(run.repo, pr_number, pr_msg)
+        if store is not None and now is not None:
+            await store.append_session_event(
+                run.tenant, run.id, "message", now, text=ev_msg,
+            )
+    return aprov, filtrado
+
+
+async def _canonical_needs_human(
+    github: GithubPrOps, repo: str, label: str
+) -> int | None:
+    """Nº da issue canônica ABERTA de uma categoria de needs-human (marcada por ``label``), ou
+    None. CONVERGÊNCIA do dedup: achando-a, o harness aponta pra ela em vez de criar outra."""
+    got = await github.list_open_issues_rich(repo, limit=100)
+    if not isinstance(got, Ok):
+        return None
+    for num, _title, labels in got.value:
+        if label in labels:
+            return num
+    return None
+
+
 async def run_pr_cycle(
     *,
     engine: CodingEngine,
@@ -307,6 +421,7 @@ async def run_pr_cycle(
     now: datetime | None = None,
     allow_secret: bool = False,  # override humano (H): libera o push mesmo com secret-scan positivo
     persona: str = "",  # âncora de papel opcional (A/B atrás de flag) — ver roboto/persona.py
+    engine_model: str = "",  # modelo do motor POR-REPO (#331 p2); "" = modelo global do engine
     decider: Decider | None = None,  # Jev degrau-2 do tier (#242): promove o que o keyword perdeu
     ci_runner: Runner | None = None,  # executor da porta de CI local (teste); None = subprocess
     make_manager: MakeManager | None = None,  # escada worker→gerente→humano (fatia 1, #322)
@@ -345,7 +460,11 @@ async def run_pr_cycle(
     # guard (determinismo-primeiro): se o id forte não está registrado no ccr, ele responde
     # `unrecognized_model` e o run morre em ~3s SEM motivo (run #1039). Validamos ANTES e caímos no
     # base; gravamos o porquê no feed p/ o operador não ver só "failed". Fail-open se o ccr não lê.
-    modelo_forte, _mf_reason = pin_or_fallback(modelo_forte, registered=registered_models())
+    # EXCETO conta de motor (assinatura/API direta, ex.: "max,sonnet"): bypassa o ccr → o guard do
+    # ccr não se aplica (senão cairia pro OpenRouter achando o modelo inválido — bug da assinatura).
+    _mf_reason: str | None = None
+    if not bypasses_ccr(modelo_forte, getattr(engine, "_accounts", {})):
+        modelo_forte, _mf_reason = pin_or_fallback(modelo_forte, registered=registered_models())
     if _mf_reason:
         print(f"[tier] {_mf_reason}")
         if store is not None and now is not None:
@@ -358,7 +477,9 @@ async def run_pr_cycle(
     _upf = os.environ.get("ROBOTO_FORTE_UPFRONT", "0").lower()
     forte_upfront = _upf not in ("0", "off", "false", "no")
     _usa_forte = forte_upfront and decisao_tier.forte and bool(modelo_forte)
-    modelo_do_motor = modelo_forte if _usa_forte else ""
+    # BASE = modelo do motor POR-REPO (#331 p2) se houver; senão "" → cai no modelo global do engine
+    # (self._model via spec.model vazio). O forte-upfront ainda tem precedência quando ligado.
+    modelo_do_motor = modelo_forte if _usa_forte else engine_model
     # forte na FINALIZAÇÃO (#242, proativo): rascunho no BASE, mas diag/hook/correção no FORTE (a
     # ideia do dono: o base escreve, o forte FECHA a parte chata — i18n/review). Trigger = turnos
     # pós-rascunho. ROBOTO_FORTE_FINALIZE=1. Default off = reativo (só escala ao travar). A/B.
@@ -593,12 +714,20 @@ async def run_pr_cycle(
                 coder["hash"] = config_hash
                 if session is not None and store is not None and now is not None:
                     await store.set_native_session(session.id, nid, now)
-        if store is not None and now is not None:
-            await store.record_llm_call(
-                tenant=run.tenant, run_id=run.id, provider="openrouter",
-                model="qwen/qwen3-coder", tier="frontier", tokens_in=tin, tokens_out=tout,
-                cost_usd=(tin + tout) / 1_000_000 * _COST_PER_MTOK, now=now,
-            )
+            # registra o custo SEMPRE — inclusive se o events() estourou por stall (sem FINISHED
+            # → tin/tout=0 → cai no acumulado EXPOSTO pelo motor). Antes só gravava no sucesso:
+            # a falha torrava token SEM aparecer no llm_call, o budget-guard nunca via o gasto, e o
+            # driver re-despachava cego (os 15 runs do #289). Modelo REAL (não mais hardcoded).
+            if not (tin or tout):
+                tin = getattr(engine, "tokens_in", 0) or 0
+                tout = getattr(engine, "tokens_out", 0) or 0
+            if (tin or tout) and store is not None and now is not None:
+                await store.record_llm_call(
+                    tenant=run.tenant, run_id=run.id, provider="openrouter",
+                    model=modelo_efetivo or "openrouter", tier="frontier",
+                    tokens_in=tin, tokens_out=tout,
+                    cost_usd=(tin + tout) / 1_000_000 * _COST_PER_MTOK, now=now,
+                )
 
     async def implement(feedback: list[str]) -> PullRequest:
         prompt = base_prompt
@@ -783,7 +912,10 @@ async def run_pr_cycle(
             store is not None and now is not None
             and os.environ.get("ROBOTO_REUSE_METRIC", "1") not in ("0", "false", "no")
         ):
-            rs = reuse_stat(diff_atual, workdir)
+            # FORA do event-loop: reuse_stat faz N `git grep` BLOQUEANTES (1 por símbolo). Num diff
+            # grande (ex.: #290, 131 símbolos) isso CONGELAVA o loop → cockpit "offline" + watchdog
+            # derrubava o run. asyncio.to_thread tira o bloqueio do loop (a métrica é só KPI).
+            rs = await asyncio.to_thread(reuse_stat, diff_atual, workdir)
             if rs.total:
                 await store.append_session_event(
                     run.tenant, run.id, "message", now,
@@ -855,6 +987,12 @@ async def run_pr_cycle(
                                 text="⏳ serviços efêmeros demoraram a aceitar conexão; "
                                 "o setup/test ainda tenta.",
                             )
+                    elif store is not None and now is not None:  # pediu serviço mas nada subiu
+                        await store.append_session_event(
+                            run.tenant, run.id, "message", now,
+                            text="⚠️ não subi os serviços efêmeros (sem docker ou falha) — o teste "
+                            "roda sem eles; o CI do GitHub é o gate obrigatório.",
+                        )
                 try:
                     ci = await asyncio.to_thread(_run_ci)
                     ci_tries = 0
@@ -977,6 +1115,7 @@ async def run_pr_cycle(
             await git.commit_all(f"{title} (worktree validado localmente, #281)")
         except GitError:
             pass  # hook já passou antes; re-commit defensivo é best-effort
+        await git.strip_coauthors(base)  # garante 'sem co-autor' (independe do hook do alvo)
         await git.push(branch)
         if "pr" not in state:
             # idempotência contra PR vivo: reaproveita o PR aberto do branch, se houver
@@ -1028,6 +1167,11 @@ async def run_pr_cycle(
             f"[{f.severidade}] {f.titulo} ({f.arquivo}:{f.linha}) — {f.recomendacao}"
             for f in findings
         ]
+        # GATE DE VERIFICABILIDADE (rede de segurança): humano → needs-human, não barra verificável
+        aprovado, issues = await route_human_blockers(
+            findings, issues, aprovado,
+            github=github, store=store, run=run, pr_number=pr.number, now=now,
+        )
         # #3 visibilidade: surfa o VEREDITO do review no feed a cada tentativa. Sem isto o console
         # só mostrava o lado do implement (CI local) — o operador não via O QUÊ o review reprovou
         # entre as voltas, só o agregado final no encerramento. Agora cada review deixa rastro.
@@ -1073,9 +1217,110 @@ async def run_pr_cycle(
                     "polimento (depois aceita o que sobrar; menor não bloqueia).",
                 )
             return ReviewVerdict(approved=False, issues=menores, summary=body[:200])
+        # AUTO-MERGE (toggle ROBOTO_AUTO_MERGE, default OFF — decisão do dono): aprovado (0
+        # bloqueador) + CI verde (o implement chegou até o review) → mergeia o PR (squash). Inverte
+        # a invariante D7 ("merge humano") SÓ quando ligado. Co-autor já tirado no push.
+        if aprovado and os.environ.get("ROBOTO_AUTO_MERGE", "0") in ("1", "true", "yes"):
+            merged = await github.merge_pr(run.repo, pr.number)
+            if store is not None and now is not None:
+                ok = isinstance(merged, Ok) and merged.value
+                txt = (
+                    "🤖 auto-merge: review aprovou + CI verde → PR MERGEADO (squash)."
+                    if ok
+                    else "⚠️ auto-merge falhou (mergeie manual): "
+                    + (merged.error.message if isinstance(merged, Err) else "recusado")
+                )
+                await store.append_session_event(run.tenant, run.id, "message", now, text=txt)
         return ReviewVerdict(approved=aprovado, issues=issues, summary=body[:200])
 
     return await correction_cycle(implement=implement, review=review, max_attempts=max_attempts)
+
+
+async def manager_rescue_to_pr(
+    make_manager: MakeManager,
+    *,
+    github: GithubPrOps,
+    git: GitOps,
+    store: Store,
+    run: Run,
+    workdir: str,
+    base: str,
+    failure: str,
+    now: datetime,
+) -> bool:
+    """Escada worker→gerente→humano na FALHA DE IMPLEMENTAÇÃO (não só CI-vermelho, #322).
+
+    O worker travou/falhou ANTES de abrir um PR. O GERENTE (motor forte, agêntico) ASSUME a task no
+    workdir; se produzir mudança, o harness commita, empurra e abre/reaproveita o PR (fica p/ o
+    merge humano). Sem mudança → escala pro humano (não abre PR vazio). ONE-SHOT: o chamador roda
+    isto no tick da falha e NÃO re-enfileira — se o gerente também não resolve, vira FAILED.
+    Determinismo-primeiro: o harness decide QUANDO (worker esgotou) e commita/abre o PR; o gerente
+    só IMPLEMENTA. True se abriu/reaproveitou PR (run → VERIFYING), False se não (→ FAILED)."""
+    branch = f"roboto/run-{run.id}"
+    issue_title, issue_body = run.issue_id, ""
+    if run.issue_id.isdigit():
+        got = await github.get_issue(run.repo, int(run.issue_id))
+        if isinstance(got, Ok):
+            issue_title, issue_body = got.value
+    await store.append_session_event(
+        run.tenant, run.id, "message", now,
+        text="🧑‍💼 worker falhou antes do PR — gerente (forte) assumindo a implementação…",
+    )
+    await run_manager(
+        make_manager, tenant=run.tenant, repo=run.repo, workdir=workdir,
+        prompt=manager_takeover_prompt(issue_title, issue_body, failure),
+    )
+    await autoformat(workdir)
+    try:
+        await git.commit_all(f"{issue_title} (gerente)")
+    except GitError:
+        pass
+    changed = await git.changed_files(base)  # type: ignore[attr-defined]
+    if not changed:  # gerente não produziu mudança → humano (não abre PR vazio)
+        await store.append_session_event(
+            run.tenant, run.id, "message", now,
+            text="🚩 gerente também não produziu mudança — precisa de humano (PR não sai).",
+        )
+        return False
+    await git.strip_coauthors(base)  # garante 'sem co-autor' no PR do gerente também
+    await git.push(branch)
+    existing = await github.find_open_pr(run.repo, branch)
+    if isinstance(existing, Ok) and existing.value is not None:
+        number = existing.value
+    else:
+        _files = "\n".join(f"- `{f}`" for f in changed[:30])
+        _mais = f"\n…e mais {len(changed) - 30} arquivo(s)." if len(changed) > 30 else ""
+        body = (
+            f"Fecha #{run.issue_id}.\n\n"
+            "Implementado pela escada **worker→gerente**: o worker não concluiu antes do PR; o "
+            "gerente (motor forte) assumiu e levou a task ao fim pela spec da issue.\n\n"
+            f"### Arquivos alterados ({len(changed)})\n{_files}{_mais}\n\n"
+            "> Resumo completo das mudanças na mensagem do commit. Review + merge humanos."
+        )
+        opened = await github.open_pr(
+            run.repo, title=issue_title, body=body, head=branch, base=base
+        )
+        if isinstance(opened, Err):
+            await store.append_session_event(
+                run.tenant, run.id, "message", now,
+                text=f"🚩 gerente implementou mas o open_pr falhou: {opened.error} — humano.",
+            )
+            return False
+        number = opened.value.number
+    await store.append_session_event(
+        run.tenant, run.id, "message", now,
+        text=f"✅ gerente assumiu, implementou e abriu o PR #{number} (escada worker→gerente) — "
+             "falta o merge humano.",
+    )
+    if run.origin_chat_id:
+        await store.enqueue_effect(
+            run.tenant, run.id, "telegram_notify",
+            {"chat_id": run.origin_chat_id,
+             "text": f"✅ #{run.issue_id}: o gerente assumiu e abriu o PR #{number}. "
+                     "Falta o merge humano."},
+            f"mgr-rescue:{run.id}", now,
+        )
+    return True
 
 
 async def process_pr_run_tick(
@@ -1090,6 +1335,9 @@ async def process_pr_run_tick(
     git_factory: Callable[[str], GitOps],
     now: Callable[[], datetime],
     base: str = "main",
+    repo_bases: Mapping[str, str] | None = None,  # base POR-REPO (#331); run.repo ausente → `base`
+    repo_models: Mapping[str, str] | None = None,  # modelo do motor POR-REPO (#331 p2)
+    repo_personas: Mapping[str, str] | None = None,  # persona do impl POR-REPO (#331 p2)
     lease_seconds: int = 3600,  # ciclo é longo; lease generoso p/ o sweeper não reclamar no meio
     wip_limit: int = 0,  # backpressure (J): cap de runs ativos por tenant; 0 = sem limite
     self_assign_login: str = "",  # #150: login do fleet p/ self-assign; "" = não atribui
@@ -1098,6 +1346,7 @@ async def process_pr_run_tick(
     hub: SessionHub | None = None,  # gate por ação (#271): sessão viva p/ o callback aguardar
     approval_policy: Policy | None = None,  # policy de 2 eixos; None = sem gate (fluxo autônomo)
     make_manager: MakeManager | None = None,  # escada worker→gerente→humano (fatia 1, #322)
+    github_token: str = "",  # setado → run em git worktree ISOLADO (anti-contenção); "" = legado
 ) -> None:
     """Pega o próximo run da fila e roda o ciclo. Aprovado -> VERIFYING; desistiu -> FAILED.
 
@@ -1110,6 +1359,9 @@ async def process_pr_run_tick(
     )
     if run is None:
         return
+    base = (repo_bases or {}).get(run.repo, base)  # base POR-REPO (#331): resolve pelo repo do run
+    persona = (repo_personas or {}).get(run.repo, persona)  # persona POR-REPO (#331 p2)
+    repo_engine_model = (repo_models or {}).get(run.repo, "")  # modelo do motor POR-REPO (#331 p2)
 
     # #150: o fleet "levanta a mão" — self-assign da issue ao assumir (best-effort, não derruba).
     if self_assign_login and run.issue_id.isdigit():
@@ -1200,7 +1452,24 @@ async def process_pr_run_tick(
                 await store.set_state(run.id, RunState.WAITING, moment)
                 return
 
-    workdir = f"{workdir_root}/{run.repo}"
+    # ISOLAMENTO por-run (anti-contenção): com token, cada run roda num git worktree próprio —
+    # runs de issues diferentes não se atropelam mais no clone único. Sem token = legado (clone
+    # compartilhado + reset_to_base). Erro ao preparar o worktree → FAILED (não roda errado).
+    _wt_isolated = bool(github_token)
+    if _wt_isolated:
+        _wt = await ensure_run_worktree(
+            run.repo, run.id, base=base, token=github_token, workdir_root=workdir_root
+        )
+        if isinstance(_wt, Err):
+            await store.set_state(run.id, RunState.FAILED, moment)
+            await store.append_session_event(
+                run.tenant, run.id, "message", moment,
+                text=f"⚠️ não preparei o workspace isolado: {_wt.error.message}",
+            )
+            return
+        workdir = _wt.value
+    else:
+        workdir = f"{workdir_root}/{run.repo}"
     # override humano do secret-scan (B): operador liberou este run (FP) → ciclo não aborta no scan
     secret_ok = await store.is_secret_allowed(run.id)
     # gate por ação (#271, opt-in): com hub+policy, cada ação do motor passa pelo gate humano
@@ -1229,6 +1498,7 @@ async def process_pr_run_tick(
             now=moment,
             allow_secret=secret_ok,
             persona=persona,
+            engine_model=repo_engine_model,  # modelo do motor POR-REPO (#331 p2)
             decider=decider,
             make_manager=make_manager,
         )
@@ -1255,6 +1525,27 @@ async def process_pr_run_tick(
             )
             await store.append_session_event(run.tenant, run.id, "message", moment, text=txt)
             return
+        # ESCADA worker→gerente→humano na FALHA (não só CI-vermelho, #322): as re-tentativas
+        # determinísticas esgotaram. ANTES de virar FAILED p/ o humano, o GERENTE (forte) ASSUME a
+        # task e tenta levar até o PR. Gatilho SEGURO: pula transitório-de-provedor (gerente não
+        # conserta cota), secret-leak (nunca empurrar após vazar) e o caso CI-vermelho que JÁ usou
+        # o gerente (o `detalhe` menciona "gerente"). ONE-SHOT (não re-enfileira) → sem loop.
+        _ja_usou_gerente = "gerente" in detalhe.lower()
+        if (
+            make_manager is not None and categoria != "provedor"
+            and not isinstance(exc, SecretLeakError) and not _ja_usou_gerente
+        ):
+            try:
+                rescued = await manager_rescue_to_pr(
+                    make_manager, github=github, git=git_factory(workdir), store=store,
+                    run=run, workdir=workdir, base=base, failure=detalhe, now=moment,
+                )
+            except Exception:  # noqa: BLE001 — resgate best-effort; falha → terminal p/ humano
+                _log.exception("manager rescue run #%s falhou", run.id)
+                rescued = False
+            if rescued:
+                await store.set_state(run.id, RunState.VERIFYING, moment)
+                return
         await store.set_state(run.id, RunState.FAILED, moment)
         op = classify_provider_error(str(exc))  # billing/cota do provider → msg clara, não bug
         await store.append_session_event(
@@ -1266,6 +1557,8 @@ async def process_pr_run_tick(
         if gate_hub is not None and set_approval is not None:
             set_approval(None)  # limpa o gate do motor compartilhado após o run (#271)
             gate_hub.close(run.id)
+        if _wt_isolated:  # remove o worktree do run (disco) — o PR já foi empurrado p/ o origin
+            await remove_run_worktree(run.repo, run.id, workdir_root=workdir_root)
     await store.set_state(
         run.id, RunState.VERIFYING if result.approved else RunState.FAILED, moment
     )
@@ -1326,6 +1619,7 @@ async def process_correct_tick(
     git_factory: Callable[[str], GitOps],
     now: Callable[[], datetime],
     base: str = "main",
+    repo_bases: Mapping[str, str] | None = None,  # base POR-REPO (#331)
     lease_seconds: int = 3600,
 ) -> None:
     """B — corrige um PR JÁ ABERTO conforme o review, no PRÓPRIO branch do PR. `run.issue_id`
@@ -1336,6 +1630,7 @@ async def process_correct_tick(
     run = await store.claim_next_queued(tenant, moment, lease_seconds, agent="correct")
     if run is None:
         return
+    base = (repo_bases or {}).get(run.repo, base)  # base POR-REPO (#331)
     if not run.issue_id.isdigit():
         await store.set_state(run.id, RunState.FAILED, moment)
         return
@@ -1359,7 +1654,13 @@ async def process_correct_tick(
         issues = [f"[{f.severidade}] {f.titulo} — {f.recomendacao}" for f in findings]
         from roboto.agents.review import aprovado_por_findings
 
-        return ReviewVerdict(approved=aprovado_por_findings(findings), issues=issues)
+        # gate de verificabilidade TAMBÉM no correct (era o furo: as PRs da câmera giravam aqui, sem
+        # o gate). Bloqueador humano → needs-human + sai do loop; verificável segue a correção.
+        aprovado, issues = await route_human_blockers(
+            findings, issues, aprovado_por_findings(findings),
+            github=github, store=store, run=run, pr_number=pr_number, now=moment,
+        )
+        return ReviewVerdict(approved=aprovado, issues=issues)
 
     try:
         head = await github.get_pr_head(run.repo, pr_number)
@@ -1472,8 +1773,13 @@ async def process_correct_tick(
         _forte_default = "openrouter,anthropic/claude-sonnet-4.6"
         modelo_forte = os.environ.get("ROBOTO_STRONG_MODEL", _forte_default)
         # mesmo guard do ciclo de impl: id forte ausente do ccr → fallback p/ base (senão a 2ª
-        # correção morreria com unrecognized_model em vez de convergir).
-        modelo_forte, _corr_reason = pin_or_fallback(modelo_forte, registered=registered_models())
+        # correção morreria com unrecognized_model). Conta de motor bypassa o ccr → pula o guard.
+        _corr_reason: str | None = None
+        _accts = getattr(engine, "_accounts", {})
+        if not bypasses_ccr(modelo_forte, _accts):
+            modelo_forte, _corr_reason = pin_or_fallback(
+                modelo_forte, registered=registered_models()
+            )
         if _corr_reason:
             await store.append_session_event(
                 run.tenant, run.id, "message", moment, text="⚠️ " + _corr_reason,
@@ -1490,23 +1796,31 @@ async def process_correct_tick(
             )
         )
         tin = tout = 0
-        async for event in guarded_events(engine.events()):  # feed ao vivo no cockpit
-            if event.kind is EngineEventKind.MESSAGE and event.text:
-                await store.append_session_event(
-                    run.tenant, run.id, "message", moment, text=event.text
+        try:
+            async for event in guarded_events(engine.events()):  # feed ao vivo no cockpit
+                if event.kind is EngineEventKind.MESSAGE and event.text:
+                    await store.append_session_event(
+                        run.tenant, run.id, "message", moment, text=event.text
+                    )
+                elif event.kind is EngineEventKind.TOOL_CALL:
+                    await store.append_session_event(
+                        run.tenant, run.id, "tool_call", moment, tool=event.tool
+                    )
+                elif event.kind is EngineEventKind.FINISHED:
+                    tin, tout = event.tokens_in, event.tokens_out
+        finally:
+            # custo do coder da correção (L): registra SEMPRE (inclusive em stall → acumulado do
+            # motor), com o modelo REAL — sem isto o run de correct aparecia com custo 0 no cockpit.
+            if not (tin or tout):
+                tin = getattr(engine, "tokens_in", 0) or 0
+                tout = getattr(engine, "tokens_out", 0) or 0
+            if tin or tout:
+                await store.record_llm_call(
+                    tenant=run.tenant, run_id=run.id, provider="openrouter",
+                    model=model_corr or "openrouter", tier="frontier",
+                    tokens_in=tin, tokens_out=tout,
+                    cost_usd=(tin + tout) / 1_000_000 * _COST_PER_MTOK, now=moment,
                 )
-            elif event.kind is EngineEventKind.TOOL_CALL:
-                await store.append_session_event(
-                    run.tenant, run.id, "tool_call", moment, tool=event.tool
-                )
-            elif event.kind is EngineEventKind.FINISHED:
-                tin, tout = event.tokens_in, event.tokens_out
-        # custo do coder da correção (L): sem isto o run de correct aparecia com custo 0 no cockpit
-        await store.record_llm_call(
-            tenant=run.tenant, run_id=run.id, provider="openrouter", model="qwen/qwen3-coder",
-            tier="frontier", tokens_in=tin, tokens_out=tout,
-            cost_usd=(tin + tout) / 1_000_000 * _COST_PER_MTOK, now=moment,
-        )
 
         # commit resiliente ao prettier (mesmo motivo do run_pr_cycle): o correct tick tem commit
         # próprio e, sem isto, o pre-commit `prettier --check` barra os arquivos que a correção
@@ -1527,6 +1841,7 @@ async def process_correct_tick(
         leak = await _guard_secrets(git, base, store=store, run=run, now=moment)  # H: antes do push
         if leak:
             raise SecretLeakError(leak)  # correção vazou segredo → bloqueia (push nunca sai sujo)
+        await git.strip_coauthors(base)  # garante 'sem co-autor' na correção também
         await git.push(branch)  # force-push atualiza o MESMO PR
 
         again = await _review_now(previas=list(verdict.issues))
@@ -1546,6 +1861,9 @@ async def process_correct_tick(
         await store.set_state(run.id, final, moment)
     except Exception as exc:  # noqa: BLE001 — falha não pode deixar o run preso em RUNNING
         await store.set_state(run.id, RunState.FAILED, moment)
+        # SEMPRE loga (stdout): o evento de sessão abaixo se perde quando a falha ocorre ANTES de
+        # abrir sessão (ex.: git/checkout do PR) — aí o run falhava "mudo" (#correct sem evento).
+        _log.warning("correct run=%s pr=%s falhou: %s", run.id, pr_number, exc)
         op = classify_provider_error(str(exc))  # billing/cota do provider → msg clara, não bug
         await store.append_session_event(
             run.tenant, run.id, "message", moment,

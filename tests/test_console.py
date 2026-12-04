@@ -42,7 +42,49 @@ async def test_healthz_is_public() -> None:
         resp = await c.get("/healthz")
         assert resp.status_code == 200
         # front distingue de "setup"; engine "" = sem motor (aviso no cockpit, #277)
-        assert resp.json() == {"ok": True, "mode": "running", "engine": ""}
+        body = resp.json()
+        assert body.pop("autonomy") in ("careful", "normal", "free")  # modo (robusto ao env)
+        assert body == {"ok": True, "mode": "running", "engine": ""}
+
+
+async def test_autonomy_set_valida_e_persiste() -> None:
+    store = InMemoryStore()
+    hdr = {"authorization": f"Bearer {_TOKEN}"}
+    async with _client(store) as c:
+        ok = await c.put("/autonomy", json={"level": "careful"}, headers=hdr)
+        assert ok.status_code == 200 and ok.json()["autonomy"] == "careful"
+        # persistiu no app_config (fonte única) e o healthz reflete
+        assert (await store.get_app_config())["ROBOTO_AUTONOMY"] == "careful"
+        assert (await c.get("/healthz")).json()["autonomy"] == "careful"
+        # nível inválido → 400; sem token → 401
+        assert (await c.put("/autonomy", json={"level": "x"}, headers=hdr)).status_code == 400
+        assert (await c.put("/autonomy", json={"level": "free"})).status_code == 401
+
+
+async def test_flags_toggles_e_persiste(monkeypatch: pytest.MonkeyPatch) -> None:
+    # pré-seta via monkeypatch p/ AUTO-RESTAURAR no teardown (o handler muta os.environ direto →
+    # sem isto ROBOTO_AUTO_MERGE=1 vazaria p/ os testes do pr_cycle).
+    monkeypatch.setenv("ROBOTO_CLOSE_MINORS", "0")
+    monkeypatch.setenv("ROBOTO_AUTO_MERGE", "0")
+    store = InMemoryStore()
+    hdr = {"authorization": f"Bearer {_TOKEN}"}
+    async with _client(store) as c:
+        # close_minors liga → persiste + reflete no GET (que traz as DUAS flags)
+        on = await c.put("/flags", json={"close_minors": True}, headers=hdr)
+        assert on.status_code == 200 and on.json()["close_minors"] is True
+        assert (await store.get_app_config())["ROBOTO_CLOSE_MINORS"] == "1"
+        got = (await c.get("/flags", headers=hdr)).json()
+        assert got["close_minors"] is True and "auto_merge" in got
+        # auto_merge (o sério) liga independente
+        am = await c.put("/flags", json={"auto_merge": True}, headers=hdr)
+        assert am.json()["auto_merge"] is True
+        assert (await store.get_app_config())["ROBOTO_AUTO_MERGE"] == "1"
+        # desliga close_minors (auto_merge permanece)
+        off = await c.put("/flags", json={"close_minors": False}, headers=hdr)
+        assert off.json()["close_minors"] is False and off.json()["auto_merge"] is True
+        # payload sem flag conhecida → 400; sem token → 401
+        assert (await c.put("/flags", json={"x": 1}, headers=hdr)).status_code == 400
+        assert (await c.put("/flags", json={"close_minors": True})).status_code == 401
 
 
 async def test_healthz_reports_engine() -> None:
@@ -78,6 +120,24 @@ async def test_pwa_manifest_and_service_worker_are_public() -> None:
         assert sw.status_code == 200
         assert "javascript" in sw.headers["content-type"]
         assert "addEventListener('fetch'" in sw.text  # handler = pré-requisito de instalável
+        # AUTO-UPDATE: versão do shell injetada (não o `v1` fixo) + no-cache p/ o browser revalidar.
+        assert "__SHELL_VERSION__" not in sw.text  # o placeholder foi substituído
+        assert "potter-shell-" in sw.text and "potter-shell-v1" not in sw.text
+        assert "no-cache" in sw.headers.get("cache-control", "")
+
+
+def test_sw_version_muda_com_o_conteudo_do_build(tmp_path, monkeypatch) -> None:  # type: ignore[no-untyped-def]
+    from pathlib import Path
+
+    from roboto.web import console as _con
+
+    idx = tmp_path / "index.html"
+    idx.write_text("<html>build-A</html>")
+    monkeypatch.setattr(_con, "_SPA_INDEX", Path(idx))
+    v1 = _con._sw_version()
+    idx.write_text("<html>build-B (assets re-hasheados)</html>")
+    v2 = _con._sw_version()
+    assert v1 != v2 and len(v1) == 12  # hash curto, muda quando o build muda
 
 
 async def test_served_page_references_pwa_manifest() -> None:
@@ -277,10 +337,15 @@ async def test_pr_diff_endpoint() -> None:
 
 class _FakeIssues:
     def __init__(
-        self, items: list[tuple[int, str, list[str]]], body: str = "corpo da issue"
+        self, items: list[tuple[int, str, list[str]]], body: str = "corpo da issue",
+        ci_failures: str = "",
     ) -> None:
         self._items = items
         self._body = body
+        self._ci_failures = ci_failures
+
+    async def check_failures(self, repo: str, number: int) -> Result[str, Error]:
+        return Ok(self._ci_failures)  # "" = CI verde (default)
 
     async def list_open_issues_rich(
         self, repo: str, *, limit: int = 20
@@ -363,6 +428,19 @@ async def test_review_action_creates_visible_execution() -> None:
     assert any("Veredito" in e.text for e in events)  # feed tem o veredito
     pr = await store.get_execution_pr(rev[0].id)
     assert pr is not None and pr.number == 221  # PR linkado (exec detail mostra diff/risco)
+
+
+async def test_review_action_ci_vermelho_bloqueia() -> None:
+    # gate de CI: o juiz lê o diff e aprovaria (gateway ""), mas os checks estão VERMELHOS → o
+    # review NÃO pode aprovar; injeta um bloqueador com o erro real da CI (#333).
+    store = InMemoryStore()
+    src = _FakeIssues([], ci_failures="✖ verify: tsc error TS2322 em x.ts:42")
+    async with _console(
+        store, issues=src, default_repo="acme/app", gateway=_FakeGateway("")
+    ) as c:
+        r = (await c.post("/prs/333/review", headers=_AUTH)).json()
+    assert r["approved"] is False
+    assert any("CI vermelho" in i for i in r["issues"])
 
 
 async def test_issues_endpoint_unconfigured() -> None:
@@ -466,6 +544,52 @@ async def test_process_refine_tick_drives_engine_reading_issue() -> None:
     assert any(e.kind == "message" for e in events)
 
 
+_DOR_BODY = (
+    "===ISSUE-INICIO===\n## Contexto\nx\n## Escopo\ny\n"
+    "## Critérios de aceite\n- [ ] faz z\n## DoD\n- [ ] pronto\n===ISSUE-FIM==="
+)
+
+
+def _refine_engine() -> StubEngine:
+    return StubEngine(
+        [
+            EngineEvent(EngineEventKind.MESSAGE, text=_DOR_BODY),
+            EngineEvent(EngineEventKind.FINISHED),
+        ]
+    )
+
+
+async def test_refine_auto_apply_dor_no_free_normal() -> None:
+    # régua de autonomia: um DoR que PASSOU no gate aplica SOZINHO na issue (free/normal).
+    store = InMemoryStore()
+    ev = GithubEvent(
+        tenant="acme", repo="acme/app", issue_id="287", agent="refine", idempotency_key="k"
+    )
+    await store.insert_run_if_absent(ev, _T0)
+    github = _FakeIssues([], body="corpo antigo")
+    await process_refine_tick(
+        _refine_engine(), store, github, tenant="acme", chat_id="c", now=lambda: _T0,
+        auto_apply_dor=True,
+    )
+    assert hasattr(github, "updated")  # update_issue foi chamado
+    assert "Critérios de aceite" in github.updated[2]  # o corpo refinado foi gravado
+
+
+async def test_refine_careful_nao_auto_aplica() -> None:
+    # careful (auto_apply_dor=False): NÃO aplica sozinho — fica proposta p/ OK humano.
+    store = InMemoryStore()
+    ev = GithubEvent(
+        tenant="acme", repo="acme/app", issue_id="287", agent="refine", idempotency_key="k2"
+    )
+    await store.insert_run_if_absent(ev, _T0)
+    github = _FakeIssues([], body="corpo antigo")
+    await process_refine_tick(
+        _refine_engine(), store, github, tenant="acme", chat_id="c", now=lambda: _T0,
+        auto_apply_dor=False,
+    )
+    assert not hasattr(github, "updated")  # não aplicou nada
+
+
 async def test_requires_auth() -> None:
     store = InMemoryStore()
     await _seed(store)
@@ -489,6 +613,20 @@ async def test_list_and_detail() -> None:
         assert detail["execution"]["repo"] == "acme/app"
         assert detail["sessions"][0]["native_session_id"] == "nat-1"
         assert detail["interactions"][0]["prompt"] == "Redis ou DB?"
+
+
+async def test_list_marks_live_from_hub() -> None:
+    # Um run com sessão interativa viva (rastreada pelo hub) fica state="queued" na máquina de
+    # estados, mas a listagem deve marcá-lo live=True p/ a UI mostrar "ao vivo" em vez de "queued".
+    store = InMemoryStore()
+    run_id = await _seed(store)
+    hub = SessionHub()
+    async with _client_hub(store, hub) as c:
+        antes = (await c.get("/executions", headers=_AUTH)).json()["executions"]
+        assert antes[0]["live"] is False  # sem sessão → não é "ao vivo"
+        hub.open(run_id)
+        depois = (await c.get("/executions", headers=_AUTH)).json()["executions"]
+        assert depois[0]["live"] is True  # sessão viva → "ao vivo"
 
 
 async def test_tenant_isolation_returns_404() -> None:

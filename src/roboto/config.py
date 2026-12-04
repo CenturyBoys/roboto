@@ -9,8 +9,9 @@ código; aqui só lemos e validamos. Carregamento retorna `Result` (D1): faltou 
 from __future__ import annotations
 
 from collections.abc import Mapping
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 
+from roboto.llm.providers import ProviderAccount, accounts_from_json
 from roboto.orchestrator.model import Error
 from roboto.persona import (
     IMPL_PERSONA_DEFAULT,
@@ -40,6 +41,10 @@ class ModelsConfig:
     openrouter_api_key: str
     stt_api_key: str = ""  # só p/ áudio (STT); vazio = sem transcrição
     stt_base_url: str = "https://api.openai.com/v1"
+    # contas EXTRA de provedor (multi-provedor, trilha O): API direta Anthropic/OpenAI e assinatura.
+    # Vêm do app_config (JSON, chave PROVIDER_ACCOUNTS); a conta OpenRouter default é sintetizada em
+    # compose a partir de openrouter_api_key. Vazio = só OpenRouter (compat total).
+    provider_accounts: tuple[ProviderAccount, ...] = ()
 
 
 @dataclass(frozen=True)
@@ -56,9 +61,14 @@ class Config:
     engine: str = ""  # ROBOTO_ENGINE: ""=sem motor | stub | claude_code (D22/PoC N3)
     chat_id: str = ""  # chat padrão p/ perguntas do motor (ROBOTO_CHAT_ID)
     base_branch: str = "main"  # branch base dos PRs (ROBOTO_BASE_BRANCH; jo-ken-po usa develop)
+    # base POR-REPO (#331). ROBOTO_REPO_BASES="org/be:main,org/fe:develop" (backend≠frontend)
+    # Repo ausente no mapa cai no base_branch global. Resolve por run.repo nos laços de PR.
+    repo_bases: Mapping[str, str] = field(default_factory=dict)
     trigger_label: str = "roboto"  # opt-in por label (ROBOTO_TRIGGER_LABEL); vazio = reage a tudo
     bot_login: str = ""  # opt-in por assignee (ROBOTO_BOT_LOGIN)
     code_intel: bool = True  # liga o MCP code-intel (ide_cc) no motor — economia de token (F)
+    browser: bool = True  # liga o MCP Playwright (sobe serviço + navega headless) — ROBOTO_BROWSER
+    verbose: bool = False  # log DEBUG + diagnóstico detalhado (testes locais) — ROBOTO_VERBOSE
     ttyd_base: str = ""  # URL do terminal web (ttyd/tmux) p/ o console; vazio = botão desabilitado
     copilot_mode: str = "sdk"  # co-piloto do chat: "sdk" (ClaudeSDKClient) | "tmux" (CLI em tmux,
     # terminal real anexado + feed via transcript). COPILOT_MODE.
@@ -91,6 +101,13 @@ class Config:
     # baseline. "1"/"on" = âncora default; texto = override. REFINE_PERSONA / IMPL_PERSONA.
     refine_persona: str = ""
     impl_persona: str = ""
+    # modelo do MOTOR por-repo (#331 p2): backend e frontend podem usar modelos distintos. Separador
+    # ';' (o id tem vírgula: "xama,claude-sonnet-4-6"). Repo ausente → modelo global do engine.
+    # ROBOTO_REPO_MODELS="org/be:qwen/qwen3-coder;org/fe:xama,claude-sonnet-4-6".
+    repo_models: Mapping[str, str] = field(default_factory=dict)
+    # persona (âncora de papel) do IMPL por-repo (#331 p2). ';' separa (texto pode ter vírgula).
+    # ROBOTO_REPO_PERSONAS="org/fe:você é dev frontend sênior;org/be:1".
+    repo_personas: Mapping[str, str] = field(default_factory=dict)
 
 
 _REQUIRED = (
@@ -111,6 +128,7 @@ SETTABLE_KEYS: tuple[str, ...] = (
     "TELEGRAM_BOT_TOKEN",
     "TELEGRAM_ALLOWLIST",
     "OPENROUTER_API_KEY",
+    "PROVIDER_ACCOUNTS",  # contas extra de provedor (JSON) — multi-provedor (trilha O)
     "STT_API_KEY",
     "STT_BASE_URL",
     "GITHUB_API_TOKEN",
@@ -122,9 +140,16 @@ SETTABLE_KEYS: tuple[str, ...] = (
     "ROBOTO_ENGINE",
     "ROBOTO_CHAT_ID",
     "ROBOTO_BASE_BRANCH",
+    "ROBOTO_REPO_BASES",  # base POR-REPO (#331): "org/be:main,org/fe:develop"
+    "ROBOTO_REPO_MODELS",  # modelo do motor POR-REPO (#331 p2); ';' separa
+    "ROBOTO_REPO_PERSONAS",  # persona do impl POR-REPO (#331 p2); ';' separa
+    "ROBOTO_ENGINE_IDLE_TIMEOUT",  # segundos sem evento → stall (subir p/ aguentar backoff)
     "ROBOTO_TRIGGER_LABEL",
     "ROBOTO_BOT_LOGIN",
     "ROBOTO_CODE_INTEL",
+    "ROBOTO_BROWSER",  # liga o MCP Playwright (browser headless) no impl/gerente — reproduzir UI
+    "ROBOTO_VERBOSE",  # log DEBUG + diagnóstico (testes locais / correção de falhas nossas)
+    "ROBOTO_ZOMBIE_TIMEOUT",  # s sem evento num run RUNNING → watchdog mata (0 = auto: idle*3)
     "TTYD_BASE",
     "COPILOT_MODE",
     "REFINE_MODEL",
@@ -133,9 +158,16 @@ SETTABLE_KEYS: tuple[str, ...] = (
     "FRONTIER_MODEL",
     "ROBOTO_ENGINE_MODEL",  # modelo do motor de código (impl) — switcher ao vivo (trilha I)
     "ROBOTO_STRONG_MODEL",  # tier forte / resgate ao travar — switcher ao vivo
+    "ROBOTO_MANAGER_MODEL",  # motor-gerente (escada worker→gerente→humano, #322) — forte/agêntico
     "ROBOTO_BUDGET_USD",
+    "ROBOTO_COST_PER_MTOK",  # $/Mtok p/ estimar custo (ajustar ao modelo ativo) — anti-burn
+    "ROBOTO_DRIVER_MAX_FAILS",  # backoff: driver para de re-despachar issue após N falhas (0=off)
+    "ROBOTO_CLOSE_MINORS",  # polir ressalvas MENORES num PR aprovado (toggle cockpit) — 1 passada
+    "ROBOTO_EPIC_AUTOCLOSE",  # review de fechamento: completo→fecha épico; lacuna→abre follow-up
+    "ROBOTO_AUTO_MERGE",  # auto-merge de PR aprovado+CI verde (toggle cockpit) — inverte D7 (off)
     "ROBOTO_WIP_LIMIT",
     "ROBOTO_MAX_TOKENS",
+    "ROBOTO_AUTONOMY",  # régua de autonomia (careful/normal/free) — configurável ao vivo (trilha O)
     "TAVILY_API_KEY",
     "JEV_MODEL",
     "REFINE_PERSONA",
@@ -170,6 +202,28 @@ def settable_from_env(env: Mapping[str, str]) -> dict[str, str]:
 
 def _allowlist(raw: str) -> frozenset[str]:
     return frozenset(p.strip() for p in raw.split(",") if p.strip())
+
+
+def _parse_repo_map(raw: str, sep: str = ",") -> dict[str, str]:
+    """Parseia ``repo:valor`` separados por ``sep`` → ``{repo: valor}`` (#331). ``repo`` é
+    ``owner/name`` (tem ``/`` mas NÃO ``:``) → split no PRIMEIRO ``:``. Entradas sem ``:`` ou com
+    repo/valor vazio são ignoradas. ``sep=';'`` p/ valores que contêm vírgula (ex.: id de modelo
+    ``xama,claude-sonnet-4-6``); ``sep=','`` p/ valores simples (branch)."""
+    out: dict[str, str] = {}
+    for item in raw.split(sep):
+        item = item.strip()
+        if ":" not in item:
+            continue
+        repo, val = item.split(":", 1)
+        repo, val = repo.strip(), val.strip()
+        if repo and val:
+            out[repo] = val
+    return out
+
+
+def _parse_repo_bases(raw: str) -> dict[str, str]:
+    """Base por-repo (#331): ``org/be:main,org/fe:develop`` (valor simples → separador vírgula)."""
+    return _parse_repo_map(raw, ",")
 
 
 def load_config(env: Mapping[str, str]) -> Result[Config, Error]:
@@ -230,15 +284,21 @@ def load_config(env: Mapping[str, str]) -> Result[Config, Error]:
                 openrouter_api_key=env["OPENROUTER_API_KEY"],
                 stt_api_key=env.get("STT_API_KEY", ""),
                 stt_base_url=env.get("STT_BASE_URL", "https://api.openai.com/v1"),
+                provider_accounts=tuple(accounts_from_json(env.get("PROVIDER_ACCOUNTS", ""))),
             ),
             lease_seconds=int(lease_raw),
             console_token=env.get("CONSOLE_TOKEN", ""),
             engine=env.get("ROBOTO_ENGINE", ""),
             chat_id=env.get("ROBOTO_CHAT_ID", ""),
             base_branch=env.get("ROBOTO_BASE_BRANCH", "main"),
+            repo_bases=_parse_repo_bases(env.get("ROBOTO_REPO_BASES", "")),
+            repo_models=_parse_repo_map(env.get("ROBOTO_REPO_MODELS", ""), ";"),
+            repo_personas=_parse_repo_map(env.get("ROBOTO_REPO_PERSONAS", ""), ";"),
             trigger_label=env.get("ROBOTO_TRIGGER_LABEL", "roboto"),
             bot_login=env.get("ROBOTO_BOT_LOGIN", ""),
             code_intel=env.get("ROBOTO_CODE_INTEL", "1") not in ("0", "false", "no"),
+            browser=env.get("ROBOTO_BROWSER", "1") not in ("0", "false", "no"),
+            verbose=env.get("ROBOTO_VERBOSE", "0") not in ("0", "false", "no", ""),
             ttyd_base=env.get("TTYD_BASE", ""),
             copilot_mode=env.get("COPILOT_MODE", "sdk"),
             refine_model=env.get("REFINE_MODEL", ""),

@@ -1,0 +1,198 @@
+"""Review de FECHAMENTO de épico (trilha D/O): quando um épico teve TODAS as sub-issues fechadas,
+um review valida se a META foi cumprida PONTA A PONTA — não basta cada peça ter saído; o objetivo
+TRANSVERSAL (integração coerente, docs end-to-end, travas/regras) tem de existir. Então POSTA um
+comentário de conclusão no épico. NÃO fecha o épico (gate humano, como o merge). Idempotente: marca
+o comentário (não re-posta). Filhas = o comentário-índice do breakdown (``- [ ] #N — título``).
+
+Puro/injetável (tick recebe github + gateway fakes no teste): decisão testável sem rede/LLM vivo."""
+
+from __future__ import annotations
+
+import re
+from collections.abc import Iterable
+from dataclasses import dataclass, field
+from typing import Any, Protocol
+
+from roboto.agents.breakdown import is_epic
+from roboto.llm.port import ChatMessage, ModelGateway, Tier
+from roboto.orchestrator.model import Error
+from roboto.result import Ok, Result
+
+# marca HTML (invisível no GitHub) no comentário de conclusão → idempotência (não re-posta).
+CONCLUSION_MARKER = "<!-- roboto:epico-conclusao -->"
+
+# linha do índice de filhas que o breakdown posta no épico: "- [ ] #289 — Implementar o avanço…".
+_INDEX_RE = re.compile(r"-\s*\[.?\]\s*#(\d+)\s*[—–-]\s*(.+?)\s*$", re.MULTILINE)
+
+_SYSTEM = (
+    "Você é revisor de ÉPICOS. Recebe o OBJETIVO/DoD de um épico e as sub-issues ENTREGUES (todas "
+    "FECHADAS). Avalie se a meta foi cumprida PONTA A PONTA — não basta cada peça ter saído; "
+    "cheque o objetivo TRANSVERSAL: integração coerente entre as partes, docs/fluxo end-to-end, "
+    "regras e travas explícitas (se o DoD pede). Seja honesto; faltou algo, aponte p/ follow-up.\n"
+    "Responda EXATAMENTE neste formato (em português):\n"
+    "VEREDITO: completo|incompleto\n"
+    "RESUMO: <2 a 4 linhas do que o épico entregou como um todo>\n"
+    "LACUNAS:\n"
+    "- <cada lacuna que mereça follow-up; se não houver, escreva 'nenhuma'>"
+)
+
+
+@dataclass(frozen=True)
+class EpicConclusion:
+    completo: bool
+    resumo: str
+    lacunas: list[str] = field(default_factory=list)
+
+
+def extract_children(comments: Iterable[str]) -> list[tuple[int, str]]:
+    """Filhas do épico a partir do comentário-índice do breakdown (``- [ ] #N — título``). Dedup por
+    número (mantém o 1º título visto). Vazio = épico nunca destrinchado → o tick NÃO conclui."""
+    seen: dict[int, str] = {}
+    for c in comments:
+        for m in _INDEX_RE.finditer(c or ""):
+            n = int(m.group(1))
+            if n not in seen:
+                seen[n] = m.group(2).strip()
+    return [(n, seen[n]) for n in sorted(seen)]
+
+
+def build_messages(
+    epic_title: str, epic_body: str, children: list[tuple[int, str]]
+) -> list[ChatMessage]:
+    entregues = "\n".join(f"- #{n} — {t}" for n, t in children)
+    user = (
+        f"ÉPICO: {epic_title}\n\n"
+        f"OBJETIVO / DoD (corpo do épico):\n{epic_body}\n\n"
+        f"SUB-ISSUES ENTREGUES (todas fechadas, {len(children)}):\n{entregues}\n\n"
+        "Avalie a conclusão do épico como um TODO."
+    )
+    return [ChatMessage(role="system", content=_SYSTEM), ChatMessage(role="user", content=user)]
+
+
+def parse_conclusion(text: str) -> EpicConclusion:
+    """Parse robusto de VEREDITO/RESUMO/LACUNAS. Default conservador: sem 'completo' explícito →
+    incompleto (não declara pronto por engano)."""
+    completo = False
+    resumo = ""
+    lacunas: list[str] = []
+    bloco_lacunas = False
+    for raw in text.splitlines():
+        ln = raw.strip()
+        low = ln.lower()
+        if low.startswith("veredito:"):
+            vered = low.split(":", 1)[1].strip()
+            completo = "comple" in vered and "incomple" not in vered  # "incompleto" não conta
+            bloco_lacunas = False
+        elif low.startswith("resumo:"):
+            resumo = ln.split(":", 1)[1].strip()
+            bloco_lacunas = False
+        elif low.startswith("lacunas"):
+            bloco_lacunas = True
+        elif bloco_lacunas and ln.startswith("-"):
+            item = ln.lstrip("-").strip()
+            if item and item.lower() not in ("nenhuma", "nenhuma.", "none"):
+                lacunas.append(item)
+    return EpicConclusion(completo=completo, resumo=resumo, lacunas=lacunas)
+
+
+def format_comment(
+    conc: EpicConclusion, children: list[tuple[int, str]], *, autoclose: bool, marker: bool = True
+) -> str:
+    emoji = "✅" if conc.completo else "⚠️"
+    nums = ", ".join(f"#{n}" for n, _ in children)
+    partes = []
+    if marker:
+        partes.append(CONCLUSION_MARKER)
+    partes += [
+        f"## {emoji} Review de fechamento do épico",
+        f"**Veredito:** {'completo' if conc.completo else 'incompleto'} · "
+        f"**{len(children)}** sub-issues fechadas ({nums})",
+    ]
+    if conc.resumo:
+        partes.append(conc.resumo)
+    if conc.lacunas:
+        partes.append("### Lacunas p/ follow-up")
+        partes.append("\n".join(f"- {x}" for x in conc.lacunas))
+    # rodapé reflete o que o fleet FEZ (fechou / abriu follow-up / só parecer)
+    if conc.completo and not conc.lacunas and autoclose:
+        rodape = "**Fechei o épico** (meta validada, 0 lacunas). Os PRs de código já foram seus."
+    elif autoclose:
+        rodape = "Abri uma issue de **follow-up** com as lacunas — o driver continua; épico aberto."
+    else:
+        rodape = "**O fechamento do épico é seu** (gate humano) — este é só o parecer de conclusão."
+    partes.append("---\n_Validação automática do fleet. " + rodape + "_")
+    return "\n\n".join(partes)
+
+
+def followup_body(epic: int, lacunas: list[str]) -> str:
+    """Corpo da issue de follow-up (filha do épico → o driver pega). Lista as lacunas do review."""
+    itens = "\n".join(f"- {x}" for x in lacunas) or "- (ver parecer de fechamento no épico)"
+    return (
+        f"Lacunas apontadas no **review de fechamento** do épico:\n\n{itens}\n\n"
+        f"Parte do épico #{epic}."
+    )
+
+
+class EpicClosingGithub(Protocol):
+    async def list_open_issues_full(
+        self, repo: str, *, limit: int = 20
+    ) -> Result[list[tuple[int, str, str, list[str], str]], Error]: ...
+    async def get_pr_comments(self, repo: str, number: int) -> Result[list[str], Error]: ...
+    async def comment_pr(self, repo: str, number: int, body: str) -> Result[None, Error]: ...
+    async def set_issue_state(
+        self, repo: str, number: int, state: str
+    ) -> Result[None, Error]: ...
+    async def create_issue(
+        self, repo: str, title: str, body: str
+    ) -> Result[Any, Error]: ...
+
+
+async def process_epic_closing_tick(
+    github: EpicClosingGithub, gateway: ModelGateway, *,
+    repos: Iterable[str], autoclose: bool = False,
+) -> list[tuple[int, str]]:
+    """Para cada épico ABERTO cujas filhas (índice do breakdown) TODAS fecharam: valida a meta via
+    gateway e posta o parecer. Com ``autoclose`` (decisão do dono): **completo + 0 lacunas → FECHA o
+    épico**; **senão → abre uma issue de FOLLOW-UP** (filha, p/ o driver continuar) e deixa aberto.
+    Sem autoclose: só posta o parecer (gate humano fecha). Devolve [(épico, ação)] p/ log.
+
+    Idempotência por ESTADO: completo→fechado (sai da lista); follow-up→filha ABERTA (bloqueia o
+    re-tick até fechar). No modo só-parecer, o ``CONCLUSION_MARKER`` evita re-postar."""
+    acoes: list[tuple[int, str]] = []
+    for repo in repos:
+        listed = await github.list_open_issues_full(repo, limit=100)
+        if not isinstance(listed, Ok):
+            continue
+        opens = listed.value
+        open_nums = {n for (n, _t, _b, _lb, _st) in opens}
+        for en, et, eb, _lb, _st in opens:
+            if not is_epic(et, eb):
+                continue
+            got = await github.get_pr_comments(repo, en)
+            if not isinstance(got, Ok):
+                continue
+            comments = got.value
+            if not autoclose and any(CONCLUSION_MARKER in c for c in comments):
+                continue  # só-parecer: já comentou → não re-posta
+            children = extract_children(comments)
+            if not children:
+                continue  # épico sem índice de filhas → não conclui
+            if any(cn in open_nums for cn, _ in children):
+                continue  # ainda há filha ABERTA → épico não terminou
+            res = await gateway.complete(build_messages(et, eb, children), Tier.JUDGE)
+            if not isinstance(res, Ok):
+                continue
+            conc = parse_conclusion(res.value.text)
+            body = format_comment(conc, children, autoclose=autoclose, marker=not autoclose)
+            if not isinstance(await github.comment_pr(repo, en, body), Ok):
+                continue
+            if autoclose and conc.completo and not conc.lacunas:
+                await github.set_issue_state(repo, en, "closed")  # meta OK → FECHA o épico
+                acoes.append((en, "fechado"))
+            elif autoclose:
+                titulo = f"Follow-up do épico #{en}: lacunas de fechamento"
+                await github.create_issue(repo, titulo, followup_body(en, conc.lacunas))
+                acoes.append((en, "follow-up"))
+            else:
+                acoes.append((en, "parecer"))
+    return acoes
