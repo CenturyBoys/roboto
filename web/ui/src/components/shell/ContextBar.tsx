@@ -6,7 +6,7 @@ import type { HealthState } from '@/components/shell/Sidebar'
 
 const DOT: Record<HealthState, string> = {
   ok: 'bg-success',
-  setup: 'bg-accent',
+  setup: 'bg-warning',
   down: 'bg-destructive',
   unknown: 'bg-border',
 }

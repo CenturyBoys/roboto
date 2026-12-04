@@ -114,7 +114,7 @@ export function Costs() {
 // Orçamento do mês (trilha L): gasto vs teto mensal. Verde <80% · âmbar ≥80% · vermelho ≥100%.
 function BudgetBar({ budget }: { budget: Budget }) {
   const pct = Math.min(budget.pct, 1)
-  const color = budget.over ? 'bg-destructive' : budget.alert ? 'bg-accent' : 'bg-success'
+  const color = budget.over ? 'bg-destructive' : budget.alert ? 'bg-warning' : 'bg-success'
   const label = budget.over ? 'acima do teto' : budget.alert ? 'atenção (≥80%)' : 'dentro do teto'
   return (
     <Card data-testid="budget-bar">

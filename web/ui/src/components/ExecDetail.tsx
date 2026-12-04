@@ -393,9 +393,9 @@ function Row({ k, v }: { k: string; v: string }) {
 function RiskBadge({ risk }: { risk: Risk }) {
   if (!risk) return <span className="text-muted">—</span>
   const color =
-    risk.level === 'alto' ? 'text-destructive' : risk.level === 'medio' ? 'text-accent' : 'text-success'
+    risk.level === 'alto' ? 'text-destructive' : risk.level === 'medio' ? 'text-warning' : 'text-success'
   const dotColor =
-    risk.level === 'alto' ? 'bg-destructive' : risk.level === 'medio' ? 'bg-accent' : 'bg-success'
+    risk.level === 'alto' ? 'bg-destructive' : risk.level === 'medio' ? 'bg-warning' : 'bg-success'
   return (
     <span>
       <span className={`inline-flex items-center gap-1 font-mono font-bold ${color}`}>
@@ -415,7 +415,7 @@ function ToolUsageLine({ usage }: { usage: ToolUsage }) {
   const c = usage.by_category
   const eff = usage.efficiency
   const effColor =
-    eff === null ? 'text-muted' : eff >= 0.7 ? 'text-success' : eff >= 0.4 ? 'text-accent' : 'text-destructive'
+    eff === null ? 'text-muted' : eff >= 0.7 ? 'text-success' : eff >= 0.4 ? 'text-warning' : 'text-destructive'
   return (
     <>
       <span className={effColor}>

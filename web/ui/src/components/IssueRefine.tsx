@@ -99,7 +99,7 @@ export function IssueRefine({
               className={
                 detail.dor.ready
                   ? 'text-xs font-bold text-success'
-                  : 'text-xs font-bold text-accent'
+                  : 'text-xs font-bold text-warning'
               }
             >
               DoR: {detail.dor.ready ? 'pronta ✓' : `falta ${detail.dor.missing.join(', ')}`}
