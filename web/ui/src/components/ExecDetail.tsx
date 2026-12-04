@@ -15,7 +15,6 @@ import {
 import type { ExecutionDetail, PrDiff, Risk, Terminal, ToolUsage } from '@/types'
 import { Button } from './ui/button'
 import { Card, CardLabel, CardTitle } from './ui/card'
-import { Chat } from './Chat'
 import { MarkdownView } from './MarkdownView'
 import { Timeline } from './Timeline'
 import { StatePill } from './ui/state-pill'
@@ -34,7 +33,6 @@ export function ExecDetail({
   const [term, setTerm] = useState<Terminal | null>(null)
   const [diff, setDiff] = useState<PrDiff | null>(null)
   const [error, setError] = useState<string | null>(null)
-  const [chatOpen, setChatOpen] = useState(false)
   const [applyBody, setApplyBody] = useState<string | null>(null) // null = overlay fechado
   const [applyPreview, setApplyPreview] = useState(true) // true = mostra render markdown; false = edita
   const [applyMsg, setApplyMsg] = useState<string | null>(null)
@@ -226,18 +224,6 @@ export function ExecDetail({
         </dl>
       </Card>
 
-      <Card className="flex flex-wrap items-center gap-3">
-        <CardLabel className="!m-0">
-          Co-piloto{' '}
-          <span className={data.live ? 'text-success' : 'text-muted'}>
-            · {data.live ? 'sessão viva' : 'inicie pelo chat'}
-          </span>
-        </CardLabel>
-        <Button variant="default" onClick={() => setChatOpen(true)}>
-          💬 Chat com o motor
-        </Button>
-      </Card>
-
       <Card>
         <CardLabel>Sessões do motor (Claude Code)</CardLabel>
         {data.sessions.length ? (
@@ -332,16 +318,6 @@ export function ExecDetail({
             <p className="text-muted">sem PR/diff ainda para esta execução</p>
           )}
         </Card>
-      )}
-
-      {chatOpen && (
-        <Chat
-          id={id}
-          onClose={() => {
-            setChatOpen(false)
-            void load()
-          }}
-        />
       )}
 
       {applyBody !== null && (

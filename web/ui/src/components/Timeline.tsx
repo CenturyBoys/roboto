@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from 'react'
 import Markdown from 'react-markdown'
 import remarkGfm from 'remark-gfm'
-import { answerInteraction, interruptExecution, steerExecution } from '@/lib/api'
+import { answerInteraction, endExecution, interruptExecution, steerExecution } from '@/lib/api'
 import { collapseEvents } from '@/lib/collapse'
 import { useEventStream } from '@/lib/use-event-stream'
 import type { Interaction, Money, Risk } from '@/types'
@@ -55,7 +55,8 @@ export function Timeline({
   onChange: () => void
 }) {
   const events = useEventStream(id)
-  const items = collapseEvents(events, true)
+  const [detailed, setDetailed] = useState(false) // resumido (default) × detalhado (toda ação/msg)
+  const items = collapseEvents(events, !detailed)
   const [steer, setSteer] = useState('')
   const [reason, setReason] = useState<Record<number, string>>({})
   const [busy, setBusy] = useState<number | null>(null)
@@ -103,6 +104,15 @@ export function Timeline({
     onChange()
   }
 
+  async function end() {
+    try {
+      await endExecution(id)
+    } catch {
+      /* sem sessão viva: ignora */
+    }
+    onChange()
+  }
+
   return (
     <Card data-testid="timeline">
       <div className="flex items-center gap-2">
@@ -119,9 +129,22 @@ export function Timeline({
             {cost.tokens.toLocaleString()} tok{cost.cost_usd > 0 && ` · $${cost.cost_usd.toFixed(3)}`}
           </span>
         )}
+        <Button
+          variant="ghost"
+          size="sm"
+          onClick={() => setDetailed((d) => !d)}
+          title="alterna resumido × detalhado (toda ação + mensagem)"
+        >
+          {detailed ? 'detalhado' : 'resumido'}
+        </Button>
         {live && (
           <Button variant="outline" size="sm" data-testid="timeline-interrupt" onClick={() => void stop()}>
             ⛔ interromper
+          </Button>
+        )}
+        {live && (
+          <Button variant="outline" size="sm" data-testid="timeline-end" onClick={() => void end()}>
+            encerrar
           </Button>
         )}
       </div>
