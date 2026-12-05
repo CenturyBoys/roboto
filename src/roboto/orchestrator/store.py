@@ -197,6 +197,13 @@ class Store(Protocol):
         self, execution_id: int, after_id: int, limit: int
     ) -> list[SessionEvent]: ...
 
+    # thread-por-issue (conversa-frota, fatia 7): eventos de TODOS os runs de uma issue, em ordem
+    # cronológica (id global) — refino→impl→review viram UM feed contínuo. execution_id em cada
+    # evento marca a fronteira de fase p/ a UI.
+    async def issue_events(
+        self, tenant: str, issue_id: str, after_id: int, limit: int
+    ) -> list[SessionEvent]: ...
+
     # watchdog de zumbi: o `at` do ÚLTIMO evento do run (liveness do motor); None se nenhum.
     async def last_session_event_at(self, execution_id: int) -> datetime | None: ...
 
@@ -725,6 +732,18 @@ class InMemoryStore:
             for e in self._session_events
             if e.execution_id == execution_id and e.id > after_id
         ]
+        return items[:limit]
+
+    async def issue_events(
+        self, tenant: str, issue_id: str, after_id: int, limit: int
+    ) -> list[SessionEvent]:
+        run_ids = {
+            r.id for r in self._runs.values() if r.tenant == tenant and r.issue_id == issue_id
+        }
+        items = [
+            e for e in self._session_events if e.execution_id in run_ids and e.id > after_id
+        ]
+        items.sort(key=lambda e: e.id)  # ordem cronológica global = fases em sequência
         return items[:limit]
 
     async def last_session_event_at(self, execution_id: int) -> datetime | None:

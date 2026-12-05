@@ -237,4 +237,5 @@ export interface FeedEvent {
   tool: string
   at: string
   author?: string // quem produziu: worker | system | human | manager (default worker no backend)
+  execution_id?: number // thread-por-issue (fatia 7): qual run produziu — marca a fronteira de fase
 }

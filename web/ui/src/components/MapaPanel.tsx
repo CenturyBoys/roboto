@@ -15,10 +15,12 @@ type Tab = 'mapa' | 'prs'
 export function MapaPanel({
   onSelect,
   onOpenExec,
+  onOpenEpic,
   initialTab = 'mapa',
 }: {
   onSelect: (n: number) => void
   onOpenExec?: (runId: number) => void
+  onOpenEpic?: (n: number) => void
   initialTab?: Tab
 }) {
   const [tab, setTab] = useState<Tab>(() => {
@@ -60,7 +62,7 @@ export function MapaPanel({
         </TabsTrigger>
       </TabsList>
       <TabsContent value="mapa">
-        <IssueTree onSelect={onSelect} onOpenExec={onOpenExec} />
+        <IssueTree onSelect={onSelect} onOpenExec={onOpenExec} onOpenEpic={onOpenEpic} />
       </TabsContent>
       <TabsContent value="prs">
         <ReviewPr />

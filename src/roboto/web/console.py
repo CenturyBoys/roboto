@@ -406,11 +406,11 @@ def console_routes(
                 await store.set_app_config({env: val}, datetime.now(UTC))
         return JSONResponse({name: _flag_on(env) for name, env in _FLAGS.items()})
 
-    # motor-binário (CLI): Claude Code × Codex × aider. É escolhido no BOOT (`config.engine`, passado
-    # aqui como `engine`) porque cada motor é instanciado com wiring próprio (gate por-ação e
-    # motor-gerente só existem no Claude Code). Trocar pela UI PERSISTE no app_config e vale no
+    # motor-binário (CLI): Claude Code × Codex × aider. É escolhido no BOOT (`config.engine`,
+    # passado aqui como `engine`) porque cada motor é instanciado com wiring próprio (gate por-ação
+    # e motor-gerente só existem no Claude Code). Trocar pela UI PERSISTE no app_config e vale no
     # PRÓXIMO restart (mesmo padrão do JEV) — NÃO troca o motor em execução. `engine` = em execução;
-    # `os.environ["ROBOTO_ENGINE"]` = salvo (atualizado aqui ao trocar → vira o valor do próximo boot).
+    # `os.environ["ROBOTO_ENGINE"]` = salvo (atualizado aqui → vira o valor do próximo boot).
     _ENGINE_OPTIONS = ("claude_code", "codex", "aider", "")  # "" = sem motor (runs ficam na fila)
     _ENGINE_VALID = frozenset((*_ENGINE_OPTIONS, "stub"))  # stub é de teste: aceito, mas fora da UI
 
@@ -429,8 +429,8 @@ def console_routes(
         return JSONResponse(_engine_state())
 
     async def engine_set(request: Request) -> JSONResponse:
-        # persiste no app_config; vale no RESTART (o motor em execução já está instanciado). Validação
-        # dura: só motores conhecidos. Não mexe no os.environ dos laços em execução (inerte até boot).
+        # persiste no app_config; vale no RESTART (o motor em execução já está instanciado).
+        # Validação dura: só motores conhecidos. Não mexe no os.environ dos laços (inerte até boot).
         if _unauthorized(request):
             return JSONResponse({"error": "unauthorized"}, status_code=401)
         payload = await request.json()

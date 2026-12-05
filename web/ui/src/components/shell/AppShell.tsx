@@ -31,6 +31,7 @@ export function AppShell() {
   const [view, setView] = useState<View>('execs')
   const [selected, setSelected] = useState<number | null>(null)
   const [selectedIssue, setSelectedIssue] = useState<number | null>(null)
+  const [selectedEpic, setSelectedEpic] = useState<number | null>(null)
   const [auto, setAuto] = useState<boolean>(() => localStorage.getItem('rt_auto') !== '0')
   const [mode, setMode] = useState<Mode>('loading')
   const [engine, setEngine] = useState<string | null>(null) // '' = sem motor (#277)
@@ -231,6 +232,7 @@ export function AppShell() {
                   view={view}
                   selected={selected}
                   selectedIssue={selectedIssue}
+                  selectedEpic={selectedEpic}
                   auto={auto}
                   setSelected={setSelected}
                   setSelectedIssue={setSelectedIssue}
@@ -242,6 +244,14 @@ export function AppShell() {
                   openIssueFromMap={(n) => {
                     setSelectedIssue(n)
                     setView('issues')
+                  }}
+                  openEpicFromMap={(n) => {
+                    setSelectedEpic(n)
+                    setView('epic')
+                  }}
+                  backToMapa={() => {
+                    setSelectedEpic(null)
+                    setView('mapa')
                   }}
                 />
               </div>

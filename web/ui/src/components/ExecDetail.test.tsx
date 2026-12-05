@@ -48,17 +48,17 @@ beforeEach(() => {
 
 afterEach(() => vi.unstubAllGlobals())
 
-test('mostra o override quando secret_blocked e chama allow-secret ao clicar', async () => {
+test('secret_blocked: libera o push via confirmação (chat-first)', async () => {
   render(<ExecDetail id={21} onBack={() => {}} onOpenRun={() => {}} />)
-  const btn = await screen.findByTestId('exec-allow-secret')
-  fireEvent.click(btn)
+  fireEvent.click(await screen.findByTestId('exec-allow-secret')) // abre o diálogo de confirmação
+  fireEvent.click(await screen.findByText('Liberar push')) // confirma a ação destrutiva
   await waitFor(() => expect(posted.some((u) => u.endsWith('/executions/21/allow-secret'))).toBe(true))
 })
 
 test('não mostra o override quando não é secret_blocked', async () => {
   DETAIL.secret_blocked = false
   render(<ExecDetail id={21} onBack={() => {}} onOpenRun={() => {}} />)
-  await screen.findByText(/voltar/) // montou
+  await screen.findByLabelText('voltar') // montou
   expect(screen.queryByTestId('exec-allow-secret')).toBeNull()
   DETAIL.secret_blocked = true // restaura p/ outros testes
 })

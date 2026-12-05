@@ -1,10 +1,27 @@
-import { useEffect, useRef, useState } from 'react'
+import { useEffect, useMemo, useRef, useState } from 'react'
 import Markdown from 'react-markdown'
 import remarkGfm from 'remark-gfm'
 import { answerInteraction, endExecution, interruptExecution, steerExecution } from '@/lib/api'
-import { collapseEvents } from '@/lib/collapse'
+import { collapseEvents, type DisplayItem } from '@/lib/collapse'
 import { useEventStream } from '@/lib/use-event-stream'
-import type { Interaction, Money, Risk } from '@/types'
+import type { FeedEvent, Interaction, Money, Risk } from '@/types'
+
+// rótulo humano da fase (agente do run) p/ o separador da thread contínua da issue (fatia 7)
+const PHASE_LABEL: Record<string, string> = {
+  refine: 'Refino',
+  impl: 'Implementação',
+  review: 'Review',
+  correct: 'Correção',
+  resolve: 'Resolução',
+}
+// cor do dot de status da fase (card da exec na thread contínua)
+function phaseDot(state: string): string {
+  if (state === 'done') return 'bg-success'
+  if (state === 'failed' || state === 'abandoned') return 'bg-destructive'
+  if (state === 'running' || state === 'verifying') return 'bg-info'
+  if (state === 'waiting') return 'bg-warning'
+  return 'bg-muted'
+}
 import { ApprovalCard } from './ApprovalCard'
 import { Button } from './ui/button'
 import { Card, CardLabel } from './ui/card'
@@ -12,6 +29,20 @@ import { ToolActivity } from './ui/tool-activity'
 
 // parseAction mora no ApprovalCard agora; re-exporto p/ compat com quem importa daqui.
 export { parseAction } from './ApprovalCard'
+
+// toggle resumido↔detalhado com CARA DE BOTÃO (borda + hover + chevron de affordance).
+function SummaryToggle({ detailed, onToggle }: { detailed: boolean; onToggle: () => void }) {
+  return (
+    <button
+      type="button"
+      onClick={onToggle}
+      title="alterna resumido × detalhado (toda ação + mensagem)"
+      className="inline-flex items-center gap-1 rounded-md border border-border bg-background px-2 py-0.5 text-[11px] font-medium text-muted transition-colors hover:border-accent hover:text-foreground"
+    >
+      {detailed ? '▾ detalhado' : '▸ resumido'}
+    </button>
+  )
+}
 
 // Autor do turno (conversa-frota, fatia 3): rótulo + cor distintos. você/worker/gerente/sistema.
 // 'human'/'user' é tratado à parte (bolha à direita). Default (worker) = "agente".
@@ -56,6 +87,10 @@ export function Timeline({
   cost,
   risk,
   onChange,
+  fill = false,
+  header,
+  issueEvents,
+  phases,
 }: {
   id: number
   interactions: Interaction[]
@@ -63,22 +98,73 @@ export function Timeline({
   cost?: Money
   risk?: Risk
   onChange: () => void
+  fill?: boolean // chat-first: ocupa a altura toda (feed rola internamente) em vez de max-h-60vh
+  header?: React.ReactNode // conteúdo extra no topo (ex.: tira de capítulos / ações da issue)
+  // thread-por-issue (fatia 7): quando vem, a thread é o feed CONTÍNUO da issue (todos os runs),
+  // agrupado por fase (refino→impl→…) com SUAS mensagens em cada fase — em vez do feed de 1 run.
+  issueEvents?: FeedEvent[]
+  phases?: Record<string, { agent: string; state: string; tokens: number; cost_usd: number }>
 }) {
-  const events = useEventStream(id)
+  const runEvents = useEventStream(id)
   const [detailed, setDetailed] = useState(false) // resumido (default) × detalhado (toda ação/msg)
-  const items = collapseEvents(events, !detailed)
+  const issueMode = issueEvents !== undefined
+  const items = collapseEvents(issueMode ? [] : runEvents, !detailed)
+
+  // modo issue: agrupa os eventos por run (execution_id) → cada grupo é uma FASE (card próprio).
+  // Numera as tentativas de impl ("Implementação · tentativa N") quando há mais de uma. Guarda os
+  // eventos CRUS (o colapso resumido/detalhado é por-card, decidido no render).
+  const phaseGroups = useMemo(() => {
+    if (!issueEvents) return []
+    const groups: { runId: number; evs: FeedEvent[] }[] = []
+    for (const e of issueEvents) {
+      const rid = e.execution_id ?? 0
+      const last = groups[groups.length - 1]
+      if (last && last.runId === rid) last.evs.push(e)
+      else groups.push({ runId: rid, evs: [e] })
+    }
+    const totalImpl = groups.filter((g) => phases?.[String(g.runId)]?.agent === 'impl').length
+    let implN = 0
+    return groups.map((g) => {
+      const ph = phases?.[String(g.runId)]
+      const agent = ph?.agent ?? ''
+      let label = PHASE_LABEL[agent] ?? agent ?? 'fase'
+      if (agent === 'impl' && totalImpl > 1) {
+        implN += 1
+        label = `Implementação · tentativa ${implN}`
+      }
+      return {
+        runId: g.runId,
+        label,
+        state: ph?.state ?? '',
+        tokens: ph?.tokens ?? 0,
+        cost: ph?.cost_usd ?? 0,
+        evs: g.evs,
+      }
+    })
+  }, [issueEvents, phases])
+  // total da issue (soma das fases) p/ mostrar no topo em modo issue
+  const issueTotal = phaseGroups.reduce(
+    (acc, g) => ({ tokens: acc.tokens + g.tokens, cost: acc.cost + g.cost }),
+    { tokens: 0, cost: 0 },
+  )
   const [steer, setSteer] = useState('')
   const [reason, setReason] = useState<Record<number, string>>({})
   const [busy, setBusy] = useState<number | null>(null)
   const [sending, setSending] = useState(false)
 
+  // detalhe por-CARD (cada fase/exec tem seu toggle resumido↔detalhado); default = resumido
+  const [detailedBy, setDetailedBy] = useState<Record<number, boolean>>({})
+
   // gruda no fim enquanto o usuário não rolou pra cima; se rolou, oferece o chip "novas mensagens".
   const scrollRef = useRef<HTMLDivElement>(null)
   const [stuck, setStuck] = useState(true)
+  const feedLen = issueMode
+    ? phaseGroups.reduce((s, g) => s + g.evs.length, 0)
+    : items.length
   useEffect(() => {
     const el = scrollRef.current
     if (el && stuck) el.scrollTop = el.scrollHeight
-  }, [items.length, interactions.length, stuck])
+  }, [feedLen, interactions.length, stuck])
 
   async function decide(i: Interaction, answer: string) {
     if (!answer.trim()) return
@@ -123,30 +209,57 @@ export function Timeline({
     onChange()
   }
 
+  // um turno do feed: pílula de ações, bolha do humano (à direita), ou mensagem do agente (full-width)
+  const renderItem = (it: DisplayItem, key: React.Key) =>
+    it.type === 'tools' ? (
+      <ToolBurst key={key} tools={it.tools} />
+    ) : it.kind === 'user' ? (
+      <div key={key} className="self-end rounded-lg bg-accent/15 px-3 py-1.5 text-sm">
+        <span className="text-accent">você:</span> {it.text}
+      </div>
+    ) : (
+      <div key={key} className="flex flex-col gap-0.5">
+        <span className={'px-1 text-[11px] font-medium ' + authorClass(it.author)}>
+          {authorLabel(it.author)}
+          {it.author === 'manager' && <span className="ml-1 text-muted">· automático</span>}
+        </span>
+        <div className="md rounded-lg border border-border bg-background/40 p-3 text-sm">
+          <Markdown remarkPlugins={[remarkGfm]}>{it.text}</Markdown>
+        </div>
+      </div>
+    )
+
   return (
-    <Card data-testid="timeline">
+    <Card data-testid="timeline" className={fill ? 'flex h-full flex-col' : undefined}>
       <div className="flex items-center gap-2">
         <CardLabel className="!m-0 flex-1">
           Thread{' '}
-          {live ? (
+          {issueMode ? (
+            <span className="text-muted">· issue inteira</span>
+          ) : live ? (
             <span className="text-success">· ao vivo</span>
           ) : (
             <span className="text-muted">· sessão parada</span>
           )}
         </CardLabel>
-        {cost && (
-          <span className="font-mono text-[11px] text-muted" data-testid="timeline-cost">
-            {cost.tokens.toLocaleString()} tok{cost.cost_usd > 0 && ` · $${cost.cost_usd.toFixed(3)}`}
-          </span>
+        {/* topo: total da ISSUE (soma das fases) no modo issue; custo do run no modo 1-run */}
+        {issueMode
+          ? issueTotal.tokens > 0 && (
+              <span className="font-mono text-[11px] text-muted" data-testid="timeline-cost">
+                total: {issueTotal.tokens.toLocaleString()} tok
+                {issueTotal.cost > 0 && ` · $${issueTotal.cost.toFixed(3)}`}
+              </span>
+            )
+          : cost && (
+              <span className="font-mono text-[11px] text-muted" data-testid="timeline-cost">
+                {cost.tokens.toLocaleString()} tok
+                {cost.cost_usd > 0 && ` · $${cost.cost_usd.toFixed(3)}`}
+              </span>
+            )}
+        {/* no modo issue o toggle é por-card (cada fase tem o seu); aqui só no feed de 1 run */}
+        {!issueMode && (
+          <SummaryToggle detailed={detailed} onToggle={() => setDetailed((d) => !d)} />
         )}
-        <Button
-          variant="ghost"
-          size="sm"
-          onClick={() => setDetailed((d) => !d)}
-          title="alterna resumido × detalhado (toda ação + mensagem)"
-        >
-          {detailed ? 'detalhado' : 'resumido'}
-        </Button>
         {live && (
           <Button variant="outline" size="sm" data-testid="timeline-interrupt" onClick={() => void stop()}>
             ⛔ interromper
@@ -159,36 +272,58 @@ export function Timeline({
         )}
       </div>
 
+      {header}
+
       <div
         ref={scrollRef}
         onScroll={(e) => {
           const el = e.currentTarget
           setStuck(el.scrollHeight - el.scrollTop - el.clientHeight < 40)
         }}
-        className="relative mt-2 flex max-h-[60vh] flex-col gap-2 overflow-y-auto"
+        className={
+          'relative mt-2 flex flex-col gap-2 overflow-y-auto ' +
+          (fill ? 'min-h-0 flex-1' : 'max-h-[60vh]')
+        }
       >
-        {items.length === 0 && interactions.length === 0 && (
+        {feedLen === 0 && interactions.length === 0 && (
           <p className="text-muted">sem eventos ainda…</p>
         )}
-        {items.map((it, idx) =>
-          it.type === 'tools' ? (
-            <ToolBurst key={idx} tools={it.tools} />
-          ) : it.kind === 'user' ? (
-            <div key={idx} className="self-end rounded-lg bg-accent/15 px-3 py-1.5 text-sm">
-              <span className="text-accent">você:</span> {it.text}
-            </div>
-          ) : (
-            <div key={idx} className="flex flex-col gap-0.5">
-              <span className={'px-1 text-[11px] font-medium ' + authorClass(it.author)}>
-                {authorLabel(it.author)}
-                {it.author === 'manager' && <span className="ml-1 text-muted">· automático</span>}
-              </span>
-              <div className="md rounded-lg border border-border bg-background/40 p-3 text-sm">
-                <Markdown remarkPlugins={[remarkGfm]}>{it.text}</Markdown>
-              </div>
-            </div>
-          ),
-        )}
+        {issueMode
+          ? // thread CONTÍNUA da issue: cada fase (exec) é um CARD próprio, com cabeçalho estilo
+            // chip (status + título) + seu toggle resumido↔detalhado. Divisor visual claro entre fases.
+            phaseGroups.map((g) => {
+              const cardDetailed = detailedBy[g.runId] ?? false
+              const cardItems = collapseEvents(g.evs, !cardDetailed)
+              return (
+                <div
+                  key={g.runId}
+                  id={`phase-${g.runId}`}
+                  className="scroll-mt-2 rounded-xl border border-border bg-background/20"
+                >
+                  <div className="flex flex-wrap items-center gap-2 rounded-t-xl border-b border-border bg-surface/60 px-3 py-2">
+                    <span className={'inline-block size-2 shrink-0 rounded-full ' + phaseDot(g.state)} />
+                    <span className="text-sm font-semibold">{g.label}</span>
+                    <span className="font-mono text-[10px] text-muted">#{g.runId}</span>
+                    <span className="flex-1" />
+                    {g.tokens > 0 && (
+                      <span className="font-mono text-[10px] text-muted">
+                        {g.tokens.toLocaleString()} tok{g.cost > 0 && ` · $${g.cost.toFixed(4)}`}
+                      </span>
+                    )}
+                    <SummaryToggle
+                      detailed={cardDetailed}
+                      onToggle={() =>
+                        setDetailedBy((m) => ({ ...m, [g.runId]: !cardDetailed }))
+                      }
+                    />
+                  </div>
+                  <div className="flex flex-col gap-2 p-3">
+                    {cardItems.map((it, idx) => renderItem(it, `${g.runId}-${idx}`))}
+                  </div>
+                </div>
+              )
+            })
+          : items.map((it, idx) => renderItem(it, idx))}
 
         {interactions.map((i) => (
           <ApprovalCard
@@ -202,7 +337,7 @@ export function Timeline({
           />
         ))}
 
-        {live && items.length > 0 && (
+        {live && feedLen > 0 && (
           <div className="flex gap-1 self-start px-3 py-2" data-testid="typing">
             {[0, 1, 2].map((k) => (
               <span
