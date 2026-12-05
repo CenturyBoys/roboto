@@ -4,13 +4,18 @@ from __future__ import annotations
 
 from roboto.agents.breakdown import (
     Breakdown,
+    DecomposeVerdict,
     SubIssueSkeleton,
+    breakdown_verdict,
     is_architectural,
+    is_decomposable,
     is_epic,
     needs_ux,
+    normalize_dependencies,
     parse_breakdown,
     review_breakdown,
     skeleton_body,
+    strip_ceremony,
 )
 from roboto.app.deps import blocked_by
 
@@ -230,3 +235,131 @@ def test_skeleton_body_semeia_garantias_em_item_duravel() -> None:
     item = SubIssueSkeleton("Implementar scheduler/worker durável", ["job idempotente"], False)
     body = skeleton_body(item, dep_number=None)
     assert "🔒 Garantias transversais" in body
+
+
+# --- T1: gate de decomponibilidade (átomo × épico) ---
+
+
+async def test_spike_de_pesquisa_nao_e_decomponivel() -> None:
+    # o caso #486: spike de discovery de artefato único (título "Pesquisar ...") é ÁTOMO, mesmo com
+    # "épico" e muitos checkboxes no corpo. Determinístico (is_single_deliverable), sem decider.
+    body = "Este estudo alimenta o épico #477.\n" + "\n".join(f"- [ ] crit {i}" for i in range(10))
+    v = await is_decomposable("Pesquisar e validar precedente de contrato", body)
+    assert v.decomposable is False
+    assert v.source == "heuristica"  # não chamou o Jev
+
+
+async def test_epico_multi_entregavel_e_decomponivel() -> None:
+    # feature real multi-entregável (sem cara de spike/análise): deixa destrinchar (default).
+    body = "- Implementar o scheduler\n- Criar a tela de ranking\n- Adicionar a migração de schema"
+    v = await is_decomposable("Sistema de torneios com ranking", body)
+    assert v.decomposable is True
+
+
+# --- T2: filtro de issues-cerimônia ---
+
+
+def test_strip_ceremony_remove_passos_de_dod() -> None:
+    bd = Breakdown(items=[
+        SubIssueSkeleton("Pesquisar o envelope", ["x"], False),
+        SubIssueSkeleton("Pesquisar o payload", ["y"], True),
+        SubIssueSkeleton("Consolidar e revisar o registro", ["z"], True),
+        SubIssueSkeleton("Converter perguntas em issues filhas", ["w"], True),
+        SubIssueSkeleton("Fechar a issue", ["k"], True),
+    ])
+    clean, removed = strip_ceremony(bd)
+    assert [it.title for it in clean.items] == ["Pesquisar o envelope", "Pesquisar o payload"]
+    assert len(removed) == 3  # consolidar, converter, fechar
+
+
+def test_strip_ceremony_remapeia_dependencia_de_item_removido() -> None:
+    # B depende de A (anterior); removemos o item-cerimônia do MEIO → B precisa continuar em A.
+    bd = Breakdown(items=[
+        SubIssueSkeleton("A pesquisa", ["x"], False),
+        SubIssueSkeleton("Consolidar o registro", ["c"], True),  # cerimônia no meio
+        SubIssueSkeleton("B implementação", ["y"], False, depends_on_index=0),  # depende de A
+    ])
+    clean, removed = strip_ceremony(bd)
+    assert [it.title for it in clean.items] == ["A pesquisa", "B implementação"]
+    assert clean.items[1].depends_on_index == 0  # re-mapeado: ainda aponta p/ A (novo índice 0)
+
+
+def test_strip_ceremony_sem_cerimonia_nao_mexe() -> None:
+    bd = Breakdown(items=[SubIssueSkeleton("Implementar X", ["x"], False)])
+    clean, removed = strip_ceremony(bd)
+    assert clean is bd and removed == []
+
+
+# --- T3: fan-in × cadeia espúria ---
+
+
+def test_normalize_colapsa_cadeia_de_pesquisa_em_fanin() -> None:
+    # 5 frentes de pesquisa serializadas + consolidador → fan-in: frentes paralelas, agregador em
+    # todas (o shape do breakdown ruim do #486: 498→…→503).
+    bd = parse_breakdown(
+        "ITEM: Pesquisar envelope\n- a\n"
+        "ITEM: Pesquisar payload\n- b\n"
+        "ITEM: Pesquisar garantias\n- c\n"
+        "ITEM: Pesquisar testes\n- d\n"
+        "ITEM: Consolidar o registro\n- e\n"
+    )
+    assert [it.depends_on_prev for it in bd.items[1:]] == [True, True, True, True]  # era cadeia
+    norm = normalize_dependencies(bd)
+    assert [it.depends_on_indices for it in norm.items[:4]] == [(), (), (), ()]  # frentes soltas
+    assert norm.items[4].depends_on_indices == (0, 1, 2, 3)  # agregador depende de TODAS
+
+
+def test_normalize_nao_toca_cadeia_de_implementacao() -> None:
+    # sequência REAL (implementar): B pode precisar de A — NÃO colapsa.
+    bd = parse_breakdown(
+        "ITEM: Implementar schema\n- a\nITEM: Implementar worker\n- b\nITEM: Implementar UI\n- c\n"
+    )
+    norm = normalize_dependencies(bd)
+    assert norm is bd  # inalterado
+
+
+# --- fan-in end-to-end: parser → corpo com múltiplos #N ---
+
+
+def test_parse_fanin_nomeado() -> None:
+    bd = parse_breakdown(
+        "ITEM: a\n- x\nITEM: b\n- y\nITEM: consolida\n- z\nDEPENDE: #1, #2\n"
+    )
+    assert bd.items[2].depends_on_indices == (0, 1)
+    assert bd.items[2].depends_on_prev is False
+
+
+def test_skeleton_body_fanin_lista_multiplos_depende() -> None:
+    item = SubIssueSkeleton("consolidar", ["z"], False, 0, (0, 1))
+    body = skeleton_body(item, None, dep_numbers=(100, 101))
+    assert blocked_by(body) == [100, 101]  # o gate vê AMBAS as bloqueadoras
+
+
+# --- T5: veredito estruturado ---
+
+
+def test_verdict_block_em_atomo() -> None:
+    atom = DecomposeVerdict(False, "entregável único", "heuristica")
+    v = breakdown_verdict(
+        atom=atom, items_left=9, removed_ceremony=[], normalized=False, warnings=[]
+    )
+    assert v.status == "block"
+
+
+def test_verdict_block_quando_so_cerimonia() -> None:
+    v = breakdown_verdict(atom=None, items_left=0, removed_ceremony=["Fechar a issue"],
+                          normalized=False, warnings=[])
+    assert v.status == "block"
+
+
+def test_verdict_warn_concatena_sinais() -> None:
+    v = breakdown_verdict(atom=DecomposeVerdict(True, "ok", "jev"), items_left=3,
+                          removed_ceremony=["Consolidar"], normalized=True, warnings=["gap X"])
+    assert v.status == "warn"
+    assert len(v.reasons) == 3  # cerimônia + fan-in + warning, concatenados
+
+
+def test_verdict_ok_sem_ressalvas() -> None:
+    v = breakdown_verdict(atom=DecomposeVerdict(True, "ok", "heuristica"), items_left=3,
+                          removed_ceremony=[], normalized=False, warnings=[])
+    assert v.status == "ok"

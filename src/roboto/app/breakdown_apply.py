@@ -41,15 +41,23 @@ async def materialize_breakdown(
     created: list[CreatedSubIssue] = []
     created_numbers: list[int] = []
     for item in breakdown.items:
-        # resolve o NÚMERO real da issue da qual esta depende: dependência NOMEADA (DAG) vence o
-        # encadeamento simples; ambas referenciam só itens JÁ criados (por isso a criação em ordem).
-        if item.depends_on_index is not None and 0 <= item.depends_on_index < len(created_numbers):
+        # resolve os NÚMEROS reais das issues das quais esta depende (só itens JÁ criados, daí a
+        # criação em ordem). FAN-IN (``depends_on_indices``) vence; senão dependência NOMEADA de 1;
+        # senão o encadeamento simples.
+        dep: int | None = None
+        dep_numbers: tuple[int, ...] = ()
+        if item.depends_on_indices:
+            dep_numbers = tuple(
+                created_numbers[i] for i in item.depends_on_indices if 0 <= i < len(created_numbers)
+            )
+        elif item.depends_on_index is not None and (
+            0 <= item.depends_on_index < len(created_numbers)
+        ):
             dep = created_numbers[item.depends_on_index]
         elif item.depends_on_prev and created_numbers:
             dep = created_numbers[-1]
-        else:
-            dep = None
-        body = f"{skeleton_body(item, dep)}\n\nParte do épico #{epic_number}."
+        skel = skeleton_body(item, dep, dep_numbers=dep_numbers)
+        body = f"{skel}\n\nParte do épico #{epic_number}."
         res = await github.create_issue(repo, item.title, body)
         if isinstance(res, Err):
             return Err(res.error)

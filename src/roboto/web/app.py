@@ -19,6 +19,7 @@ from roboto.app.live_models import LiveModels
 from roboto.app.session_hub import SessionHub
 from roboto.config import Config
 from roboto.github.webhook import handle_webhook
+from roboto.llm.decide import Decider
 from roboto.llm.port import ModelGateway
 from roboto.orchestrator.model import Run
 from roboto.orchestrator.store import Store
@@ -38,6 +39,7 @@ def build_app(
     hub: SessionHub | None = None,
     issue_source: IssueSource | None = None,
     gateway: ModelGateway | None = None,
+    decider: Decider | None = None,  # Jev p/ o gate de decomponibilidade do breakdown (#355)
     start_session: Callable[[Run, str], Awaitable[bool]] | None = None,
     live_models: LiveModels | None = None,
     live_accounts: LiveAccounts | None = None,
@@ -67,7 +69,7 @@ def build_app(
     routes = console_routes(
         store, tenant=config.tenant, token=config.console_token,
         ttyd_base=config.ttyd_base or None, hub=hub,
-        issues=issue_source, default_repo=config.default_repo, gateway=gateway,
+        issues=issue_source, default_repo=config.default_repo, gateway=gateway, decider=decider,
         start_session=start_session, budget_usd=config.budget_usd_month,
         wip_limit=config.wip_limit, live_models=live_models, live_accounts=live_accounts,
         engine=config.engine,

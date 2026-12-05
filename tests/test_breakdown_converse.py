@@ -61,6 +61,27 @@ async def test_system_instrui_pesquisa_web() -> None:
     assert "fonte" in BREAKDOWN_SYSTEM.lower()
 
 
+async def test_system_instrui_dag_nomeado_e_anti_cerimonia() -> None:
+    # T4 (#358): o prompt precisa dar exemplo de DEPENDE: #N e barrar estilhaçamento/cerimônia.
+    assert "DEPENDE: #a, #b, #c" in BREAKDOWN_SYSTEM  # exemplo concreto de fan-in nomeado
+    assert "NÃO ESTILHACE" in BREAKDOWN_SYSTEM
+    assert "DoD do épico" in BREAKDOWN_SYSTEM
+
+
+async def test_breakdown_parseia_fanin_nomeado_do_motor() -> None:
+    # regressão: quando o motor emite DEPENDE: #a, #b, o parse forma o fan-in (não uma fila)
+    reply = (
+        "ITEM: pesquisar envelope\n- a\nDEPENDE: nenhuma\n"
+        "ITEM: pesquisar payload\n- b\nDEPENDE: nenhuma\n"
+        "ITEM: decidir contrato\n- c\nDEPENDE: #1, #2\n"
+    )
+    step = await breakdown_converse([("user", "quebra o épico")], _Gw(reply=reply))
+    assert isinstance(step, Ok)
+    bd = step.value.breakdown
+    assert bd is not None
+    assert bd.items[2].depends_on_indices == (0, 1)
+
+
 async def test_transcript_vai_pro_gateway_apos_o_system() -> None:
     gw = _Gw(reply="ITEM: x\n- p\n")
     await breakdown_converse([("user", "a"), ("assistant", "PERGUNTA: b"), ("user", "c")], gw)
