@@ -1,0 +1,126 @@
+import type { Execution, IssueGraph } from '@/types'
+
+// A FROTA como lista de CONVERSAS (conversa-frota): cada issue/épico é UMA conversa que agrupa seus
+// runs (refino→impl→…). Deriva do /executions + /issues/tree + /costs + /interactions — sem endpoint
+// novo. O status da conversa = o estado da FASE ATUAL (run mais recente), nunca um agregado otimista.
+
+export type Conversation = {
+  issueId: string
+  title: string
+  isEpic: boolean
+  latestRunId: number // abre a thread contínua da issue
+  phaseAgent: string // agente da fase atual (refine/impl/review/…)
+  phaseState: string // estado da fase atual (done/failed/running/…)
+  attempts: number // nº de runs da fase atual (tentativas) — sufixo "(2ª tentativa)"
+  phaseCount: number // total de runs/fases na issue
+  tokens: number
+  costUsd: number
+  live: boolean // alguma sessão viva
+  needsYou: boolean // alguma aprovação/pergunta pendente nesta issue
+  updatedAt: string // última atividade (max updated_at dos runs)
+  childrenTotal?: number // épico: nº de filhos
+  childrenClosed?: number // épico: filhos fechados
+}
+
+const PHASE_ORDER = ['queued', 'running', 'verifying', 'waiting', 'failed', 'abandoned', 'done']
+
+// quem "precisa de você / ao vivo" vem primeiro; depois por última atividade (inbox).
+function attentionRank(c: Conversation): number {
+  if (c.needsYou) return 0
+  if (c.live) return 1
+  return 2
+}
+
+export function groupConversations(
+  runs: Execution[],
+  tree: IssueGraph | null,
+  costByRun: Record<number, { tokens: number; cost_usd: number }>,
+  pendingExecIds: Set<number>,
+): Conversation[] {
+  const nodes = new Map((tree?.nodes ?? []).map((n) => [String(n.number), n]))
+  // filhos de cada épico (arestas de hierarquia)
+  const kidsOf = new Map<string, number[]>()
+  for (const e of tree?.edges ?? []) {
+    if (e.kind === 'epic-child' || e.kind === 'subissue-native') {
+      const k = String(e.from)
+      kidsOf.set(k, [...(kidsOf.get(k) ?? []), e.to])
+    }
+  }
+
+  // agrupa runs por issue_id
+  const byIssue = new Map<string, Execution[]>()
+  for (const r of runs) {
+    byIssue.set(r.issue_id, [...(byIssue.get(r.issue_id) ?? []), r])
+  }
+
+  const convs: Conversation[] = []
+  for (const [issueId, group] of byIssue) {
+    const sorted = [...group].sort((a, b) => a.created_at.localeCompare(b.created_at))
+    const latest = sorted[sorted.length - 1]
+    const node = nodes.get(issueId)
+    const isEpic = !!node?.is_epic
+    const attempts = sorted.filter((r) => r.agent === latest.agent).length
+    const kids = kidsOf.get(issueId)
+    convs.push({
+      issueId,
+      title: node?.title?.replace(/^\[needs-human\]\s*/, '') ?? `#${issueId}`,
+      isEpic,
+      latestRunId: latest.id,
+      phaseAgent: latest.agent,
+      phaseState: latest.state,
+      attempts,
+      phaseCount: sorted.length,
+      tokens: sorted.reduce((s, r) => s + (costByRun[r.id]?.tokens ?? 0), 0),
+      costUsd: sorted.reduce((s, r) => s + (costByRun[r.id]?.cost_usd ?? 0), 0),
+      live: sorted.some((r) => !!r.live),
+      needsYou: sorted.some((r) => pendingExecIds.has(r.id)),
+      updatedAt: sorted.reduce((m, r) => (r.updated_at > m ? r.updated_at : m), ''),
+      ...(isEpic && kids
+        ? {
+            childrenTotal: kids.length,
+            childrenClosed: kids.filter((n) => nodes.get(String(n))?.state === 'closed').length,
+          }
+        : {}),
+    })
+  }
+
+  // épicos do tree COM filhos mas SEM run próprio ainda entram como conversa (card de épico)
+  for (const [epicId, kids] of kidsOf) {
+    if (byIssue.has(epicId)) continue
+    const node = nodes.get(epicId)
+    if (!node?.is_epic) continue
+    convs.push({
+      issueId: epicId,
+      title: node.title?.replace(/^\[needs-human\]\s*/, '') ?? `#${epicId}`,
+      isEpic: true,
+      latestRunId: 0, // sem run próprio → abre a épico-thread
+      phaseAgent: '',
+      phaseState: '',
+      attempts: 0,
+      phaseCount: 0,
+      tokens: 0,
+      costUsd: 0,
+      live: false,
+      needsYou: false,
+      updatedAt: '',
+      childrenTotal: kids.length,
+      childrenClosed: kids.filter((n) => nodes.get(String(n))?.state === 'closed').length,
+    })
+  }
+
+  return convs.sort(
+    (a, b) =>
+      attentionRank(a) - attentionRank(b) || b.updatedAt.localeCompare(a.updatedAt),
+  )
+}
+
+// bucket (filtro de estado) da conversa = estado da fase atual (não "algum run já falhou")
+export function convBucket(c: Conversation): 'ativos' | 'fila' | 'done' | 'falhas' {
+  if (c.live || c.phaseState === 'running' || c.phaseState === 'verifying' || c.phaseState === 'waiting')
+    return 'ativos'
+  if (c.phaseState === 'queued') return 'fila'
+  if (c.phaseState === 'failed' || c.phaseState === 'abandoned') return 'falhas'
+  return 'done'
+}
+
+export { PHASE_ORDER }
