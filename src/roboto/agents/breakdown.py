@@ -13,6 +13,8 @@ import re
 from collections.abc import Callable
 from dataclasses import dataclass
 
+from roboto.llm.decide import Decider
+
 # --- detecção de épico (determinística) --------------------------------------------------------
 
 # "épico"/"epico"/"epic" como PALAVRA (não "epicentro"); cobre acento e caixa.
@@ -83,6 +85,45 @@ def is_architectural(title: str, body: str) -> bool:
 def needs_ux(title: str, body: str) -> bool:
     """O épico tem USUÁRIO FINAL (então jornada/UI precisa ser sub-issue própria)?"""
     return bool(_UX_SIGNAL.search(f"{title or ''}\n{body or ''}"))
+
+
+# --- gate de DECOMPONIBILIDADE (átomo × épico): destrinchar, ou NÃO mexer? ----------------------
+
+
+@dataclass(frozen=True)
+class DecomposeVerdict:
+    decomposable: bool
+    reason: str
+    source: str  # "heuristica" | "jev"
+
+
+async def is_decomposable(
+    title: str, body: str, *, decider: Decider | None = None
+) -> DecomposeVerdict:
+    """Esta issue DEVE ser destrinchada, ou é um ÁTOMO (entregável único) que não se quebra?
+
+    Determinismo primeiro: ``is_single_deliverable`` (spike/definição de confiança alta) é átomo — é
+    o que faltava no épico #486 (spike de pesquisa de artefato único estilhaçado em 9 sub-issues).
+    No borderline, escala pro Jev via ``assess_epic`` (conservador: só AFIRMA átomo quando o Jev diz
+    não-épico com confiança). Nunca RETIRA o permitir já existente do propose (is_epic/oversized) —
+    só ACRESCENTA a recusa de átomos confiantes. Import tardio p/ evitar o ciclo agents↔app.
+    """
+    from roboto.app.epic_signal import assess_epic
+    from roboto.app.task_class import is_single_deliverable
+
+    if is_single_deliverable(title, body):
+        return DecomposeVerdict(
+            False, "entregável único (spike/definição, confiança alta)", "heuristica"
+        )
+    verdict = await assess_epic(title, body, decider)  # Tier0 + Jev no ambíguo
+    # Só HARD-BLOCK no sinal FORTE: o Jev convicto de que NÃO é épico. Heurística fraca ("small" ou
+    # ambíguo-sem-Jev) NÃO bloqueia — o humano já pediu pra quebrar e o gate is_epic/oversized do
+    # propose já filtrou; bloquear aí geraria falso-negativo em épico vagamente escrito.
+    if not verdict.is_epic and verdict.source == "jev" and verdict.confidence >= 0.7:
+        return DecomposeVerdict(False, verdict.reason or "entregável único (Jev)", "jev")
+    return DecomposeVerdict(
+        True, verdict.reason or "sinais de múltiplos entregáveis", verdict.source
+    )
 
 
 # classificadores de ITEM (título+pontos): usados pelo gate de cobertura e pelo seeding do corpo.
@@ -167,6 +208,11 @@ class SubIssueSkeleton:
     points: list[str]
     depends_on_prev: bool  # encadeamento simples: só o 1º item é False
     depends_on_index: int | None = None  # DAG: índice 0-based do item do qual depende (precede-o)
+    # FAN-IN (DAG multi-pai): índices 0-based de TODOS os itens dos quais este depende. Vazio = usa
+    # ``depends_on_index``/``depends_on_prev`` (1 pai). Preenchido = agregador que espera várias
+    # frentes (ex.: "consolidar" depende de todas as pesquisas), não uma fila. O materializador
+    # resolve para ``Depende de #a, #b, ...`` e o gate ``deps.blocked_by`` já lê múltiplos #N.
+    depends_on_indices: tuple[int, ...] = ()
 
 
 @dataclass(frozen=True)
@@ -198,21 +244,30 @@ def parse_breakdown(text: str) -> Breakdown:
     cur_title: str | None = None
     cur_points: list[str] = []
     cur_independent = False
-    cur_dep_index: int | None = None
+    cur_dep_indices: list[int] = []  # 0-based, na ordem citada (vários ``#N, #M`` = fan-in)
 
     def flush() -> None:
-        nonlocal cur_title, cur_points, cur_independent, cur_dep_index
+        nonlocal cur_title, cur_points, cur_independent, cur_dep_indices
         if cur_title is not None:
             pos = len(items)  # índice 0-based deste item
-            valid = cur_dep_index is not None and 0 <= cur_dep_index < pos
-            named = cur_dep_index if valid else None
-            if named is not None:
-                depends_prev = named == pos - 1
-                items.append(SubIssueSkeleton(cur_title, cur_points, depends_prev, named))
-            else:
+            # só pais VÁLIDOS: índice que aponta p/ item ANTERIOR (dedup, ordem preservada).
+            seen: set[int] = set()
+            valid: list[int] = []
+            for d in cur_dep_indices:
+                if 0 <= d < pos and d not in seen:
+                    seen.add(d)
+                    valid.append(d)
+            if len(valid) >= 2:  # fan-in NOMEADO: depende de vários — vence o encadeamento simples
+                items.append(
+                    SubIssueSkeleton(cur_title, cur_points, False, valid[0], tuple(valid))
+                )
+            elif len(valid) == 1:  # dependência NOMEADA de 1 item (DAG raso)
+                named = valid[0]
+                items.append(SubIssueSkeleton(cur_title, cur_points, named == pos - 1, named))
+            else:  # sem dep válida: encadeia no anterior (default) ou independente
                 depends_prev = pos > 0 and not cur_independent
                 items.append(SubIssueSkeleton(cur_title, cur_points, depends_prev, None))
-        cur_title, cur_points, cur_independent, cur_dep_index = None, [], False, None
+        cur_title, cur_points, cur_independent, cur_dep_indices = None, [], False, []
 
     for line in (text or "").splitlines():
         m_item = _ITEM.match(line)
@@ -226,16 +281,143 @@ def parse_breakdown(text: str) -> Breakdown:
         if m_dep:
             val = m_dep.group(1)
             if _NENHUMA.search(val):
-                cur_independent, cur_dep_index = True, None
-            else:
-                m_num = _DEP_NUM.search(val)
-                cur_dep_index = int(m_num.group(1)) - 1 if m_num else None
+                cur_independent, cur_dep_indices = True, []
+            else:  # um ou vários "#N" → índices 1-based viram 0-based (fan-in se >1)
+                cur_dep_indices = [int(n) - 1 for n in _DEP_NUM.findall(val)]
             continue
         m_pt = _POINT.match(line)
         if m_pt:
             cur_points.append(m_pt.group(1))
     flush()
     return Breakdown(items=items)
+
+
+# --- normalização determinística da SAÍDA do breakdown (antes de materializar) ------------------
+
+
+def _explicit_parents(item: SubIssueSkeleton, pos: int) -> list[int]:
+    """Índices 0-based (na lista ORIGINAL) de quem este item depende — resolve o encadeamento
+    implícito (``depends_on_prev`` → item anterior) para um índice explícito, unificando os 3 modos
+    (fan-in nomeado, 1 pai nomeado, encadeamento) num só formato re-mapeável."""
+    if item.depends_on_indices:
+        return list(item.depends_on_indices)
+    if item.depends_on_index is not None:
+        return [item.depends_on_index]
+    if item.depends_on_prev and pos > 0:
+        return [pos - 1]
+    return []
+
+
+def _with_parents(item: SubIssueSkeleton, parents: list[int]) -> SubIssueSkeleton:
+    """Reescreve as dependências do item com pais NOVOS (índices já re-mapeados), dedup/ordenados.
+    ≥2 pais = fan-in; 1 pai = nomeado; 0 = independente. Usa sempre índice nomeado (não o flag
+    ``depends_on_prev``), que o materializador resolve para ``Depende de #N``."""
+    uniq = sorted(dict.fromkeys(p for p in parents if p >= 0))
+    if len(uniq) >= 2:
+        return SubIssueSkeleton(item.title, item.points, False, uniq[0], tuple(uniq))
+    if len(uniq) == 1:
+        return SubIssueSkeleton(item.title, item.points, False, uniq[0], ())
+    return SubIssueSkeleton(item.title, item.points, False, None, ())
+
+
+# CERIMÔNIA: passos de DoD do épico que NÃO são entregável próprio. Viram #N à toa (ex.: "fechar a
+# issue" é uma issue que só fecha outra; "converter perguntas em issues" é recursão burocrática).
+# Pertencem ao DoD do épico. Casa no TÍTULO, âncora no início (verbo-de-processo).
+_CEREMONY = re.compile(
+    r"^\s*(?:consolidar|revis[ao]r\s+o\s+registro|compilar\b|"
+    r"converter\b[^\n]*\bem\s+(?:sub-?)?issues|"
+    r"fechar\s+(?:a|o)\s+(?:issue|[ée]pico)|encerrar\s+(?:a|o)\s+(?:issue|[ée]pico))",
+    re.IGNORECASE,
+)
+
+
+def strip_ceremony(breakdown: Breakdown) -> tuple[Breakdown, list[str]]:
+    """Remove itens-cerimônia e re-mapeia as dependências dos sobreviventes (dep que apontava p/ um
+    item removido cai para independente). Devolve o breakdown limpo + os títulos removidos."""
+    items = breakdown.items
+    kept = [i for i, it in enumerate(items) if not _CEREMONY.match(it.title or "")]
+    removed = [items[i].title for i in range(len(items)) if i not in set(kept)]
+    if not removed:
+        return breakdown, []
+    remap = {old: new for new, old in enumerate(kept)}
+    out = [
+        _with_parents(
+            items[old], [remap[p] for p in _explicit_parents(items[old], old) if p in remap]
+        )
+        for old in kept
+    ]
+    return Breakdown(items=out), removed
+
+
+# frentes PARALELIZÁVEIS: pesquisa/discovery/documentação de facetas independentes (não sequência
+# real de implementação, onde B pode precisar do artefato de A).
+_PARALLEL_FACET = re.compile(
+    r"pesquis|document|investig|analis|levant|mapear|catalog", re.IGNORECASE
+)
+
+
+def normalize_dependencies(breakdown: Breakdown) -> Breakdown:
+    """Desfaz CADEIA LINEAR ESPÚRIA: quando o motor serializou (``A→B→C→…``) frentes de
+    pesquisa/discovery (paralelizáveis), quebra a fila. Identifica a CORRIDA INICIAL de frentes
+    paralelas e o resto (tail = agregador(es)): as frentes ficam independentes e o 1º do tail vira
+    FAN-IN (depende de todas). Sem tail (tudo frente) → tudo paralelo, sem agregador. Conservador:
+    só toca cadeia 100% linear com ≥2 frentes paralelas no início; implementação real fica OK."""
+    items = breakdown.items
+    if len(items) < 3:
+        return breakdown
+    linear = (not items[0].depends_on_prev) and all(
+        it.depends_on_prev and it.depends_on_index is None and not it.depends_on_indices
+        for it in items[1:]
+    )
+    if not linear:
+        return breakdown
+    n_facets = 0
+    for it in items:  # corrida INICIAL de frentes paralelizáveis
+        if not _PARALLEL_FACET.search(_item_text(it)):
+            break
+        n_facets += 1
+    if n_facets < 2:
+        return breakdown  # não há cadeia de frentes paralelas p/ desfazer
+    new_facets = [SubIssueSkeleton(it.title, it.points, False, None, ()) for it in items[:n_facets]]
+    tail = items[n_facets:]
+    if not tail:  # tudo frente, sem agregador → tudo paralelo
+        return Breakdown(items=new_facets)
+    agg = _with_parents(tail[0], list(range(n_facets)))  # agregador espera TODAS as frentes
+    return Breakdown(items=[*new_facets, agg, *tail[1:]])  # resto do tail mantém seu encadeamento
+
+
+@dataclass(frozen=True)
+class BreakdownVerdict:
+    """Veredito ESTRUTURADO do gate pré-apply: CONCATENA os sinais determinísticos (átomo,
+    cerimônia, cadeia espúria, cobertura) + Jev (via ``DecomposeVerdict.source``) num só parecer."""
+
+    status: str  # "ok" | "warn" | "block"
+    reasons: list[str]
+
+
+def breakdown_verdict(
+    *,
+    atom: DecomposeVerdict | None,
+    items_left: int,
+    removed_ceremony: list[str],
+    normalized: bool,
+    warnings: list[str],
+) -> BreakdownVerdict:
+    """Compõe o veredito. ``block`` = não materializa (átomo, ou só sobrou cerimônia). ``warn`` =
+    cria, mas com ressalvas (cerimônia absorvida, fan-in aplicado, gaps de cobertura)."""
+    if atom is not None and not atom.decomposable:
+        return BreakdownVerdict("block", [f"átomo não-decomponível ({atom.source}): {atom.reason}"])
+    if items_left == 0:
+        return BreakdownVerdict(
+            "block", ["nada a criar: só restaram passos de cerimônia (DoD do épico)"]
+        )
+    reasons: list[str] = []
+    if removed_ceremony:
+        reasons.append("cerimônia absorvida no DoD do épico: " + ", ".join(removed_ceremony))
+    if normalized:
+        reasons.append("cadeia linear espúria reclassificada como fan-in (frentes paralelizáveis)")
+    reasons.extend(warnings)
+    return BreakdownVerdict("warn" if reasons else "ok", reasons)
 
 
 _RESEARCH_HEADER = "## 🔎 Pesquisa (fazer ANTES de propor — use a busca web; CITE as URLs)"
@@ -274,7 +456,9 @@ def _research_seed_queries(points: list[str], is_research: Callable[[str, str], 
     return out
 
 
-def skeleton_body(item: SubIssueSkeleton, dep_number: int | None) -> str:
+def skeleton_body(
+    item: SubIssueSkeleton, dep_number: int | None, *, dep_numbers: tuple[int, ...] = ()
+) -> str:
     """Corpo da sub-issue ESQUELETO. ``dep_number`` é o NÚMERO real da issue da qual esta depende
     (já resolvido pelo materializador, seja encadeamento simples ou DAG); se dado, vira
     ``Depende de #N`` e casa com o gate (app/deps.py), segurando a issue em WAITING até a anterior
@@ -306,7 +490,9 @@ def skeleton_body(item: SubIssueSkeleton, dep_number: int | None) -> str:
         parts.append("\n" + _SCHEMA_SEED)
     if _DURABLE_ITEM.search(text):
         parts.append("\n" + _GUARANTEES_SEED)
-    if dep_number is not None:
+    if dep_numbers:  # fan-in: depende de várias frentes → "Depende de #a, #b" (blocked_by lê todos)
+        parts.append("\nDepende de " + ", ".join(f"#{n}" for n in dep_numbers))
+    elif dep_number is not None:
         parts.append(f"\nDepende de #{dep_number}")
     parts.append("\n> Esqueleto do breakdown — refinar a fundo (DoR) antes de implementar.")
     return "\n".join(parts)

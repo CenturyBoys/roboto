@@ -67,6 +67,47 @@ async def test_propose_returns_items_without_creating() -> None:
     assert issues.created == []  # PROPOR não cria nada (OK humano vem no /apply)
 
 
+class _GwBoom:
+    """Gateway que EXPLODE se chamado — prova que o atom-gate barra ANTES de gastar o motor."""
+
+    async def complete(
+        self, messages: list[ChatMessage], tier: Tier
+    ) -> Result[Completion, Error]:
+        raise AssertionError("gateway não deveria ser chamado: issue é átomo")
+
+
+async def test_propose_atomo_nao_destrincha_e_nao_chama_motor() -> None:
+    # e2e do #486: spike de discovery de artefato único → atom=true, NADA proposto/criado, e o
+    # motor (gateway) nem é chamado. O título "Pesquisar ..." dispara is_single_deliverable.
+    class _SpikeIssues(_Issues):
+        async def get_issue(self, repo: str, number: int) -> Result[tuple[str, str], Error]:
+            return Ok(("Pesquisar e validar precedente de contrato", _EPIC_BODY))
+
+    store = InMemoryStore()
+    issues = _SpikeIssues(_EPIC_BODY)
+    async with _console(store, issues=issues, default_repo="acme/app", gateway=_GwBoom()) as c:
+        body = (await c.post("/issues/66/breakdown", headers=_AUTH, json={})).json()
+    assert body["atom"] is True
+    assert body["items"] is None and body["question"] is None
+    assert body["verdict"]["status"] == "block"
+    assert issues.created == []
+
+
+async def test_apply_bloqueia_quando_so_cerimonia() -> None:
+    # gate pré-apply (#359): se o humano mandar só passos de cerimônia, recusa com 422 e não cria.
+    store = InMemoryStore()
+    issues = _Issues(_EPIC_BODY)
+    payload = {"items": [
+        {"title": "Consolidar o registro", "points": ["x"]},
+        {"title": "Fechar a issue", "points": ["y"]},
+    ]}
+    async with _console(store, issues=issues, default_repo="acme/app") as c:
+        r = await c.post("/issues/66/breakdown/apply", headers=_AUTH, json=payload)
+    assert r.status_code == 422
+    assert r.json()["verdict"]["status"] == "block"
+    assert issues.created == []
+
+
 async def test_propose_rejects_non_epic() -> None:
     store = InMemoryStore()
     issues = _Issues("uma coisa só, sem sinais de épico")

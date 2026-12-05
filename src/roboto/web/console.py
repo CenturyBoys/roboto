@@ -24,7 +24,16 @@ from starlette.responses import HTMLResponse, JSONResponse, Response, StreamingR
 from starlette.routing import BaseRoute, Mount, Route
 from starlette.staticfiles import StaticFiles
 
-from roboto.agents.breakdown import Breakdown, SubIssueSkeleton, is_epic, review_breakdown
+from roboto.agents.breakdown import (
+    Breakdown,
+    SubIssueSkeleton,
+    breakdown_verdict,
+    is_decomposable,
+    is_epic,
+    normalize_dependencies,
+    review_breakdown,
+    strip_ceremony,
+)
 from roboto.agents.refiner import IssueDraft, breakdown_converse, converse
 from roboto.agents.review import (
     PullRequest,
@@ -52,6 +61,7 @@ from roboto.app.task_class import TaskType, classificar_task, is_single_delivera
 from roboto.app.tmux_copilot import session_name
 from roboto.app.tool_usage import ToolUsage, summarize
 from roboto.github.app import IssueRef
+from roboto.llm.decide import Decider
 from roboto.llm.port import ModelGateway
 from roboto.orchestrator.model import (
     Error,
@@ -342,6 +352,7 @@ def console_routes(
     issues: IssueSource | None = None,
     default_repo: str = "",
     gateway: ModelGateway | None = None,
+    decider: Decider | None = None,  # Jev p/ o gate de decomponibilidade do breakdown (#355)
     start_session: Callable[[Run, str], Awaitable[bool]] | None = None,
     budget_usd: float = 0.0,  # teto mensal de gasto de API (trilha L); 0 = sem teto
     wip_limit: int = 0,  # cap de runs ativos / backpressure (trilha J); 0 = sem limite
@@ -901,6 +912,18 @@ def console_routes(
                 {"error": "issue não parece um épico (sem sinais p/ destrinchar)"},
                 status_code=409,
             )
+        # gate de DECOMPONIBILIDADE (#355): entregável único (spike/definição) é ÁTOMO — NÃO se
+        # quebra (foi o que estilhaçou o #486 em 9 issues). Determinístico primeiro; Jev no
+        # borderline. Devolve 200 com atom=true (o cockpit explica, não materializa nada).
+        atom = await is_decomposable(title, body, decider=decider)
+        if not atom.decomposable:
+            return JSONResponse({
+                "question": None, "items": None, "warnings": [], "atom": True,
+                "reason": atom.reason, "source": atom.source,
+                "verdict": {
+                    "status": "block", "reasons": [f"átomo ({atom.source}): {atom.reason}"],
+                },
+            })
         payload = await request.json()
         raw = payload.get("transcript", []) if isinstance(payload, dict) else []
         extra = [(str(t[0]), str(t[1])) for t in raw if isinstance(t, list) and len(t) == 2]
@@ -910,18 +933,30 @@ def console_routes(
             return JSONResponse({"error": step.error.message}, status_code=502)
         s = step.value
         if s.breakdown is not None:
+            # T2 tira cerimônia (DoD do épico) ANTES; T3 então desfaz a cadeia espúria → fan-in. A
+            # ordem importa: cerimônia no fim ("fechar a issue") confundiria o agregador do fan-in.
+            stripped, removed = strip_ceremony(s.breakdown)
+            bd = normalize_dependencies(stripped)
+            did_normalize = bd is not stripped
+            warnings = review_breakdown(title, body, bd)
+            verdict = breakdown_verdict(
+                atom=atom, items_left=len(bd.items), removed_ceremony=removed,
+                normalized=did_normalize, warnings=warnings,
+            )
             items = [
                 {
                     "title": it.title,
                     "points": it.points,
                     "depends_on_prev": it.depends_on_prev,
                     "depends_on_index": it.depends_on_index,
+                    "depends_on_indices": list(it.depends_on_indices),
                 }
-                for it in s.breakdown.items
+                for it in bd.items
             ]
-            # gate determinístico de cobertura: avisa o humano o que o destrinchamento deixou passar
-            warnings = review_breakdown(title, body, s.breakdown)
-            return JSONResponse({"question": None, "items": items, "warnings": warnings})
+            return JSONResponse({
+                "question": None, "items": items, "warnings": warnings,
+                "verdict": {"status": verdict.status, "reasons": verdict.reasons},
+            })
         return JSONResponse({"question": s.question, "items": None, "warnings": []})
 
     async def issue_breakdown_apply(request: Request) -> JSONResponse:
@@ -947,10 +982,26 @@ def console_routes(
             # dependência NOMEADA (DAG): índice 0-based de um item ANTERIOR; vence o encadeamento
             raw_idx = it.get("depends_on_index")
             dep_idx = int(raw_idx) if isinstance(raw_idx, int) and 0 <= raw_idx < i else None
-            items.append(SubIssueSkeleton(str(it["title"]).strip(), pts, dep, dep_idx))
+            # FAN-IN (DAG multi-pai): vários índices anteriores (consolidador que espera N frentes)
+            raw_multi = it.get("depends_on_indices") or []
+            dep_multi = tuple(int(x) for x in raw_multi if isinstance(x, int) and 0 <= x < i)
+            items.append(SubIssueSkeleton(str(it["title"]).strip(), pts, dep, dep_idx, dep_multi))
         if not items:
             return JSONResponse({"error": "nenhum item válido para criar"}, status_code=400)
-        res = await materialize_breakdown(issues, repo, number, Breakdown(items=items))
+        # gate pré-apply (#359): tira cerimônia defensivamente e RECUSA se não sobrar entregável —
+        # o veredito concatena os sinais determinísticos e volta pro cockpit.
+        bd, removed = strip_ceremony(Breakdown(items=items))
+        verdict = breakdown_verdict(
+            atom=None, items_left=len(bd.items), removed_ceremony=removed,
+            normalized=False, warnings=[],
+        )
+        if verdict.status == "block":
+            return JSONResponse(
+                {"error": "; ".join(verdict.reasons), "verdict": {"status": "block",
+                 "reasons": verdict.reasons}},
+                status_code=422,
+            )
+        res = await materialize_breakdown(issues, repo, number, bd)
         if isinstance(res, Err):
             return JSONResponse({"error": res.error.message}, status_code=502)
         # materializou → o rascunho cumpriu o papel; apaga pra não reabrir uma proposta já criada
@@ -1589,6 +1640,7 @@ def build_console(
     issues: IssueSource | None = None,
     default_repo: str = "",
     gateway: ModelGateway | None = None,
+    decider: Decider | None = None,  # Jev p/ o gate de decomponibilidade do breakdown (#355)
     start_session: Callable[[Run, str], Awaitable[bool]] | None = None,
     budget_usd: float = 0.0,
     wip_limit: int = 0,
@@ -1600,7 +1652,7 @@ def build_console(
     return Starlette(
         routes=console_routes(
             store, tenant=tenant, token=token, ttyd_base=ttyd_base, hub=hub,
-            issues=issues, default_repo=default_repo, gateway=gateway,
+            issues=issues, default_repo=default_repo, gateway=gateway, decider=decider,
             start_session=start_session, budget_usd=budget_usd, wip_limit=wip_limit,
             live_models=live_models, live_accounts=live_accounts, engine=engine,
             model_catalog_get=model_catalog_get,

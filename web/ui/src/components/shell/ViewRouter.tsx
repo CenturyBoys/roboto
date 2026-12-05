@@ -1,4 +1,4 @@
-import { ExecList } from '@/components/ExecList'
+import { FleetView } from '@/components/FleetView'
 import { ExecDetail } from '@/components/ExecDetail'
 import { Interactions } from '@/components/Interactions'
 import { IssuesList } from '@/components/IssuesList'
@@ -37,7 +37,8 @@ export function ViewRouter({
   openEpicFromMap,
   backToMapa,
 }: Props) {
-  if (view === 'execs' && selected === null) return <ExecList auto={auto} onSelect={setSelected} />
+  if (view === 'execs' && selected === null)
+    return <FleetView auto={auto} onOpenRun={setSelected} onOpenEpic={openEpicFromMap} />
   if (view === 'execs' && selected !== null)
     return <ExecDetail id={selected} onBack={() => setSelected(null)} onOpenRun={setSelected} />
   if (view === 'issues' && selectedIssue === null) return <IssuesList onSelect={setSelectedIssue} />

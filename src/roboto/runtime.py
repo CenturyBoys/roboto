@@ -199,10 +199,19 @@ async def _run_daemon(config: Config, store: Store) -> None:
         asyncio.create_task(_drive())
         return True
 
+    # Jev (degrau-2) p/ o gate de decomponibilidade do breakdown (#355): átomo × épico no limite.
+    # Sem Jev → o gate cai no determinístico (is_single_deliverable já pega o caso #486).
+    console_decider: Decider | None = None
+    if config.jev_model:
+        from roboto.llm.jev import JevDecider
+
+        console_decider = JevDecider(
+            api_key=config.models.openrouter_api_key, model=config.jev_model
+        )
     app = build_app(
         store, config=config, hub=hub, issue_source=adapters.github,
-        gateway=adapters.gateway, start_session=start_live_session, live_models=live_models,
-        live_accounts=live_accounts,
+        gateway=adapters.gateway, decider=console_decider, start_session=start_live_session,
+        live_models=live_models, live_accounts=live_accounts,
     )
     stop = asyncio.Event()
 

@@ -125,7 +125,37 @@ diferentes → o operador ouvia *"quebre"* mas **o botão não aparecia**. Corre
 - **Unificação:** o gate do `breakdown-propose` passa a ser `is_epic(...) OR oversized` — então toda
   issue barrada como épico-por-tamanho é **destrinchável** (fim do "quebre, mas sem botão").
 
+**Incremento 8 — bom julgamento: átomo × épico, anti-cerimônia, fan-in, veredito (épico #360):**
+
+Um destrinchamento real ruim (o `arenavalendo/main#486`, spike de discovery de **artefato único**)
+expôs três armadilhas **do processo**: estilhaçar um spike que entrega um só comentário em 9
+sub-issues, numa **cadeia linear** espúria, incluindo **issues-cerimônia** ("consolidar", "converter
+perguntas em issues", "fechar a issue"). O motor nunca perguntava *se* devia quebrar. Correções
+(determinismo primeiro; o LLM propõe, o harness verifica, o Jev classifica no limite, e o veredito
+**concatena** os sinais):
+
+- **Gate de decomponibilidade `is_decomposable(title, body, *, decider)`** (#355): antes de propor,
+  decide **átomo × épico**. `is_single_deliverable` (determinístico) barra o spike/definição de
+  confiança alta — foi o que faltava no #486; no limite escala pro **Jev** via `assess_epic`.
+  Hard-block só no sinal **forte** (nunca retira o permitir `is_epic/oversized` já existente). O
+  `propose` devolve `{atom: true, reason}` e **não chama o motor**.
+- **Filtro de cerimônia `strip_ceremony(breakdown)`** (#356): passo de **DoD do épico**
+  (consolidar/revisar o registro, converter perguntas em issues, fechar/encerrar) **não vira issue**
+  — é removido e re-mapeia as dependências dos sobreviventes. Pertence ao DoD do épico.
+- **Fan-in `normalize_dependencies(breakdown)`** (#357): cadeia linear **espúria** de frentes de
+  pesquisa/discovery (paralelizáveis) é reclassificada como **fan-in** — as frentes ficam
+  independentes e o agregador depende de **todas** (`depends_on_indices`, materializado como
+  `Depende de #a, #b`). Sequência real de implementação fica intacta (conservador).
+- **Prompt `BREAKDOWN_SYSTEM`** (#358): exemplo concreto de `DEPENDE: #a, #b, #c` (fan-in nomeado) +
+  regras "não estilhace entregável único" e "passo de DoD não é item".
+- **Veredito `breakdown_verdict(...)` + gate pré-apply** (#359): parecer estruturado
+  (`ok | warn | block`) que **concatena** os sinais (átomo, cerimônia, fan-in, cobertura + fonte
+  Jev). O `apply` **recusa com 422** quando bloqueia (átomo, ou só sobrou cerimônia) e devolve o
+  parecer pro cockpit.
+
+Pipeline no `propose`: `parse → normalize_dependencies (fan-in) → strip_ceremony → review → verdict`.
+
 ## Próximo
 
-8. Dogfood: destrinchar um épico real (ex.: #73 do arenavalendo) pela UI, revisar os avisos de
-   cobertura e materializar.
+9. Dogfood: destrinchar um épico real (ex.: #73 do arenavalendo) pela UI, revisar os avisos de
+   cobertura e materializar; exibir o **veredito** do gate no `BreakdownPanel`.

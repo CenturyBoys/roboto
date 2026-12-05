@@ -18,7 +18,7 @@ export type View =
 export type NavDef = { view: View; label: string; icon: IconName }
 
 export const NAV: NavDef[] = [
-  { view: 'execs', label: 'Execuções', icon: 'execs' },
+  { view: 'execs', label: 'Frota', icon: 'execs' },
   { view: 'interactions', label: 'Inbox', icon: 'bell' },
   // 'Issues' saiu do NAV: o Mapa já mostra as issues em árvore e abre o detalhe ao clicar (a view
   // 'issues' segue existindo p/ o detalhe via openIssueFromMap — só não é mais uma aba redundante).
