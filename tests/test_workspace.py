@@ -14,8 +14,11 @@ from roboto.app.workspace import (
     clone_url,
     ensure_repo_cloned,
     ensure_run_worktree,
+    list_run_worktrees,
+    reconcile_worktrees,
     remove_run_worktree,
     run_worktree_path,
+    worktrees_to_reap,
 )
 from roboto.result import Ok
 
@@ -154,3 +157,32 @@ async def test_ensure_worktree_idempotente_mesmo_id(tmp_path: object) -> None:
     wt_b = await ensure_run_worktree(repo, 5, base="main", token="", workdir_root=root)
     assert isinstance(wt_a, Ok) and isinstance(wt_b, Ok)
     assert wt_a.value == wt_b.value and _isdir(wt_b.value)
+
+
+# --- reaper de worktree órfão (#368) ------------------------------------------------------------
+
+
+def test_worktrees_to_reap_recolhe_so_os_nao_ativos() -> None:
+    # decisão pura: existem worktrees 1,2,3,4; ativos (não-terminal no DB) = {2,4} → recolhe 1 e 3
+    assert worktrees_to_reap([1, 2, 3, 4], {2, 4}) == [1, 3]
+    assert worktrees_to_reap([5], {5}) == []          # ativo → mantém
+    assert worktrees_to_reap([7], set()) == [7]       # ausente do DB → órfão
+    assert worktrees_to_reap([], {1, 2}) == []        # nada pra recolher
+
+
+@pytest.mark.skipif(shutil.which("git") is None, reason="git ausente")
+async def test_reconcile_recolhe_orfaos_e_preserva_ativo(tmp_path: object) -> None:
+    root = str(tmp_path)
+    repo = "owner/app"
+    _mk_remote_and_clone(root, repo)
+    for rid in (1, 2, 3):
+        assert isinstance(
+            await ensure_run_worktree(repo, rid, base="main", token="", workdir_root=root), Ok
+        )
+    assert sorted(await list_run_worktrees(repo, workdir_root=root)) == [1, 2, 3]
+    # só o run 2 está ativo no DB → recolhe 1 e 3, preserva 2 (libera as branches roboto/run-1,3)
+    reaped = await reconcile_worktrees(repo, {2}, workdir_root=root)
+    assert reaped == [1, 3]
+    assert await list_run_worktrees(repo, workdir_root=root) == [2]
+    assert not _isdir(run_worktree_path(repo, 1, workdir_root=root))
+    assert _isdir(run_worktree_path(repo, 2, workdir_root=root))
