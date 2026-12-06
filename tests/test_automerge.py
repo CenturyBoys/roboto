@@ -46,15 +46,26 @@ def test_should_automerge_escalate_apos_n_falhas() -> None:
     assert should_automerge(_approved(tries=5), mergeable_state="clean", merged=False) == "escalate"
 
 
+def test_should_automerge_update_quando_behind_ou_dirty() -> None:
+    # fila de PRs (#374): outro PR mergeou → branch ficou atrás → atualiza, não espera eternamente
+    assert should_automerge(_approved(), mergeable_state="behind", merged=False) == "update"
+    assert should_automerge(_approved(), mergeable_state="dirty", merged=False) == "update"
+    assert should_automerge(_approved(), mergeable_state="blocked", merged=False) == "update"
+
+
 # --- laço com fake github + InMemoryStore ---
 
 
 class _Gh:
-    def __init__(self, *, mstate: str, merged: bool = False, merge_ok: bool = True) -> None:
+    def __init__(
+        self, *, mstate: str, merged: bool = False, merge_ok: bool = True, update: str = "updated"
+    ) -> None:
         self._mstate = mstate
         self._merged = merged
         self._merge_ok = merge_ok
+        self._update = update
         self.merged_calls: list[int] = []
+        self.update_calls: list[int] = []
         self.comments: list[tuple[int, str]] = []
 
     async def list_open_prs(self, repo: str) -> Result[list[tuple[int, str, str]], Error]:
@@ -69,6 +80,10 @@ class _Gh:
     async def merge_pr(self, repo: str, number: int) -> Result[bool, Error]:
         self.merged_calls.append(number)
         return Ok(True) if self._merge_ok else Err(Error("github", "405 not mergeable"))
+
+    async def update_pr_branch(self, repo: str, number: int) -> Result[str, Error]:
+        self.update_calls.append(number)
+        return Ok(self._update)
 
     async def comment_pr(self, repo: str, number: int, body: str) -> Result[None, Error]:
         self.comments.append((number, body))
@@ -124,6 +139,27 @@ async def test_tick_escala_apos_n_e_para() -> None:
     assert len(gh.comments) == 1 and "manual" in gh.comments[0][1]  # comentou a escalada
     st = await store.get_pr_state("acme", "o/r", 515)
     assert st is not None and st.approved is False  # zerou → não re-escala todo tick
+
+
+async def test_tick_atualiza_branch_quando_behind() -> None:
+    # #374: PR aprovado mas behind (outro PR mergeou) → chama update_pr_branch, NÃO mergeia ainda
+    store = InMemoryStore()
+    await _seed(store, _approved())
+    gh = _Gh(mstate="behind", update="updated")
+    merged = await process_automerge_tick(gh, store, tenant="acme", repos=["o/r"], enabled=True)
+    assert merged == [] and gh.update_calls == [515] and gh.merged_calls == []
+    st = await store.get_pr_state("acme", "o/r", 515)
+    assert st is not None and st.approved is True  # segue aprovado → tick seguinte mergeia
+
+
+async def test_tick_conflito_real_conta_tentativa() -> None:
+    # update-branch deu 422 (conflito de conteúdo) → conta a tentativa (escala após N)
+    store = InMemoryStore()
+    await _seed(store, _approved())
+    gh = _Gh(mstate="dirty", update="conflict")
+    await process_automerge_tick(gh, store, tenant="acme", repos=["o/r"], enabled=True)
+    st = await store.get_pr_state("acme", "o/r", 515)
+    assert st is not None and st.merge_tries == 1 and gh.merged_calls == []
 
 
 async def test_tick_off_e_noop() -> None:

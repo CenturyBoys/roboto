@@ -1019,6 +1019,34 @@ class GithubAppClient:
             if owns:
                 await client.aclose()
 
+    async def update_pr_branch(self, repo: str, number: int) -> Result[str, Error]:
+        """Atualiza a branch do PR com a BASE (PUT .../update-branch — merge de `base` na `head`).
+        Resolve o PR que ficou `behind`/`dirty` porque outro PR mergeou na base (fila de PRs, #374).
+        O GitHub resolve "só-behind" e conflito TRIVIAL sozinho. Retorna ``updated`` (sucesso),
+        ``conflict`` (422 — conflito de conteúdo real, precisa resolver à mão/motor) ou ``Err``."""
+        owns = self._client is None
+        client = (
+            self._client if self._client is not None else httpx.AsyncClient(timeout=self._timeout)
+        )
+        try:
+            token = await self._installation_token(client)
+            resp = await client.put(
+                f"{self._api}/repos/{repo}/pulls/{number}/update-branch",
+                headers={
+                    "Authorization": f"Bearer {token}",
+                    "Accept": "application/vnd.github+json",
+                },
+            )
+            if resp.status_code == 422:  # merge conflict entre base e head → não dá p/ só rebasear
+                return Ok("conflict")
+            resp.raise_for_status()
+            return Ok("updated")
+        except httpx.HTTPError as exc:
+            return Err(Error("github", f"update_pr_branch {repo} #{number}: {exc}"))
+        finally:
+            if owns:
+                await client.aclose()
+
     async def merge_pr(self, repo: str, number: int) -> Result[bool, Error]:
         """Mergeia o PR (PUT .../merge, SQUASH p/ histórico limpo). Usado SÓ pelo auto-merge
         (toggle ROBOTO_AUTO_MERGE), quando a review aprovou + CI verde. Co-autor já tirado no push.

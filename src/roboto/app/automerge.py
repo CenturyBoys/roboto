@@ -25,18 +25,27 @@ _log = logging.getLogger(__name__)
 _MAX_TRIES = 5  # tentativas de merge antes de escalar p/ humano (CI pendente conta como "wait")
 
 
+# estados do GitHub em que a branch está ATRÁS da base (outro PR mergeou) e um rebase/update pode
+# resolver — "só-behind" sempre, conflito trivial muitas vezes (o GitHub resolve no update-branch).
+_STALE_STATES = frozenset({"behind", "dirty", "blocked"})
+
+
 def should_automerge(
     st: PrState | None, *, mergeable_state: str, merged: bool, max_tries: int = _MAX_TRIES
 ) -> str:
     """DECISÃO pura do auto-merge resiliente. Retorna:
     - ``skip``: nada a fazer (não aprovado pelo fleet, já mergeado, ou sem estado);
     - ``escalate``: já falhou ``max_tries`` vezes → precisa de humano (não insiste mudo);
-    - ``wait``: aprovado mas ainda NÃO ``clean`` (CI pendente/conflito) → re-tenta no próximo tick;
+    - ``update``: aprovado mas a branch ficou ATRÁS da base (behind/dirty) → atualiza a branch
+      (resolve a fila de PRs: #527 mergeou e deixou o #528 dirty — #374) ANTES de desistir/esperar;
+    - ``wait``: aprovado mas ainda não ``clean`` por motivo transitório (CI pendente) → re-tenta;
     - ``merge``: aprovado + ``mergeable=clean`` + não-mergeado → mergeia agora."""
     if merged or st is None or not st.approved:
         return "skip"
     if st.merge_tries >= max_tries:
         return "escalate"
+    if mergeable_state in _STALE_STATES:
+        return "update"
     if mergeable_state != "clean":
         return "wait"
     return "merge"
@@ -47,6 +56,7 @@ class AutoMergeOps(Protocol):
     async def pr_merged(self, repo: str, number: int) -> Result[bool, Error]: ...
     async def pr_mergeable_state(self, repo: str, number: int) -> Result[str, Error]: ...
     async def merge_pr(self, repo: str, number: int) -> Result[bool, Error]: ...
+    async def update_pr_branch(self, repo: str, number: int) -> Result[str, Error]: ...
     async def comment_pr(self, repo: str, number: int, body: str) -> Result[None, Error]: ...
 
 
@@ -89,6 +99,27 @@ async def process_automerge_tick(
                     _log.warning(
                         "auto-merge: #%s falhou (tent %d/%d): %s",
                         number, st.merge_tries + 1, max_tries, err,
+                    )
+            elif action == "update":
+                # fila de PRs (#374): branch ficou atrás da base (outro PR mergeou) → atualiza a
+                # branch (merge da base). GitHub resolve só-behind/conflito trivial; a CI re-roda,
+                # e o próximo tick mergeia quando CLEAN. Conflito de CONTEÚDO real (422) conta tent.
+                # → escala após N (Nível 2 — motor resolve os marcadores — fica p/ outra fatia).
+                upd = await github.update_pr_branch(repo, number)
+                if isinstance(upd, Ok) and upd.value == "updated":
+                    _log.info("auto-merge: #%s (%s) branch atualizada (fila)", number, repo)
+                else:
+                    reason = (
+                        "conflito de conteúdo" if isinstance(upd, Ok) and upd.value == "conflict"
+                        else (upd.error.message if isinstance(upd, Err) else "falha")
+                    )
+                    await store.set_pr_state(
+                        tenant, repo, number,
+                        dataclasses.replace(st, merge_tries=st.merge_tries + 1),
+                    )
+                    _log.warning(
+                        "auto-merge: #%s update-branch falhou (tent %d/%d): %s",
+                        number, st.merge_tries + 1, max_tries, reason,
                     )
             elif action == "escalate":
                 # ESCALA ALTA (uma vez): comenta no PR + loga; zera `approved` p/ não re-escalar

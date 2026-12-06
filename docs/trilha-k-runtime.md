@@ -130,6 +130,15 @@ falhas de merge, **ESCALA ALTO** (comenta no PR + loga + zera `approved`) em vez
 Mesmo princípio das outras trilhas: *o harness fecha o laço no último degrau e nunca falha em
 silêncio.*
 
+**Fila de PRs — atualizar a branch (#374):** quando um PR mergeia, o próximo pode ficar `behind`/
+`dirty` (saiu da base antiga). Antes isso **encalhava** (o auto-merge só esperava `CLEAN`). Agora
+`should_automerge` devolve **`update`** p/ `behind`/`dirty`/`blocked` → o tick chama
+`update_pr_branch` (adapter: `PUT /pulls/{n}/update-branch` — merge da base na head). O GitHub
+resolve **só-behind** e **conflito trivial** sozinho; a CI re-roda e o tick seguinte mergeia quando
+`CLEAN`. **Conflito de CONTEÚDO real** (422) conta tentativa → escala após N. (Nível 2 — despachar o
+motor p/ resolver os marcadores `<<<<<<<` com review — fica p/ fatia futura.) Caso real: `#527`
+mergeou e deixou `#528` dirty.
+
 ## 5. Follow-ups (backlog)
 
 - **Egress deny-all + allowlist** (GitHub, OpenRouter, feeds) + `--cap-drop=ALL` + `--read-only`.
