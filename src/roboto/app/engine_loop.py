@@ -73,6 +73,23 @@ class TurnOutcome(StrEnum):
     FAILED = "failed"
 
 
+async def _fail_logged(
+    store: Store, run: Run, now: datetime, reason: str, *, session_id: int | None = None
+) -> None:
+    """INVARIANTE DE VISIBILIDADE: todo caminho de FALHA do turno grava o motivo como evento
+    ANTES de marcar FAILED. Sem isto o run morre MUDO (zero evento, attempt=0) — o operador vê só
+    "failed" sem porquê, e o stall do provedor fica indistinguível de um crash. Best-effort no log
+    (se o próprio Store falhar, ainda marcamos FAILED pra destravar o lock por issue)."""
+    try:
+        await store.append_session_event(
+            run.tenant, run.id, "message", now,
+            text=f"⚠️ {reason}", session_id=session_id, author="worker",
+        )
+    except Exception:  # noqa: BLE001 — log best-effort; o set_state abaixo é o que importa
+        pass
+    await store.set_state(run.id, RunState.FAILED, now)
+
+
 async def drive_turn(
     engine: CodingEngine,
     store: Store,
@@ -91,12 +108,20 @@ async def drive_turn(
     )
     started = await engine.start(spec)
     if isinstance(started, Err):
-        await store.set_state(run.id, RunState.FAILED, now)
+        await _fail_logged(store, run, now, f"motor não iniciou: {started.error.message}")
         return Err(started.error)
 
     session = await store.create_session(run.tenant, run.id, engine.engine, now)
     await store.set_native_session(session.id, started.value, now)
     await store.set_state(run.id, RunState.RUNNING, now)
+    # HEARTBEAT de início: marca que o turno começou de fato ANTES do 1º evento do motor. Sem isto,
+    # um motor que pendura logo de cara (ex.: stall do provedor) deixa o run RUNNING e MUDO até o
+    # watchdog (300s+); com o heartbeat, o feed mostra "iniciado" e o silêncio seguinte é legível.
+    await store.append_session_event(
+        run.tenant, run.id, "message", now,
+        text=f"🔄 motor iniciado (fase={run.agent}); aguardando atividade…",
+        session_id=session.id, author="worker",
+    )
 
     try:
         async for event in guarded_events(engine.events()):
@@ -142,11 +167,15 @@ async def drive_turn(
                 await store.set_state(run.id, RunState.VERIFYING, now)
                 return Ok(TurnOutcome.FINISHED)
             if event.kind is EngineEventKind.FAILED:
-                await store.set_state(run.id, RunState.FAILED, now)
-                return Err(Error("engine", event.text or "falha no motor"))
+                reason = event.text or "falha no motor"
+                await _fail_logged(
+                    store, run, now, f"motor falhou: {reason}", session_id=session.id
+                )
+                return Err(Error("engine", reason))
     except TimeoutError:
-        await store.set_state(run.id, RunState.FAILED, now)
-        return Err(Error("engine", "motor travado: watchdog de inatividade (subprocesso morto?)"))
+        reason = "motor travado: watchdog de inatividade (sem evento; subprocesso morto/pendurado?)"
+        await _fail_logged(store, run, now, reason, session_id=session.id)
+        return Err(Error("engine", reason))
     return Ok(TurnOutcome.COMPLETED)
 
 
