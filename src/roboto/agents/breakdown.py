@@ -9,6 +9,7 @@ gate ``app/deps.py:blocked_by`` (issue dependente fica em WAITING até a anterio
 
 from __future__ import annotations
 
+import dataclasses
 import re
 from collections.abc import Callable
 from dataclasses import dataclass
@@ -347,6 +348,59 @@ def strip_ceremony(breakdown: Breakdown) -> tuple[Breakdown, list[str]]:
         for old in kept
     ]
     return Breakdown(items=out), removed
+
+
+# par "Pesquisar X" + "Implementar X" (micro-decomposição): a pesquisa por-faceta NÃO merece issue
+# própria — é a fase 🔎 da própria impl. Casa pelo VERBO no início e compara o ASSUNTO (resto).
+_RESEARCH_TITLE = re.compile(
+    r"^\s*(?:pesquisar|investigar|levantar|estudar|explorar)\s+(.+)$", re.I
+)
+_IMPL_TITLE = re.compile(
+    r"^\s*(?:implementar|criar|adicionar|desenvolver|escrever|construir|aplicar|ligar)\s+(.+)$",
+    re.I,
+)
+
+
+def _subject(title: str) -> str:
+    """Assunto do item = título sem o verbo-de-ação inicial (p/ parear pesquisa×impl). Minúsculo."""
+    m = _RESEARCH_TITLE.match(title or "") or _IMPL_TITLE.match(title or "")
+    return (m.group(1) if m else (title or "")).strip().lower()
+
+
+def fold_research_pairs(breakdown: Breakdown) -> tuple[Breakdown, list[str]]:
+    """Dobra ``Pesquisar X`` na ``Implementar X`` de mesmo assunto (anti micro-decomposição, #372):
+    remove o item de pesquisa, joga seus pontos na impl (viram o bloco 🔎 via ``skeleton_body`` —
+    o refino pesquisa ANTES de implementar) e re-mapeia as dependências. Conservador: só dobra a
+    pesquisa que TEM uma impl do mesmo assunto; pesquisa/ADR transversal avulsa (sem impl-par) fica.
+    Devolve o breakdown dobrado + os títulos de pesquisa absorvidos."""
+    items = breakdown.items
+    impl_of: dict[str, int] = {}
+    for i, it in enumerate(items):
+        if _IMPL_TITLE.match(it.title or ""):
+            impl_of.setdefault(_subject(it.title), i)
+    fold = {
+        i: impl_of[_subject(it.title)]
+        for i, it in enumerate(items)
+        if _RESEARCH_TITLE.match(it.title or "")
+        and _subject(it.title) in impl_of
+        and impl_of[_subject(it.title)] != i
+    }
+    if not fold:
+        return breakdown, []
+    folded = [items[i].title for i in sorted(fold)]
+    extra: dict[int, list[str]] = {}
+    for research_i, impl_i in fold.items():
+        extra.setdefault(impl_i, []).extend(items[research_i].points or [])
+    kept = [i for i in range(len(items)) if i not in fold]
+    remap = {old: new for new, old in enumerate(kept)}
+    out = [
+        _with_parents(
+            dataclasses.replace(items[old], points=[*items[old].points, *extra.get(old, [])]),
+            [remap[p] for p in _explicit_parents(items[old], old) if p in remap],
+        )
+        for old in kept
+    ]
+    return Breakdown(items=out), folded
 
 
 # frentes PARALELIZÁVEIS: pesquisa/discovery/documentação de facetas independentes (não sequência
