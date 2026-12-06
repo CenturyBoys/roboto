@@ -1,0 +1,134 @@
+"""Auto-merge RESILIENTE (#370): decisão pura + laço que re-tenta e escala em vez de encalhar.
+
+Guarda contra a regressão do #515: PR aprovado + CI verde + CLEAN que NUNCA mergeava (one-shot que
+corria com a CI e desistia no 405). Aqui o laço mergeia quando CLEAN, re-tenta, e escala após N.
+"""
+
+from __future__ import annotations
+
+import dataclasses
+from datetime import UTC, datetime
+
+from roboto.app.automerge import process_automerge_tick, should_automerge
+from roboto.orchestrator.model import Error, PrState
+from roboto.orchestrator.store import InMemoryStore
+from roboto.result import Err, Ok, Result
+
+_T = datetime(2026, 12, 6, tzinfo=UTC)
+
+
+def _approved(tries: int = 0) -> PrState:
+    return PrState(last_seen_sha="abc", last_activity_at=_T, reviewed_sha="abc",
+                   approved=True, merge_tries=tries)
+
+
+# --- decisão pura ---
+
+
+def test_should_automerge_merge_quando_aprovado_e_clean() -> None:
+    assert should_automerge(_approved(), mergeable_state="clean", merged=False) == "merge"
+
+
+def test_should_automerge_wait_quando_nao_clean() -> None:
+    # o caso #515: aprovado mas CI ainda rodando (unstable) → espera, NÃO desiste
+    assert should_automerge(_approved(), mergeable_state="unstable", merged=False) == "wait"
+    assert should_automerge(_approved(), mergeable_state="unknown", merged=False) == "wait"
+
+
+def test_should_automerge_skip_quando_nao_aprovado_ou_mergeado() -> None:
+    assert should_automerge(None, mergeable_state="clean", merged=False) == "skip"
+    nao = dataclasses.replace(_approved(), approved=False)
+    assert should_automerge(nao, mergeable_state="clean", merged=False) == "skip"
+    assert should_automerge(_approved(), mergeable_state="clean", merged=True) == "skip"
+
+
+def test_should_automerge_escalate_apos_n_falhas() -> None:
+    assert should_automerge(_approved(tries=5), mergeable_state="clean", merged=False) == "escalate"
+
+
+# --- laço com fake github + InMemoryStore ---
+
+
+class _Gh:
+    def __init__(self, *, mstate: str, merged: bool = False, merge_ok: bool = True) -> None:
+        self._mstate = mstate
+        self._merged = merged
+        self._merge_ok = merge_ok
+        self.merged_calls: list[int] = []
+        self.comments: list[tuple[int, str]] = []
+
+    async def list_open_prs(self, repo: str) -> Result[list[tuple[int, str, str]], Error]:
+        return Ok([(515, "abc", "fleet")])
+
+    async def pr_merged(self, repo: str, number: int) -> Result[bool, Error]:
+        return Ok(self._merged)
+
+    async def pr_mergeable_state(self, repo: str, number: int) -> Result[str, Error]:
+        return Ok(self._mstate)
+
+    async def merge_pr(self, repo: str, number: int) -> Result[bool, Error]:
+        self.merged_calls.append(number)
+        return Ok(True) if self._merge_ok else Err(Error("github", "405 not mergeable"))
+
+    async def comment_pr(self, repo: str, number: int, body: str) -> Result[None, Error]:
+        self.comments.append((number, body))
+        return Ok(None)
+
+
+async def _seed(store: InMemoryStore, st: PrState) -> None:
+    await store.set_pr_state("acme", "o/r", 515, st)
+
+
+async def test_tick_mergeia_aprovado_clean() -> None:
+    store = InMemoryStore()
+    await _seed(store, _approved())
+    gh = _Gh(mstate="clean")
+    merged = await process_automerge_tick(gh, store, tenant="acme", repos=["o/r"], enabled=True)
+    assert merged == [515] and gh.merged_calls == [515]
+
+
+async def test_tick_espera_quando_ci_pendente_nao_merge() -> None:
+    # #515: aprovado mas unstable → NÃO mergeia, NÃO escala, NÃO perde o approved (re-tenta depois)
+    store = InMemoryStore()
+    await _seed(store, _approved())
+    gh = _Gh(mstate="unstable")
+    merged = await process_automerge_tick(gh, store, tenant="acme", repos=["o/r"], enabled=True)
+    assert merged == [] and gh.merged_calls == []
+    st = await store.get_pr_state("acme", "o/r", 515)
+    assert st is not None and st.approved is True  # segue aprovado → próximo tick tenta de novo
+
+
+async def test_tick_nao_toca_pr_nao_aprovado() -> None:
+    store = InMemoryStore()
+    await _seed(store, dataclasses.replace(_approved(), approved=False))
+    gh = _Gh(mstate="clean")
+    merged = await process_automerge_tick(gh, store, tenant="acme", repos=["o/r"], enabled=True)
+    assert merged == [] and gh.merged_calls == []
+
+
+async def test_tick_incrementa_tries_quando_merge_falha() -> None:
+    store = InMemoryStore()
+    await _seed(store, _approved())
+    gh = _Gh(mstate="clean", merge_ok=False)
+    await process_automerge_tick(gh, store, tenant="acme", repos=["o/r"], enabled=True)
+    st = await store.get_pr_state("acme", "o/r", 515)
+    assert st is not None and st.merge_tries == 1  # falhou → conta a tentativa
+
+
+async def test_tick_escala_apos_n_e_para() -> None:
+    store = InMemoryStore()
+    await _seed(store, _approved(tries=5))
+    gh = _Gh(mstate="clean")
+    await process_automerge_tick(gh, store, tenant="acme", repos=["o/r"], enabled=True)
+    assert gh.merged_calls == []  # não tenta mergear
+    assert len(gh.comments) == 1 and "manual" in gh.comments[0][1]  # comentou a escalada
+    st = await store.get_pr_state("acme", "o/r", 515)
+    assert st is not None and st.approved is False  # zerou → não re-escala todo tick
+
+
+async def test_tick_off_e_noop() -> None:
+    store = InMemoryStore()
+    await _seed(store, _approved())
+    gh = _Gh(mstate="clean")
+    merged = await process_automerge_tick(gh, store, tenant="acme", repos=["o/r"], enabled=False)
+    assert merged == [] and gh.merged_calls == []

@@ -777,8 +777,8 @@ class PostgresStore:
     async def get_pr_state(self, tenant: str, repo: str, pr_number: int) -> PrState | None:
         async with self._pool.acquire() as conn:
             row = await conn.fetchrow(
-                "SELECT last_seen_sha, last_activity_at, reviewed_sha FROM pr_review_state "
-                "WHERE tenant = $1 AND repo = $2 AND pr_number = $3",
+                "SELECT last_seen_sha, last_activity_at, reviewed_sha, approved, merge_tries "
+                "FROM pr_review_state WHERE tenant = $1 AND repo = $2 AND pr_number = $3",
                 tenant, repo, pr_number,
             )
         if row is None:
@@ -787,6 +787,8 @@ class PostgresStore:
             last_seen_sha=row["last_seen_sha"],
             last_activity_at=row["last_activity_at"],
             reviewed_sha=row["reviewed_sha"],
+            approved=row["approved"],
+            merge_tries=row["merge_tries"],
         )
 
     async def set_pr_state(
@@ -796,13 +798,16 @@ class PostgresStore:
             await conn.execute(
                 """
                 INSERT INTO pr_review_state
-                    (tenant, repo, pr_number, last_seen_sha, last_activity_at, reviewed_sha)
-                VALUES ($1, $2, $3, $4, $5, $6)
+                    (tenant, repo, pr_number, last_seen_sha, last_activity_at, reviewed_sha,
+                     approved, merge_tries)
+                VALUES ($1, $2, $3, $4, $5, $6, $7, $8)
                 ON CONFLICT (tenant, repo, pr_number) DO UPDATE SET
-                    last_seen_sha = $4, last_activity_at = $5, reviewed_sha = $6
+                    last_seen_sha = $4, last_activity_at = $5, reviewed_sha = $6,
+                    approved = $7, merge_tries = $8
                 """,
                 tenant, repo, pr_number,
                 state.last_seen_sha, state.last_activity_at, state.reviewed_sha,
+                state.approved, state.merge_tries,
             )
 
     async def get_app_config(self) -> dict[str, str]:

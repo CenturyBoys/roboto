@@ -993,6 +993,32 @@ class GithubAppClient:
             if owns:
                 await client.aclose()
 
+    async def pr_mergeable_state(self, repo: str, number: int) -> Result[str, Error]:
+        """`mergeable_state` do PR: ``clean`` (pronto — sem conflito E checks obrigatórios verdes),
+        ``unstable`` (check não-obrigatório pendente/falho), ``dirty`` (conflito), ``blocked``,
+        ``behind``, ``unknown`` (o GitHub ainda computa). O auto-merge resiliente (#370) só mergeia
+        em ``clean`` — assim NÃO corre com a CI (ao contrário do 405 do review one-shot)."""
+        owns = self._client is None
+        client = (
+            self._client if self._client is not None else httpx.AsyncClient(timeout=self._timeout)
+        )
+        try:
+            token = await self._installation_token(client)
+            resp = await client.get(
+                f"{self._api}/repos/{repo}/pulls/{number}",
+                headers={
+                    "Authorization": f"Bearer {token}",
+                    "Accept": "application/vnd.github+json",
+                },
+            )
+            resp.raise_for_status()
+            return Ok(str(resp.json().get("mergeable_state") or "unknown"))
+        except httpx.HTTPError as exc:
+            return Err(Error("github", f"pr_mergeable_state {repo} #{number}: {exc}"))
+        finally:
+            if owns:
+                await client.aclose()
+
     async def merge_pr(self, repo: str, number: int) -> Result[bool, Error]:
         """Mergeia o PR (PUT .../merge, SQUASH p/ histórico limpo). Usado SÓ pelo auto-merge
         (toggle ROBOTO_AUTO_MERGE), quando a review aprovou + CI verde. Co-autor já tirado no push.

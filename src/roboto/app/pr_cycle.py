@@ -9,6 +9,7 @@ no real). Aprovação NÃO mergeia — gate humano (D7).
 from __future__ import annotations
 
 import asyncio
+import dataclasses
 import logging
 import os
 import re
@@ -96,7 +97,7 @@ from roboto.github.app import IssueRef
 from roboto.llm.decide import Decider
 from roboto.llm.port import ModelGateway
 from roboto.orchestrator.core import backoff_until
-from roboto.orchestrator.model import Error, Run, RunState
+from roboto.orchestrator.model import Error, PrState, Run, RunState
 from roboto.orchestrator.store import Store
 from roboto.persona import anchor_line
 from roboto.result import Err, Ok, Result
@@ -1247,20 +1248,31 @@ async def run_pr_cycle(
                     "polimento (depois aceita o que sobrar; menor não bloqueia).",
                 )
             return ReviewVerdict(approved=False, issues=menores, summary=body[:200])
-        # AUTO-MERGE (toggle ROBOTO_AUTO_MERGE, default OFF — decisão do dono): aprovado (0
-        # bloqueador) + CI verde (o implement chegou até o review) → mergeia o PR (squash). Inverte
-        # a invariante D7 ("merge humano") SÓ quando ligado. Co-autor já tirado no push.
-        if aprovado and os.environ.get("ROBOTO_AUTO_MERGE", "0") in ("1", "true", "yes"):
-            merged = await github.merge_pr(run.repo, pr.number)
-            if store is not None and now is not None:
-                ok = isinstance(merged, Ok) and merged.value
-                txt = (
-                    "🤖 auto-merge: review aprovou + CI verde → PR MERGEADO (squash)."
-                    if ok
-                    else "⚠️ auto-merge falhou (mergeie manual): "
-                    + (merged.error.message if isinstance(merged, Err) else "recusado")
-                )
-                await store.append_session_event(run.tenant, run.id, "message", now, text=txt)
+        # AUTO-MERGE RESILIENTE (#370, toggle ROBOTO_AUTO_MERGE, default OFF — inverte o D7 só
+        # quando ligado): a review aprovou → MARCA o PR como `approved` no pr_state; o laço
+        # `process_automerge_tick` mergeia quando ficar `mergeable=CLEAN` e RE-TENTA. O merge inline
+        # antigo corria com a CI (405 → "mergeie manual" → encalhe mudo, #515) — morto aqui.
+        if (
+            aprovado and os.environ.get("ROBOTO_AUTO_MERGE", "0") in ("1", "true", "yes")
+            and store is not None and now is not None
+        ):
+            head = await github.get_pr_head(run.repo, pr.number)
+            sha = head.value if isinstance(head, Ok) else ""
+            prev = await store.get_pr_state(run.tenant, run.repo, pr.number)
+            base = prev or PrState(last_seen_sha=sha, last_activity_at=now, reviewed_sha=sha)
+            await store.set_pr_state(
+                run.tenant, run.repo, pr.number,
+                dataclasses.replace(
+                    base, approved=True,
+                    last_seen_sha=sha or base.last_seen_sha,
+                    reviewed_sha=sha or base.reviewed_sha,
+                ),
+            )
+            await store.append_session_event(
+                run.tenant, run.id, "message", now,
+                text="🤖 review aprovou → auto-merge quando o PR ficar CLEAN (CI verde). "
+                "Não mergeia mais cru no review — o laço re-tenta até concluir (fim do encalhe).",
+            )
         return ReviewVerdict(approved=aprovado, issues=issues, summary=body[:200])
 
     return await correction_cycle(implement=implement, review=review, max_attempts=max_attempts)

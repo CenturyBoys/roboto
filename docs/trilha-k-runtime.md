@@ -107,6 +107,29 @@ Determinístico e idempotente; `active` = `{queued, running, verifying, waiting}
 `done/failed/abandoned` ou ausente — é órfão). Follow-up: dar worktree isolado ao `correct` (hoje usa
 o clone compartilhado).
 
+## 4e. Auto-merge resiliente — fecha o laço, nunca encalha mudo (#370)
+
+Com `ROBOTO_AUTO_MERGE=1` (inverte o D7 "merge humano" só quando ligado), o fleet mergeia o PR que
+aprovou. O jeito antigo era **one-shot inline no review** e **corria com a CI**: disparava o merge
+assumindo "CI verde porque o impl chegou ao review", mas o check externo obrigatório (ex.: `verify`,
+10min) ainda rodava → `PUT /merge` dava **405**, ele desistia com "mergeie manual", e como o poll só
+re-dispara em CI-vermelha/commit-novo, um PR **aprovado+verde+limpo encalhava mudo** (issue travada
+em `in-review`, épico parado). Caso real: `arenavalendo/main#515`.
+
+Agora o merge é **idempotente e persistente**:
+
+| Peça | O que faz | Onde |
+|---|---|---|
+| review marca aprovação | aprovou → grava `approved=True` no `pr_state` (migration `0015`), não mergeia inline | `app/pr_cycle` |
+| `should_automerge` | DECISÃO pura: `merge`/`wait` (não-CLEAN)/`escalate` (N falhas)/`skip` | `app/automerge` |
+| `process_automerge_tick` | por PR aprovado: confere `mergeable=CLEAN` **de verdade** → mergeia; re-tenta; conta falhas | `app/automerge` |
+| laço periódico (90s) | roda o tick quando `ROBOTO_AUTO_MERGE` ligado | `runtime` |
+
+Checa `mergeable_state == "clean"` (não assume CI) → **não corre com a CI**. Após `_MAX_TRIES` (5)
+falhas de merge, **ESCALA ALTO** (comenta no PR + loga + zera `approved`) em vez de insistir mudo.
+Mesmo princípio das outras trilhas: *o harness fecha o laço no último degrau e nunca falha em
+silêncio.*
+
 ## 5. Follow-ups (backlog)
 
 - **Egress deny-all + allowlist** (GitHub, OpenRouter, feeds) + `--cap-drop=ALL` + `--read-only`.
