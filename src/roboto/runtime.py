@@ -238,6 +238,11 @@ async def _run_daemon(config: Config, store: Store) -> None:
     # RESPONDE — pega "libs faltando / binário ausente" ANTES do motor tentar reproduzir UI e
     # estourar no meio do run. Só com browser ligado. Em thread (launch bloqueante), best-effort.
     _browser_ok = await asyncio.to_thread(_probe_chromium) if config.browser else None
+    # motor configurado precisa do SEU binário no PATH (claude_code→claude, etc.). Ausente = daemon
+    # reivindicaria runs que nunca rodam → falha MUDA. Preflight detecta e os loops são GATEADOS.
+    _ENG_BIN = {"claude_code": "claude", "codex": "codex", "aider": "aider"}
+    _engine_bin = _ENG_BIN.get(config.engine, "")
+    _engine_cli_ok = (shutil.which(_engine_bin) is not None) if _engine_bin else None
     _pf = preflight_check(
         env=os.environ,
         required_keys=("OPENROUTER_API_KEY",),
@@ -245,11 +250,19 @@ async def _run_daemon(config: Config, store: Store) -> None:
         min_disk_mb=500,
         disk_free_mb=_free_mb,
         browser_ok=_browser_ok,
+        engine_name=config.engine,
+        engine_cli_ok=_engine_cli_ok,
     )
     for _c in _pf.checks:
         print(f"[preflight] {'✓' if _c.ok else '✗'} {_c.name}: {_c.detail}")
     if not _pf.ok:
         print(f"[preflight] ⚠️ {len(_pf.failures)} pré-condição(ões) falhou(ram) — pode flailar.")
+    if _engine_cli_ok is False:
+        print(
+            f"[preflight] ⛔ motor '{config.engine}' sem o CLI '{_engine_bin}': os laços que "
+            "REIVINDICAM runs (impl/refine/scope/correct/revert/driver) NÃO vão subir — o cockpit "
+            "sobe pra você ver o erro. Buildе a imagem com WITH_ENGINE=1."
+        )
 
     import uvicorn  # import tardio: só o daemon precisa
 
@@ -644,18 +657,21 @@ async def _run_daemon(config: Config, store: Store) -> None:
             if acoes:
                 logger.info("epic-closing: %s", acoes)
 
-        tasks.append(run_periodic(_run_impl, 5.0, stop))
-        tasks.append(run_periodic(_run_scope, 5.0, stop))
-        tasks.append(run_periodic(_run_refine, 5.0, stop))
-        tasks.append(run_periodic(_run_correct, 5.0, stop))
-        tasks.append(run_periodic(_run_revert, 5.0, stop))
+        # loops que REIVINDICAM e dirigem o motor: só sobem se o CLI do motor existe. Sem isso o
+        # daemon pegava runs que estouravam ImportError mudo, presos em RUNNING pra sempre (#363).
+        if _engine_cli_ok is not False:
+            tasks.append(run_periodic(_run_impl, 5.0, stop))
+            tasks.append(run_periodic(_run_scope, 5.0, stop))
+            tasks.append(run_periodic(_run_refine, 5.0, stop))
+            tasks.append(run_periodic(_run_correct, 5.0, stop))
+            tasks.append(run_periodic(_run_revert, 5.0, stop))
+            tasks.append(run_periodic(_run_driver, 60.0, stop))  # auto-advance do épico
         tasks.append(run_periodic(_run_pr_poll, 60.0, stop))
         tasks.append(run_periodic(_run_comments, 30.0, stop))
         tasks.append(run_periodic(_run_labels, 20.0, stop))
         tasks.append(run_periodic(_close_merged, 15.0, stop))
         tasks.append(run_periodic(_run_graph_doctor, 90.0, stop))  # cura stale blocks (grafo)
         tasks.append(run_periodic(_run_epic_closing, 300.0, stop))  # parecer de fechamento de épico
-        tasks.append(run_periodic(_run_driver, 60.0, stop))  # auto-advance do épico (free/normal)
         tasks.append(run_periodic(_run_budget_guard, 120.0, stop))  # kill-switch budget (anti-burn)
         tasks.append(run_periodic(_run_token_sync, 90.0, stop))  # auto-refresh token assinatura (O)
         tasks.append(run_periodic(_run_stall_watchdog, 60.0, stop))  # mata run zumbi + grava motivo

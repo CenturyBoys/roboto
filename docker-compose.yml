@@ -23,11 +23,12 @@ services:
   app:
     build:
       context: .
-      # motor de código local (impl): Node + CLI Claude Code + claude-agent-sdk + aider. Default 0
-      # (imagem enxuta); rode o impl localmente com `WITH_ENGINE=1 docker compose up -d --build`.
-      # Evita um `up --build` sem flag rebuildar a imagem SEM o motor por cima da que o tinha.
+      # motor de código (Node + CLI Claude Code + claude-agent-sdk + aider). Default 1: a imagem é
+      # COMPLETA — daemon com `engine` configurado mas sem o CLI reivindica runs que nunca rodam
+      # (falha muda). Só use WITH_ENGINE=0 (`WITH_ENGINE=0 docker compose up --build`) pra um cockpit
+      # deliberadamente sem motor; aí o preflight avisa e os laços de reivindicação não sobem.
       args:
-        WITH_ENGINE: ${WITH_ENGINE:-0}
+        WITH_ENGINE: ${WITH_ENGINE:-1}
     command: ["python", "-m", "roboto"]   # daemon: ASGI (cockpit + webhook) + laços
     depends_on:
       db:

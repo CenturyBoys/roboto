@@ -44,9 +44,14 @@ def check(
     min_disk_mb: int = 0,
     disk_free_mb: int | None = None,
     browser_ok: bool | None = None,
+    engine_name: str = "",
+    engine_cli_ok: bool | None = None,
 ) -> PreflightResult:
     """Avalia as pré-condições. `disk_free_mb=None` pula o check de disco (não medido). `browser_ok`
-    = resultado do probe do chromium medido pelo chamador (`None` = browser desligado, pula)."""
+    = probe do chromium (`None` = browser off, pula). `engine_cli_ok` = o binário do motor
+    configurado está no PATH? (`None` = sem motor, pula). Motor configurado SEM binário é erro FATAL
+    de config: o daemon reivindicaria runs que nunca rodam (falha muda) — por isso vira falha de
+    preflight, não aviso solto."""
     checks: list[PreflightCheck] = []
     for k in required_keys:
         present = bool(env.get(k))
@@ -64,6 +69,15 @@ def check(
             PreflightCheck(
                 "browser (chromium)", browser_ok,
                 "sobe headless ok" if browser_ok else "chromium NÃO sobe — browser tests degradam",
+            )
+        )
+    if engine_cli_ok is not None:
+        checks.append(
+            PreflightCheck(
+                f"motor ({engine_name})", engine_cli_ok,
+                "CLI presente" if engine_cli_ok
+                else f"CLI do motor '{engine_name}' AUSENTE — imagem sem WITH_ENGINE=1? "
+                     "runs NÃO rodam",
             )
         )
     return PreflightResult(checks=checks)

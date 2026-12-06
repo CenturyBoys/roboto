@@ -176,6 +176,13 @@ async def drive_turn(
         reason = "motor travado: watchdog de inatividade (sem evento; subprocesso morto/pendurado?)"
         await _fail_logged(store, run, now, reason, session_id=session.id)
         return Err(Error("engine", reason))
+    except Exception as exc:  # noqa: BLE001 — INVARIANTE: NENHUMA exceção deixa o run mudo/RUNNING.
+        # Ex. real: imagem sem o motor → `events()` faz ImportError do claude_agent_sdk e, sem este
+        # catch, a exceção escapava e o run ficava RUNNING pra sempre, sem motivo. Agora: FAILED +
+        # motivo no feed, destravando o lock por issue.
+        reason = f"erro inesperado no motor: {type(exc).__name__}: {exc}"
+        await _fail_logged(store, run, now, reason, session_id=session.id)
+        return Err(Error("engine", reason))
     return Ok(TurnOutcome.COMPLETED)
 
 

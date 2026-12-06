@@ -2,10 +2,12 @@
 
 from __future__ import annotations
 
+import pytest
+
 from roboto.engines.claude_code import ClaudeCodeEngine
 from roboto.engines.port import RunSpec
 from roboto.orchestrator.model import Engine
-from roboto.result import Ok
+from roboto.result import Err, Ok
 
 
 def _spec(resume: str | None = None) -> RunSpec:
@@ -14,11 +16,17 @@ def _spec(resume: str | None = None) -> RunSpec:
     )
 
 
+def _cli_presente(monkeypatch: pytest.MonkeyPatch) -> None:
+    # finge que o CLI `claude` está no PATH (o CI não o instala) p/ testar a lógica de session
+    monkeypatch.setattr("shutil.which", lambda _name: "/usr/local/bin/claude")
+
+
 def test_engine_identity() -> None:
     assert ClaudeCodeEngine().engine is Engine.CLAUDE_CODE
 
 
-async def test_start_returns_resume_id_without_sdk() -> None:
+async def test_start_returns_resume_id_without_sdk(monkeypatch: pytest.MonkeyPatch) -> None:
+    _cli_presente(monkeypatch)
     engine = ClaudeCodeEngine()
     started = await engine.start(_spec(resume="sess-1"))
     assert isinstance(started, Ok)
@@ -26,11 +34,20 @@ async def test_start_returns_resume_id_without_sdk() -> None:
     assert engine.session_id == "sess-1"
 
 
-async def test_start_fresh_has_empty_session() -> None:
+async def test_start_fresh_has_empty_session(monkeypatch: pytest.MonkeyPatch) -> None:
+    _cli_presente(monkeypatch)
     engine = ClaudeCodeEngine()
     started = await engine.start(_spec())
     assert isinstance(started, Ok)
     assert started.value == ""
+
+
+async def test_start_fail_fast_sem_cli(monkeypatch: pytest.MonkeyPatch) -> None:
+    # camada 3 (gate #363): CLI ausente → Err com motivo claro, NÃO Ok cego que estoura mudo depois
+    monkeypatch.setattr("shutil.which", lambda _name: None)
+    started = await ClaudeCodeEngine().start(_spec())
+    assert isinstance(started, Err)
+    assert "indisponível" in started.error.message and "claude" in started.error.message
 
 
 async def test_respond_and_interrupt_are_ok() -> None:
@@ -63,8 +80,6 @@ def test_accepts_max_buffer_size() -> None:
 # --- resume-on-max_turns (#232) -----------------------------------------------------------------
 import sys  # noqa: E402
 import types  # noqa: E402
-
-import pytest  # noqa: E402
 
 from roboto.engines.claude_code import (  # noqa: E402
     _bash_timeout_env,
@@ -156,6 +171,7 @@ async def test_resume_on_max_turns_continues(monkeypatch: pytest.MonkeyPatch) ->
     seg2 = [ResultMessage("s1", "success", "", {"input_tokens": 50, "output_tokens": 5})]
     fake = _fake_sdk([seg1, seg2])
     monkeypatch.setitem(sys.modules, "claude_agent_sdk", fake)
+    _cli_presente(monkeypatch)  # start() exige o CLI; o CI não o tem (host local tinha → falso-OK)
     eng = ClaudeCodeEngine(max_turns=80, max_resumes=1)
     await eng.start(_spec())
     kinds = [e.kind async for e in eng.events()]
@@ -169,6 +185,7 @@ async def test_max_turns_without_resume_fails(monkeypatch: pytest.MonkeyPatch) -
     seg = [ResultMessage("s1", "error_max_turns", "Reached maximum number of turns (80)")]
     fake = _fake_sdk([seg])
     monkeypatch.setitem(sys.modules, "claude_agent_sdk", fake)
+    _cli_presente(monkeypatch)
     eng = ClaudeCodeEngine(max_turns=80, max_resumes=0)
     await eng.start(_spec())
     kinds = [e.kind async for e in eng.events()]
@@ -186,6 +203,7 @@ async def test_tokens_expostos_mesmo_na_falha(monkeypatch: pytest.MonkeyPatch) -
     ]
     fake = _fake_sdk([seg])
     monkeypatch.setitem(sys.modules, "claude_agent_sdk", fake)
+    _cli_presente(monkeypatch)
     eng = ClaudeCodeEngine(max_resumes=0)
     await eng.start(_spec())
     assert eng.tokens_in == 0 and eng.tokens_out == 0  # antes de rodar: zerado
