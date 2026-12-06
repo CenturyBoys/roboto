@@ -75,6 +75,22 @@ class SubprocessGit:
         await self._git_checked("fetch", "origin", name)
         await self._git_checked("checkout", "-B", name, f"origin/{name}")
 
+    async def merge_base_into_head(self, base: str) -> list[str]:
+        """Faz `git merge origin/{base}` na branch ATUAL (resolver fila/conflito, #376). Devolve os
+        arquivos em CONFLITO (vazio = merge limpo). Não levanta: o chamador decide (resolver/abort).
+        Pré-condição: estar NA branch do PR (checkout_remote antes)."""
+        await self._git_checked("fetch", "origin", base)
+        rc = await self._git("merge", "--no-edit", "--no-ff", f"origin/{base}")
+        if rc == 0:
+            return []  # merge limpo (ex.: só-behind)
+        out = await self._git_out("diff", "--name-only", "--diff-filter=U")
+        return [ln.strip() for ln in out.splitlines() if ln.strip()]
+
+    async def merge_abort(self) -> None:
+        """Aborta um merge em curso (volta ao estado pré-merge). Best-effort — usar quando a
+        resolução falha (marcador restante), p/ não deixar a árvore num merge pela metade."""
+        await self._git("merge", "--abort")
+
     async def commit_all(self, message: str) -> None:
         await self._git_checked("add", "-A")  # add falho não pode ser engolido
         # "nada staged" (diff --cached --quiet == 0) é o ÚNICO caso tolerado — aí não há o que

@@ -135,9 +135,25 @@ silêncio.*
 `should_automerge` devolve **`update`** p/ `behind`/`dirty`/`blocked` → o tick chama
 `update_pr_branch` (adapter: `PUT /pulls/{n}/update-branch` — merge da base na head). O GitHub
 resolve **só-behind** e **conflito trivial** sozinho; a CI re-roda e o tick seguinte mergeia quando
-`CLEAN`. **Conflito de CONTEÚDO real** (422) conta tentativa → escala após N. (Nível 2 — despachar o
-motor p/ resolver os marcadores `<<<<<<<` com review — fica p/ fatia futura.) Caso real: `#527`
-mergeou e deixou `#528` dirty.
+`CLEAN`. **Conflito de CONTEÚDO real** (422) → aciona o Nível 2 (abaixo). Caso real: `#527` mergeou
+e deixou `#528` dirty.
+
+**Conflito de conteúdo — o motor resolve, com review (#376, Nível 2):** quando o `update-branch`
+recusa por conflito real (mesmas linhas, ou colisão semântica como o nº de ADR do `#530`), o tick
+chama `on_conflict` → enfileira um run `agent="conflict"`. O `process_conflict_tick`
+(`app/conflict_resolve`) faz checkout da branch, `git merge origin/base`, dá os arquivos em conflito
+ao **motor** (prompt `CONFLICT_SYSTEM`) e empurra. **Dois invariantes duros** (merge errado > PR
+parado):
+
+1. **Nunca empurra com marcador restante** — `has_conflict_markers` relê do disco; sobrou →
+   `merge --abort` + **escala** (comenta no PR + FAILED). Não força-push um `<<<<<<<`.
+2. **Resolução de máquina SEMPRE passa por review** — o tick **zera `approved`** no `pr_state` → o
+   ciclo normal (review≠autor + CI) valida antes de qualquer merge. Nunca auto-mergeia o que a
+   máquina resolveu.
+
+A decisão/guards (`resolve_conflict`, `has_conflict_markers`) são puros e testados; o motor
+(`drive_turn`) só edita o conteúdo, atrás do Protocol `ConflictResolver`. Laço só sobe com
+`ROBOTO_AUTO_MERGE=1` **e** motor presente. Conservador: só dispara quando o Nível 1 já recusou.
 
 ## 5. Follow-ups (backlog)
 

@@ -36,7 +36,7 @@ from roboto.engines.port import CodingEngine
 from roboto.engines.stub import StubEngine
 from roboto.llm.decide import Decider
 from roboto.orchestrator.core import publish_outbox, sweep
-from roboto.orchestrator.model import Run, RunState
+from roboto.orchestrator.model import GithubEvent, Run, RunState
 from roboto.orchestrator.pg_store import PostgresStore
 from roboto.orchestrator.store import Store
 from roboto.result import Err, Ok
@@ -512,15 +512,33 @@ async def _run_daemon(config: Config, store: Store) -> None:
             )
 
         from roboto.app.automerge import process_automerge_tick
+        from roboto.app.conflict_resolve import process_conflict_tick
 
         _auto_merge_on = os.environ.get("ROBOTO_AUTO_MERGE", "0") in ("1", "true", "yes")
 
+        async def _enqueue_conflict(repo: str, number: int) -> None:
+            # Nível 2 (#376): conflito de conteúdo → enfileira o motor p/ resolver (idempotente por
+            # PR+dia; o conflito persiste até resolver, então não precisa de sha).
+            ev = GithubEvent(
+                tenant=config.tenant, repo=repo, issue_id=str(number), agent="conflict",
+                idempotency_key=f"conflict:{repo}:{number}:{_now().date().isoformat()}",
+            )
+            await store.insert_run_if_absent(ev, _now())
+
         async def _run_automerge() -> None:
             # auto-merge RESILIENTE (#370): mergeia PR aprovado quando ficar CLEAN, re-tenta e
-            # escala após N — fecha o laço no último degrau (o review one-shot encalhava no 405).
+            # escala após N. Conflito de conteúdo → enfileira o motor (Nível 2, #376).
             await process_automerge_tick(
                 adapters.github, store, tenant=config.tenant, repos=poll_repos,
-                enabled=_auto_merge_on,
+                enabled=_auto_merge_on, on_conflict=_enqueue_conflict,
+            )
+
+        async def _run_conflict() -> None:
+            # Nível 2 (#376): o motor resolve o conflito de conteúdo na branch do PR; vai pro review
+            # (nunca auto-merge cego). Usa o motor de IMPL (edita código).
+            await process_conflict_tick(
+                adapters.github, store, impl_engine, tenant=config.tenant, workdir_root="/work",
+                chat_id=config.chat_id, base=config.base_branch, repo_bases=config.repo_bases,
             )
 
         # projeção do estado da issue -> label `estado:*` no GitHub (#161). Estado canônico = run
@@ -698,6 +716,8 @@ async def _run_daemon(config: Config, store: Store) -> None:
         tasks.append(run_periodic(_run_pr_poll, 60.0, stop))
         if _auto_merge_on:
             tasks.append(run_periodic(_run_automerge, 90.0, stop))  # merge resiliente (#370)
+            if _engine_cli_ok is not False:  # resolver conflito precisa do motor
+                tasks.append(run_periodic(_run_conflict, 30.0, stop))  # motor resolve conflito
         tasks.append(run_periodic(_run_comments, 30.0, stop))
         tasks.append(run_periodic(_run_labels, 20.0, stop))
         tasks.append(run_periodic(_close_merged, 15.0, stop))

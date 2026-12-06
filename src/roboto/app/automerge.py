@@ -15,6 +15,7 @@ from __future__ import annotations
 
 import dataclasses
 import logging
+from collections.abc import Awaitable, Callable
 from typing import Protocol
 
 from roboto.orchestrator.model import Error, PrState
@@ -22,6 +23,9 @@ from roboto.orchestrator.store import Store
 from roboto.result import Err, Ok, Result
 
 _log = logging.getLogger(__name__)
+
+# hook do Nível 2 (#376): (repo, pr_number) → enfileira o run do motor p/ resolver o conflito
+ConflictHook = Callable[[str, int], Awaitable[None]]
 _MAX_TRIES = 5  # tentativas de merge antes de escalar p/ humano (CI pendente conta como "wait")
 
 
@@ -63,10 +67,12 @@ class AutoMergeOps(Protocol):
 async def process_automerge_tick(
     github: AutoMergeOps, store: Store, *, tenant: str, repos: list[str],
     enabled: bool, max_tries: int = _MAX_TRIES,
+    on_conflict: ConflictHook | None = None,
 ) -> list[int]:
     """Laço periódico: por repo, p/ cada PR aberto APROVADO pelo fleet, mergeia quando `CLEAN`
     (re-tenta a cada tick); após N falhas, escala (comenta + loga) e para de insistir. Off = no-op.
-    Devolve os números dos PRs mergeados neste tick."""
+    `on_conflict`: chamado quando o `update-branch` recusa por conflito de CONTEÚDO (#376 Nível 2 —
+    enfileira o motor p/ resolver); None = só conta a tentativa (Nível 1). Devolve os mergeados."""
     if not enabled:
         return []
     merged_now: list[int] = []
@@ -108,6 +114,15 @@ async def process_automerge_tick(
                 upd = await github.update_pr_branch(repo, number)
                 if isinstance(upd, Ok) and upd.value == "updated":
                     _log.info("auto-merge: #%s (%s) branch atualizada (fila)", number, repo)
+                elif isinstance(upd, Ok) and upd.value == "conflict" and on_conflict is not None:
+                    # Nível 2 (#376): conflito de CONTEÚDO → enfileira o motor p/ resolver (com
+                    # review). Conta a tentativa (escala após N se o motor também não der conta).
+                    await on_conflict(repo, number)
+                    await store.set_pr_state(
+                        tenant, repo, number,
+                        dataclasses.replace(st, merge_tries=st.merge_tries + 1),
+                    )
+                    _log.info("auto-merge: #%s conflito → motor vai resolver (Nível 2)", number)
                 else:
                     reason = (
                         "conflito de conteúdo" if isinstance(upd, Ok) and upd.value == "conflict"
