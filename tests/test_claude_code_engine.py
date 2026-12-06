@@ -171,6 +171,7 @@ async def test_resume_on_max_turns_continues(monkeypatch: pytest.MonkeyPatch) ->
     seg2 = [ResultMessage("s1", "success", "", {"input_tokens": 50, "output_tokens": 5})]
     fake = _fake_sdk([seg1, seg2])
     monkeypatch.setitem(sys.modules, "claude_agent_sdk", fake)
+    _cli_presente(monkeypatch)  # start() exige o CLI; o CI não o tem (host local tinha → falso-OK)
     eng = ClaudeCodeEngine(max_turns=80, max_resumes=1)
     await eng.start(_spec())
     kinds = [e.kind async for e in eng.events()]
@@ -184,6 +185,7 @@ async def test_max_turns_without_resume_fails(monkeypatch: pytest.MonkeyPatch) -
     seg = [ResultMessage("s1", "error_max_turns", "Reached maximum number of turns (80)")]
     fake = _fake_sdk([seg])
     monkeypatch.setitem(sys.modules, "claude_agent_sdk", fake)
+    _cli_presente(monkeypatch)
     eng = ClaudeCodeEngine(max_turns=80, max_resumes=0)
     await eng.start(_spec())
     kinds = [e.kind async for e in eng.events()]
@@ -201,6 +203,7 @@ async def test_tokens_expostos_mesmo_na_falha(monkeypatch: pytest.MonkeyPatch) -
     ]
     fake = _fake_sdk([seg])
     monkeypatch.setitem(sys.modules, "claude_agent_sdk", fake)
+    _cli_presente(monkeypatch)
     eng = ClaudeCodeEngine(max_resumes=0)
     await eng.start(_spec())
     assert eng.tokens_in == 0 and eng.tokens_out == 0  # antes de rodar: zerado
