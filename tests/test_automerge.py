@@ -162,6 +162,24 @@ async def test_tick_conflito_real_conta_tentativa() -> None:
     assert st is not None and st.merge_tries == 1 and gh.merged_calls == []
 
 
+async def test_tick_conflito_chama_on_conflict_nivel2() -> None:
+    # #376: update-branch deu conflito E há hook (Nível 2) → enfileira o motor (on_conflict) + conta
+    store = InMemoryStore()
+    await _seed(store, _approved())
+    gh = _Gh(mstate="dirty", update="conflict")
+    enfileirados: list[tuple[str, int]] = []
+
+    async def _hook(repo: str, number: int) -> None:
+        enfileirados.append((repo, number))
+
+    await process_automerge_tick(
+        gh, store, tenant="acme", repos=["o/r"], enabled=True, on_conflict=_hook
+    )
+    assert enfileirados == [("o/r", 515)]
+    st = await store.get_pr_state("acme", "o/r", 515)
+    assert st is not None and st.merge_tries == 1  # conta a tentativa (escala após N se persistir)
+
+
 async def test_tick_off_e_noop() -> None:
     store = InMemoryStore()
     await _seed(store, _approved())
