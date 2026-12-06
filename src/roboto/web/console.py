@@ -28,6 +28,7 @@ from roboto.agents.breakdown import (
     Breakdown,
     SubIssueSkeleton,
     breakdown_verdict,
+    fold_research_pairs,
     is_decomposable,
     is_epic,
     normalize_dependencies,
@@ -948,12 +949,15 @@ def console_routes(
             return JSONResponse({"error": step.error.message}, status_code=502)
         s = step.value
         if s.breakdown is not None:
-            # T2 tira cerimônia (DoD do épico) ANTES; T3 então desfaz a cadeia espúria → fan-in. A
-            # ordem importa: cerimônia no fim ("fechar a issue") confundiria o agregador do fan-in.
+            # pipeline: T2 tira cerimônia → #372 dobra "Pesquisar X" na "Implementar X" (🔎) → T3
+            # desfaz cadeia espúria (fan-in). A ordem importa (cerimônia no fim confunde o fan-in).
             stripped, removed = strip_ceremony(s.breakdown)
-            bd = normalize_dependencies(stripped)
-            did_normalize = bd is not stripped
+            folded_bd, folded = fold_research_pairs(stripped)
+            bd = normalize_dependencies(folded_bd)
+            did_normalize = bd is not folded_bd
             warnings = review_breakdown(title, body, bd)
+            if folded:
+                warnings = [f"pesquisa dobrada na impl (🔎): {', '.join(folded)}", *warnings]
             verdict = breakdown_verdict(
                 atom=atom, items_left=len(bd.items), removed_ceremony=removed,
                 normalized=did_normalize, warnings=warnings,

@@ -7,6 +7,7 @@ from roboto.agents.breakdown import (
     DecomposeVerdict,
     SubIssueSkeleton,
     breakdown_verdict,
+    fold_research_pairs,
     is_architectural,
     is_decomposable,
     is_epic,
@@ -307,6 +308,45 @@ def test_normalize_colapsa_cadeia_de_pesquisa_em_fanin() -> None:
     norm = normalize_dependencies(bd)
     assert [it.depends_on_indices for it in norm.items[:4]] == [(), (), (), ()]  # frentes soltas
     assert norm.items[4].depends_on_indices == (0, 1, 2, 3)  # agregador depende de TODAS
+
+
+def test_fold_research_pairs_dobra_pesquisar_na_implementar() -> None:
+    # micro-decomposição (#372): "Pesquisar X" + "Implementar X" → a pesquisa some, seus pontos vão
+    # pra impl (viram 🔎), e a dep da impl na pesquisa cai (vira independente).
+    bd = parse_breakdown(
+        "ITEM: Pesquisar detecção de versão\n- decidir onupdatefound vs polling\n"
+        "ITEM: Implementar detecção de versão\n- sw.js\nDEPENDE: #1\n"
+    )
+    folded, titles = fold_research_pairs(bd)
+    assert [it.title for it in folded.items] == ["Implementar detecção de versão"]
+    assert titles == ["Pesquisar detecção de versão"]
+    # ponto da pesquisa foi dobrado na impl + a impl ficou independente (não depende de item sumido)
+    assert "decidir onupdatefound vs polling" in folded.items[0].points
+    assert folded.items[0].depends_on_index is None and not folded.items[0].depends_on_indices
+
+
+def test_fold_research_pairs_shape_do_80() -> None:
+    # 4 pares pesquisa+impl + doc + teste → 4 impl + doc + teste (sai de 10 p/ 6)
+    raw = ""
+    for x in ("detecção", "version-gating", "cache", "observabilidade"):
+        raw += f"ITEM: Pesquisar {x}\n- estudar\n"
+        raw += f"ITEM: Implementar {x}\n- codar\nDEPENDE: da anterior\n"
+    raw += "ITEM: Documentar fluxo (ADR)\n- adr\nITEM: Testar fluxo\n- e2e\n"
+    folded, titles = fold_research_pairs(parse_breakdown(raw))
+    sobrou = [it.title for it in folded.items]
+    assert len(sobrou) == 6
+    assert not any(t.startswith("Pesquisar") for t in sobrou)  # nenhuma pesquisa sobrou
+    assert len(titles) == 4
+
+
+def test_fold_research_pairs_preserva_pesquisa_sem_impl_par() -> None:
+    # discovery/ADR TRANSVERSAL avulso (sem "Implementar <mesmo assunto>") NÃO é dobrado
+    bd = parse_breakdown(
+        "ITEM: Pesquisar precedente de contrato\n- levantar\nITEM: Implementar cupom\n- x\n"
+    )
+    folded, titles = fold_research_pairs(bd)
+    assert titles == []  # assuntos diferentes → nada a dobrar
+    assert len(folded.items) == 2
 
 
 def test_normalize_nao_toca_cadeia_de_implementacao() -> None:

@@ -155,7 +155,26 @@ perguntas em issues", "fechar a issue"). O motor nunca perguntava *se* devia que
 
 Pipeline no `propose`: `parse → normalize_dependencies (fan-in) → strip_ceremony → review → verdict`.
 
+**Incremento 9 — anti micro-decomposição: dobrar "Pesquisar X" na "Implementar X" (#372):**
+
+Dogfood do épico `arenavalendo/main#80` (ciclo de vida do PWA) expôs que o breakdown gerava um par
+**"Pesquisar X" + "Implementar X" por FACETA** (4 pares + doc + teste = 10 issues). As pesquisas eram
+spikes legítimos, mas **micro demais**: cada "Pesquisar X" virava issue própria com ciclo inteiro
+(refino→impl→review→merge) só p/ entregar um doc. A pesquisa por-faceta é a **fase 🔎 da própria
+impl**, não uma issue. O gate do inc. 8 não pegava (a cadeia impl→pesquisa é *real*, então o fan-in
+não dispara). Correção (régua do dono: dobrar na impl, sem issue de pesquisa):
+
+- **`fold_research_pairs(breakdown)`** (determinístico): "Pesquisar X" com "Implementar X" de mesmo
+  assunto → **remove o item de pesquisa**, injeta seus pontos na impl (viram o bloco 🔎 via
+  `skeleton_body`) e re-mapeia as deps (a impl deixa de depender do item sumido). Conservador: só
+  dobra quando HÁ uma impl do mesmo assunto; discovery/ADR transversal avulso fica.
+- **Prompt `BREAKDOWN_SYSTEM`**: "não crie 'Pesquisar X' separado quando há 'Implementar X' — a
+  pesquisa é o 🔎 do item; só 1 discovery/ADR transversal por épico, nunca por faceta."
+- **Pipeline do propose:** `strip_ceremony → fold_research_pairs → normalize_dependencies → review`.
+
+No shape do #80: **10 → 6** (as 4 pesquisas dobram nas 4 impls; sobram impl-por-faceta + ADR + teste).
+
 ## Próximo
 
-9. Dogfood: destrinchar um épico real (ex.: #73 do arenavalendo) pela UI, revisar os avisos de
-   cobertura e materializar; exibir o **veredito** do gate no `BreakdownPanel`.
+10. Dogfood: destrinchar um épico real pela UI, revisar os avisos de cobertura e materializar;
+    exibir o **veredito** do gate no `BreakdownPanel`.
