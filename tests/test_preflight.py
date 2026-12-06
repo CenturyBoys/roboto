@@ -26,6 +26,34 @@ def test_missing_env_fails(tmp_path: Path) -> None:
     assert any(c.name == "env:OPENROUTER_API_KEY" and not c.ok for c in r.failures)
 
 
+def test_motor_sem_cli_falha(tmp_path: Path) -> None:
+    # motor configurado SEM binário no PATH = falha FATAL de preflight (daemon reivindicaria runs
+    # mudos). É o caso da imagem enxuta com engine=claude_code.
+    r = check(
+        env={"OPENROUTER_API_KEY": "sk-x"}, required_keys=("OPENROUTER_API_KEY",),
+        workdir=str(tmp_path), engine_name="claude_code", engine_cli_ok=False,
+    )
+    assert not r.ok
+    assert any(c.name == "motor (claude_code)" and not c.ok for c in r.failures)
+
+
+def test_motor_com_cli_ok(tmp_path: Path) -> None:
+    r = check(
+        env={"OPENROUTER_API_KEY": "sk-x"}, required_keys=("OPENROUTER_API_KEY",),
+        workdir=str(tmp_path), engine_name="claude_code", engine_cli_ok=True,
+    )
+    assert r.ok
+
+
+def test_motor_none_pula_o_check(tmp_path: Path) -> None:
+    # sem motor configurado (engine_cli_ok=None) → nem aparece como check
+    r = check(
+        env={"OPENROUTER_API_KEY": "sk-x"}, required_keys=("OPENROUTER_API_KEY",),
+        workdir=str(tmp_path),
+    )
+    assert not any("motor" in c.name for c in r.checks)
+
+
 def test_missing_workdir_fails() -> None:
     r = check(env={}, required_keys=(), workdir="/caminho/que/nao/existe")
     assert not r.ok

@@ -65,6 +65,26 @@ sempre **sem feedback**. Agora o `/healthz` expõe `engine` e o cockpit mostra u
 vazio ("nenhum motor configurado — runs ficam na fila; defina `stub` ou `claude_code`"). Fecha a
 cegueira operacional (`web/console`→`/healthz`, `web/ui/App`).
 
+## 4b. Motor presente por default + nenhum run morre mudo (#362/#363)
+
+A imagem é **COMPLETA por default** (`WITH_ENGINE=1` no `Dockerfile` e no `docker-compose.yml`):
+antes o default `0` subia uma imagem **sem o CLI do motor** e o daemon, com `engine=claude_code`
+configurado, **reivindicava runs que nunca rodavam** — `start()` devolvia `Ok` cego, `events()`
+estourava `ImportError` do `claude_agent_sdk`, e o run ficava `RUNNING` **mudo** (0 eventos) até o
+watchdog (15 min). Falha de base. A correção é em camadas (falhar ALTO, nunca mudo):
+
+1. **Imagem completa** (`WITH_ENGINE=1`): o motor sempre está presente. `WITH_ENGINE=0` só pra um
+   cockpit deliberadamente sem execução.
+2. **Preflight do motor** (`app/preflight.check(engine_cli_ok=...)`): o boot checa o binário do
+   motor configurado no PATH; ausente = **falha de preflight** (`✗ motor (claude_code)`), e o
+   runtime **NÃO sobe os laços que reivindicam run** (impl/refine/scope/correct/revert/driver) — o
+   cockpit sobe pra o operador ver o erro, mas o daemon não finge que trabalha.
+3. **`start()` fail-fast** (`engines/claude_code`): CLI ausente → `Err` com motivo, não `Ok` cego.
+4. **Invariante do turno** (`app/engine_loop.drive_turn`): **toda** falha (start, FAILED do motor,
+   watchdog de inatividade, **qualquer exceção inesperada**) grava o motivo como `session_event`
+   ANTES de ir a `FAILED`; e um **heartbeat** ("motor iniciado") marca o começo. Nenhum run some em
+   silêncio. Timeout de inatividade segue **folgado** (não corta refine legítimo — ver #363).
+
 ## 5. Follow-ups (backlog)
 
 - **Egress deny-all + allowlist** (GitHub, OpenRouter, feeds) + `--cap-drop=ALL` + `--read-only`.

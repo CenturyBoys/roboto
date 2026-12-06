@@ -21,7 +21,7 @@ from roboto.engines.auth import resolve_engine_auth
 from roboto.engines.port import EngineEvent, EngineEventKind, RunSpec
 from roboto.llm.providers import ProviderAccount
 from roboto.orchestrator.model import Engine, Error
-from roboto.result import Ok, Result
+from roboto.result import Err, Ok, Result
 
 if TYPE_CHECKING:  # só p/ anotação: evita a inversão de camada (app→engines) em runtime
     from roboto.app.approval_gate import ApprovalCallback
@@ -176,6 +176,17 @@ class ClaudeCodeEngine:
         return self._interrupt.is_set()
 
     async def start(self, spec: RunSpec) -> Result[str, Error]:
+        # FAIL-FAST: o motor depende do CLI `claude` (o claude_agent_sdk o spawna). Binário ausente
+        # no PATH (ex.: imagem sem WITH_ENGINE=1) → falha AQUI com motivo claro, em vez de retornar
+        # Ok e estourar ImportError mudo lá no events() deixando o run preso em RUNNING.
+        import shutil
+
+        if shutil.which("claude") is None:
+            return Err(Error(
+                "engine",
+                "motor claude_code indisponível: CLI `claude` ausente no PATH "
+                "(imagem buildada sem WITH_ENGINE=1?)",
+            ))
         self._spec = spec
         self._session_id = spec.resume_session_id or ""
         return Ok(self._session_id)  # id real chega no ResultMessage durante events()

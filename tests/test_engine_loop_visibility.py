@@ -95,6 +95,34 @@ async def test_watchdog_de_inatividade_grava_motivo() -> None:
     assert (await store.get_run(rid)).state is RunState.FAILED
 
 
+async def test_excecao_inesperada_no_motor_nao_deixa_mudo() -> None:
+    # camada 4 (gate #363): events() estoura exceção NÃO-TimeoutError (ex.: ImportError do SDK na
+    # imagem sem motor) → o run vai a FAILED COM motivo, não fica RUNNING mudo.
+    class _Boom:
+        _engine = Engine.CLAUDE_CODE
+
+        @property
+        def engine(self) -> Engine:
+            return self._engine
+
+        async def start(self, spec: RunSpec) -> Result[str, Error]:
+            return Ok("sess")
+
+        async def events(self) -> AsyncIterator[EngineEvent]:
+            raise ImportError("No module named 'claude_agent_sdk'")
+            yield EngineEvent(EngineEventKind.MESSAGE)  # inalcançável
+
+    store = InMemoryStore()
+    rid = await _mk_run(store)
+    run = await store.get_run(rid)
+    assert run is not None
+    res = await drive_turn(_Boom(), store, run=run, chat_id="1", now=_T)
+    assert isinstance(res, Err)
+    txts = await _texts(store, rid)
+    assert any("erro inesperado no motor" in t and "claude_agent_sdk" in t for t in txts)
+    assert (await store.get_run(rid)).state is RunState.FAILED
+
+
 async def test_start_falhou_grava_motivo() -> None:
     class _NoStart:
         _engine = Engine.CLAUDE_CODE

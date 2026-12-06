@@ -22,11 +22,12 @@ RUN apt-get update && apt-get install -y --no-install-recommends git \
 # Cria o usuário ANTES e copia já com dono certo (sem `chown -R`, que duplicaria camadas).
 RUN useradd --create-home roboto
 
-# Motor de coding (OPCIONAL): por default a imagem é só o orquestrador (enxuta, prod). Ligue com
-# `--build-arg WITH_ENGINE=1` p/ rodar o impl localmente — Node + CLI do Claude Code + claude-agent-sdk
-# (motor Claude, assinatura via CLAUDE_CODE_OAUTH_TOKEN) + aider (open-source, litellm, via pipx).
+# Motor de coding: por DEFAULT a imagem é COMPLETA (WITH_ENGINE=1) — Node + CLI do Claude Code +
+# claude-agent-sdk (motor Claude, assinatura via CLAUDE_CODE_OAUTH_TOKEN) + aider (litellm, via pipx).
+# Imagem sem motor é só pra cockpit deliberadamente sem execução: `--build-arg WITH_ENGINE=0` (aí o
+# preflight avisa e os laços de reivindicação não sobem — nunca reivindica run que não roda).
 # ANTES do COPY src de propósito: independe do código → fica em CACHE (mudar .py não reinstala tudo).
-ARG WITH_ENGINE=0
+ARG WITH_ENGINE=1
 # Browsers do Playwright num path COMPARTILHADO e world-readable: o engine roda como `roboto` (não
 # root), mas o `playwright install` roda como root no build — sem isto os browsers iriam p/ /root e
 # o roboto não leria. O MCP (@playwright/mcp) e o preflight leem daqui via PLAYWRIGHT_BROWSERS_PATH.
