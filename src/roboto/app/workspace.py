@@ -14,6 +14,7 @@ from __future__ import annotations
 
 import asyncio
 import os
+import re
 
 from roboto.orchestrator.model import Error
 from roboto.result import Err, Ok, Result
@@ -132,6 +133,52 @@ async def remove_run_worktree(repo: str, run_id: int, *, workdir_root: str = "/w
         return
     await _git_rc(main, "worktree", "remove", "--force", wt)
     await _git_rc(main, "worktree", "prune")
+
+
+# --- reaper de worktrees órfãos (anti-contenção, #368) ----------------------------------------
+# Um worktree por-run vaza quando o run termina sem passar pelo `finally` do tick (processo morto no
+# rebuild, kill, falha antes do try). Como ``/work`` é volume persistente, os worktrees SOBREVIVEM
+# ao restart enquanto os runs viram terminal no DB → acumulam e prendem a branch ``roboto/run-<id>``
+# (o ``correct`` colide ao dar checkout dela). O reaper recolhe o worktree de todo run NÃO-ativo.
+
+_WT_RUN = re.compile(r"/\.worktrees/.+/run-(\d+)/?$")
+
+
+async def list_run_worktrees(repo: str, *, workdir_root: str = "/work") -> list[int]:
+    """IDs dos runs com worktree ISOLADO existente, lendo o ``git worktree list --porcelain`` do
+    clone principal. Vazio se o repo não está clonado ou o git falha (best-effort)."""
+    main = f"{workdir_root.rstrip('/')}/{repo}"
+    if not await asyncio.to_thread(_is_cloned, main):
+        return []
+    rc, out = await _git_rc(main, "worktree", "list", "--porcelain")
+    if rc != 0:
+        return []
+    ids: list[int] = []
+    for line in out.splitlines():
+        if line.startswith("worktree "):
+            m = _WT_RUN.search(line[len("worktree "):].strip())
+            if m:
+                ids.append(int(m.group(1)))
+    return ids
+
+
+def worktrees_to_reap(existing: list[int], active: set[int]) -> list[int]:
+    """DECISÃO pura: recolher o worktree de todo run que NÃO está ativo. ``active`` = ids de runs
+    que ainda podem tocar a árvore (queued/running/verifying/waiting); o resto (terminal ou ausente
+    do DB) é órfão. Ordenado + dedup."""
+    return sorted({i for i in existing if i not in active})
+
+
+async def reconcile_worktrees(
+    repo: str, active_run_ids: set[int], *, workdir_root: str = "/work"
+) -> list[int]:
+    """Recolhe os worktrees órfãos do ``repo`` (run terminal/ausente). Idempotente; devolve os ids
+    recolhidos. Chamar no BOOT (zumbis do rebuild) e periodicamente."""
+    existing = await list_run_worktrees(repo, workdir_root=workdir_root)
+    reap = worktrees_to_reap(existing, active_run_ids)
+    for rid in reap:
+        await remove_run_worktree(repo, rid, workdir_root=workdir_root)
+    return reap
 
 
 async def ensure_run_worktree(

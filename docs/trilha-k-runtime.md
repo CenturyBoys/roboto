@@ -85,6 +85,28 @@ watchdog (15 min). Falha de base. A correção é em camadas (falhar ALTO, nunca
    ANTES de ir a `FAILED`; e um **heartbeat** ("motor iniciado") marca o começo. Nenhum run some em
    silêncio. Timeout de inatividade segue **folgado** (não corta refine legítimo — ver #363).
 
+## 4d. Reaper de worktree órfão (#368)
+
+Cada run roda num **worktree git isolado** (`/work/.worktrees/{repo}/run-{id}`, branch
+`roboto/run-{id}`) — isola árvores de runs concorrentes. O worktree é removido no `finally` do tick;
+mas se o processo morre fora dele (rebuild do container, kill, falha antes do try), ele **vaza** — e
+como `/work` é **volume persistente**, sobrevive ao restart enquanto o run vira terminal no DB. Os
+órfãos acumulam e **prendem a branch**: o ciclo `correct`, ao dar `checkout roboto/run-{id}` no clone
+compartilhado, colide (`git: already used by worktree`). Caso real: 7 órfãos (`run-56`…`run-211`).
+
+O **reaper** (`app/workspace.reconcile_worktrees`) recolhe o worktree de todo run **não-ativo**:
+
+| Peça | O que faz | Onde |
+|---|---|---|
+| `list_run_worktrees` | lê `git worktree list --porcelain` → ids dos `run-<id>` existentes | `app/workspace` |
+| `worktrees_to_reap` | DECISÃO pura: worktree de run terminal/ausente (não em `active`) → recolher | `app/workspace` |
+| `process_worktree_reaper` | `active` = runs não-terminal no DB; recolhe o resto, por repo | `app/loops` |
+| gancho | roda no **boot** (limpa zumbis do rebuild) + **laço periódico** (300s) | `runtime` |
+
+Determinístico e idempotente; `active` = `{queued, running, verifying, waiting}` (o resto —
+`done/failed/abandoned` ou ausente — é órfão). Follow-up: dar worktree isolado ao `correct` (hoje usa
+o clone compartilhado).
+
 ## 5. Follow-ups (backlog)
 
 - **Egress deny-all + allowlist** (GitHub, OpenRouter, feeds) + `--cap-drop=ALL` + `--read-only`.

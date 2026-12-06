@@ -26,6 +26,7 @@ from roboto.app.loops import (
     process_refine_tick,
     process_run_tick,
     process_stall_watchdog,
+    process_worktree_reaper,
     run_periodic,
 )
 from roboto.app.mcp_config import build_mcp_servers
@@ -382,6 +383,14 @@ async def _run_daemon(config: Config, store: Store) -> None:
                 logger.warning("workspace: %s", cloned.error.message)
             else:
                 logger.info("workspace: repo pronto em %s", cloned.value)
+        # reaper de worktree órfão (#368): no boot, recolhe os worktrees de runs terminais que
+        # sobreviveram ao rebuild (volume /work persistente) — senão acumulam e prendem a branch
+        # `roboto/run-<id>`, fazendo o `correct` colidir no checkout.
+        _reaped = await process_worktree_reaper(
+            store, tenant=config.tenant, repos=sorted(config.repos)
+        )
+        if _reaped:
+            logger.info("worktree-reaper (boot): %s", _reaped)
         # Jev (degrau-2): decide a CRITICIDADE da pesquisa web no refino (trilha I/#222). Vazio =
         # sem Jev → o gate cai no keyword determinístico (degrau-1). Isolado atrás da porta Decider.
         refine_decider: Decider | None = None
@@ -632,6 +641,14 @@ async def _run_daemon(config: Config, store: Store) -> None:
                 is_live=lambda rid: hub.get(rid) is not None, verbose=config.verbose,
             )
 
+        async def _run_worktree_reaper() -> None:
+            # REAPER de worktree órfão (#368): recolhe o worktree de runs terminais que vazaram
+            # (processo morto no rebuild/kill, volume /work persistente). Senão prendem a branch
+            # `roboto/run-<id>` e o `correct` colide no checkout. Determinístico; best-effort.
+            await process_worktree_reaper(
+                store, tenant=config.tenant, repos=sorted(config.repos)
+            )
+
         async def _run_graph_doctor() -> None:
             # médico do grafo: remove `status:blocked` obsoleto (deps #N já fechadas) → destrava a
             # cadeia do épico sozinho. RODA ANTES do driver (próximo tick já vê a issue pronta).
@@ -675,6 +692,7 @@ async def _run_daemon(config: Config, store: Store) -> None:
         tasks.append(run_periodic(_run_budget_guard, 120.0, stop))  # kill-switch budget (anti-burn)
         tasks.append(run_periodic(_run_token_sync, 90.0, stop))  # auto-refresh token assinatura (O)
         tasks.append(run_periodic(_run_stall_watchdog, 60.0, stop))  # mata run zumbi + grava motivo
+        tasks.append(run_periodic(_run_worktree_reaper, 300.0, stop))  # recolhe worktree órfão
 
     # watchdog do event-loop: se o loop CONGELAR (chamada síncrona bloqueante → cockpit cai, laços
     # param), dumpa o stack de todas as threads pro log — pra achar a linha exata do hang (o freeze

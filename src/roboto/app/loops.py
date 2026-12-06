@@ -417,6 +417,31 @@ async def process_stall_watchdog(
     return mortos
 
 
+async def process_worktree_reaper(
+    store: Store, *, tenant: str, repos: list[str], workdir_root: str = "/work",
+) -> dict[str, list[int]]:
+    """Reaper de WORKTREE ÓRFÃO (#368): recolhe o worktree isolado de todo run NÃO-ativo. Ativo =
+    run não-terminal no DB (queued/running/verifying/waiting); worktree de run terminal/ausente vaza
+    quando o processo morre sem passar pelo `finally` do tick (rebuild, kill) e, como `/work` é
+    persistente, sobrevive ao restart — acumula e prende a branch `roboto/run-<id>` (o `correct`
+    colide ao dar checkout). Roda no boot + periódico. Devolve {repo: [ids recolhidos]}."""
+    from roboto.app.workspace import reconcile_worktrees
+
+    runs = await store.list_runs(tenant, 500)
+    active = {
+        r.id for r in runs
+        if r.state not in (RunState.DONE, RunState.FAILED, RunState.ABANDONED)
+    }
+    log = logging.getLogger(__name__)
+    out: dict[str, list[int]] = {}
+    for repo in repos:
+        reaped = await reconcile_worktrees(repo, active, workdir_root=workdir_root)
+        if reaped:
+            out[repo] = reaped
+            log.info("worktree-reaper: %s recolheu %d órfão(s): %s", repo, len(reaped), reaped)
+    return out
+
+
 async def poll_tick(
     channel: Channel,
     store: Store,
