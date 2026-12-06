@@ -37,6 +37,11 @@ class PrState:
     last_seen_sha: str
     last_activity_at: datetime
     reviewed_sha: str  # "" = nunca avaliado
+    # auto-merge resiliente (#370): a review do fleet APROVOU este PR → o laço de auto-merge pode
+    # mergear quando ficar `mergeable=CLEAN` (não assume CI verde no review). `merge_tries` conta as
+    # tentativas de merge que falharam (CI pendente etc.) p/ ESCALAR após N em vez de encalhar mudo.
+    approved: bool = False
+    merge_tries: int = 0
 
 
 @dataclass(frozen=True)

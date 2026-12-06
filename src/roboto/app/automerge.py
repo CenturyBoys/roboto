@@ -1,0 +1,109 @@
+"""Auto-merge RESILIENTE (#370): fecha o laço no ÚLTIMO degrau — mergear o PR aprovado.
+
+O auto-merge antigo (inline no review) era **one-shot e corria com a CI**: disparava assim que a
+review aprovava ASSUMINDO "CI verde porque o impl chegou ao review", mas o check externo obrigatório
+(ex.: `verify`) ainda rodava → `PUT /merge` dava **405** e ele desistia com "mergeie manual". Como o
+poll só re-dispara em CI-vermelha/commit-novo, um PR aprovado+verde+limpo **encalhava mudo**: a
+issue travava em `in-review`, o épico não avançava. (Visto ao vivo no `arenavalendo/main#515`.)
+
+Aqui o laço é **idempotente e persistente**: a review MARCA o PR como `approved` no `pr_state`;
+este tick mergeia os aprovados que estão `mergeable=CLEAN` (checa de verdade, não assume); re-tenta
+até dar certo; e, após N falhas, **ESCALA ALTO** (comenta no PR + loga) em vez de encalhar.
+"""
+
+from __future__ import annotations
+
+import dataclasses
+import logging
+from typing import Protocol
+
+from roboto.orchestrator.model import Error, PrState
+from roboto.orchestrator.store import Store
+from roboto.result import Err, Ok, Result
+
+_log = logging.getLogger(__name__)
+_MAX_TRIES = 5  # tentativas de merge antes de escalar p/ humano (CI pendente conta como "wait")
+
+
+def should_automerge(
+    st: PrState | None, *, mergeable_state: str, merged: bool, max_tries: int = _MAX_TRIES
+) -> str:
+    """DECISÃO pura do auto-merge resiliente. Retorna:
+    - ``skip``: nada a fazer (não aprovado pelo fleet, já mergeado, ou sem estado);
+    - ``escalate``: já falhou ``max_tries`` vezes → precisa de humano (não insiste mudo);
+    - ``wait``: aprovado mas ainda NÃO ``clean`` (CI pendente/conflito) → re-tenta no próximo tick;
+    - ``merge``: aprovado + ``mergeable=clean`` + não-mergeado → mergeia agora."""
+    if merged or st is None or not st.approved:
+        return "skip"
+    if st.merge_tries >= max_tries:
+        return "escalate"
+    if mergeable_state != "clean":
+        return "wait"
+    return "merge"
+
+
+class AutoMergeOps(Protocol):
+    async def list_open_prs(self, repo: str) -> Result[list[tuple[int, str, str]], Error]: ...
+    async def pr_merged(self, repo: str, number: int) -> Result[bool, Error]: ...
+    async def pr_mergeable_state(self, repo: str, number: int) -> Result[str, Error]: ...
+    async def merge_pr(self, repo: str, number: int) -> Result[bool, Error]: ...
+    async def comment_pr(self, repo: str, number: int, body: str) -> Result[None, Error]: ...
+
+
+async def process_automerge_tick(
+    github: AutoMergeOps, store: Store, *, tenant: str, repos: list[str],
+    enabled: bool, max_tries: int = _MAX_TRIES,
+) -> list[int]:
+    """Laço periódico: por repo, p/ cada PR aberto APROVADO pelo fleet, mergeia quando `CLEAN`
+    (re-tenta a cada tick); após N falhas, escala (comenta + loga) e para de insistir. Off = no-op.
+    Devolve os números dos PRs mergeados neste tick."""
+    if not enabled:
+        return []
+    merged_now: list[int] = []
+    for repo in repos:
+        prs = await github.list_open_prs(repo)
+        if not isinstance(prs, Ok):
+            continue
+        for number, _sha, _author in prs.value:
+            st = await store.get_pr_state(tenant, repo, number)
+            if st is None or not st.approved:
+                continue  # só toca PR que o fleet aprovou (o gate do auto-merge)
+            is_merged = await github.pr_merged(repo, number)
+            merged = isinstance(is_merged, Ok) and is_merged.value
+            ms = await github.pr_mergeable_state(repo, number)
+            state_str = ms.value if isinstance(ms, Ok) else "unknown"
+            action = should_automerge(
+                st, mergeable_state=state_str, merged=merged, max_tries=max_tries
+            )
+            if action == "merge":
+                res = await github.merge_pr(repo, number)
+                if isinstance(res, Ok) and res.value:
+                    merged_now.append(number)
+                    _log.info("auto-merge: #%s (%s) MERGEADO (aprovado + clean)", number, repo)
+                else:
+                    err = res.error.message if isinstance(res, Err) else "recusado"
+                    await store.set_pr_state(
+                        tenant, repo, number,
+                        dataclasses.replace(st, merge_tries=st.merge_tries + 1),
+                    )
+                    _log.warning(
+                        "auto-merge: #%s falhou (tent %d/%d): %s",
+                        number, st.merge_tries + 1, max_tries, err,
+                    )
+            elif action == "escalate":
+                # ESCALA ALTA (uma vez): comenta no PR + loga; zera `approved` p/ não re-escalar
+                # todo tick (o humano assume daqui). Fim do encalhe mudo.
+                await github.comment_pr(
+                    repo, number,
+                    f"⚠️ **auto-merge falhou {st.merge_tries}x — merge manual necessário.** "
+                    "Review aprovou, mas o PR não conclui o merge (branch protegida/conflito/CI?). "
+                    "Confira e mergeie à mão.",
+                )
+                await store.set_pr_state(
+                    tenant, repo, number, dataclasses.replace(st, approved=False)
+                )
+                _log.error(
+                    "auto-merge: #%s (%s) ESCALADO p/ humano após %d falhas",
+                    number, repo, st.merge_tries,
+                )
+    return merged_now

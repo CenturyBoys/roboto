@@ -511,6 +511,18 @@ async def _run_daemon(config: Config, store: Store) -> None:
                 now=_now, debounce_seconds=poll_debounce,
             )
 
+        from roboto.app.automerge import process_automerge_tick
+
+        _auto_merge_on = os.environ.get("ROBOTO_AUTO_MERGE", "0") in ("1", "true", "yes")
+
+        async def _run_automerge() -> None:
+            # auto-merge RESILIENTE (#370): mergeia PR aprovado quando ficar CLEAN, re-tenta e
+            # escala após N — fecha o laço no último degrau (o review one-shot encalhava no 405).
+            await process_automerge_tick(
+                adapters.github, store, tenant=config.tenant, repos=poll_repos,
+                enabled=_auto_merge_on,
+            )
+
         # projeção do estado da issue -> label `estado:*` no GitHub (#161). Estado canônico = run
         # mais recente da issue; GitHub é adapter. `_label_seen` deduplica por processo.
         from roboto.app.issue_state import project_issue_labels_tick
@@ -684,6 +696,8 @@ async def _run_daemon(config: Config, store: Store) -> None:
             tasks.append(run_periodic(_run_revert, 5.0, stop))
             tasks.append(run_periodic(_run_driver, 60.0, stop))  # auto-advance do épico
         tasks.append(run_periodic(_run_pr_poll, 60.0, stop))
+        if _auto_merge_on:
+            tasks.append(run_periodic(_run_automerge, 90.0, stop))  # merge resiliente (#370)
         tasks.append(run_periodic(_run_comments, 30.0, stop))
         tasks.append(run_periodic(_run_labels, 20.0, stop))
         tasks.append(run_periodic(_close_merged, 15.0, stop))
