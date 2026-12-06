@@ -750,6 +750,21 @@ def console_routes(
 
         return StreamingResponse(gen(), media_type="text/event-stream")
 
+    async def issue_events(request: Request) -> JSONResponse:
+        # thread-por-issue (conversa-frota, fatia 7): o feed CONTÍNUO de todos os runs de uma issue
+        # (refino→impl→review), em ordem cronológica. Cada evento traz execution_id → a UI marca a
+        # fronteira de fase; `phases` mapeia run_id → agente p/ rotular. Histórico (snapshot).
+        # Regressão: a Route sumiu num merge (restaurada no #366) — o front chamava e levava 404.
+        if _unauthorized(request):
+            return JSONResponse({"error": "unauthorized"}, status_code=401)
+        issue_id = str(request.path_params["number"])
+        events = await store.issue_events(tenant, issue_id, 0, 2000)
+        phases: dict[int, str] = {}
+        for r in await store.list_runs(tenant, 200, q=issue_id):
+            phases[r.id] = r.agent
+        items = [{**_event_dict(e), "execution_id": e.execution_id} for e in events]
+        return JSONResponse({"events": items, "phases": phases})
+
     async def pr_diff(request: Request) -> JSONResponse:
         # Diff do PR da execução (Fatia 4) — cacheado no banco pelo ciclo de review; a UI só lê.
         if _unauthorized(request):
@@ -1593,6 +1608,7 @@ def console_routes(
         Route("/issues", list_issues),
         Route("/issues/tree", issues_tree),
         Route("/issues/{number:int}", issue_detail),
+        Route("/issues/{number:int}/events", issue_events),
         Route("/issues/{number:int}/refine", issue_refine, methods=["POST"]),
         Route("/issues/{number:int}/refine-engine", refine_with_engine, methods=["POST"]),
         Route("/issues/{number:int}/implement", implement_with_engine, methods=["POST"]),
