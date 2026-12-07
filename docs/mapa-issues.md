@@ -27,8 +27,12 @@ Determinísticas, parseadas do **corpo** de cada issue aberta:
 | `Parte do épico #N` | `app/breakdown_apply.py` grava isso nas sub-issues ao materializar um breakdown | `epic-child` (N → filha) |
 | `Depende de #N` / `blocked by #N` | gate de scheduling; parse reusa `app/deps.py:blocked_by` | `depends-on` (filha → bloqueadora) |
 
-A detecção de **épico** reusa `agents/breakdown.py:is_epic(title, body)` (heurística determinística,
-não LLM).
+A detecção de **épico** no grafo (`issue_graph.py:_epic_node`) é **estrutural e barata** — NÃO usa a
+heurística de corpo do breakdown. Um nó é épico se: tem o label `epic`, **ou** "épico"/"epic" como
+palavra no **TÍTULO**, **ou** é **pai** de alguma filha (fonte de aresta `epic-child`/`subissue-native`).
+Antes reusava `agents/breakdown.py:is_epic(title, body)`, que olha o CORPO — uma **folha** citando
+"este épico #N" em prosa + muitos checkboxes dava 2 sinais e vinha marcada como épico (ex.: #526, folha
+do épico #80). Determinismo primeiro: no mapa, épico é o que a estrutura diz, não o que a prosa sugere.
 
 ### 2.2 Nativas do GitHub (enriquecimento — via GraphQL)
 
