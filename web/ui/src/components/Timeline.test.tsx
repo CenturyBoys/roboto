@@ -66,3 +66,23 @@ test('sessão parada: sem botão de interromper', () => {
   render(<Timeline id={2} interactions={[]} live={false} onChange={() => {}} />)
   expect(screen.queryByTestId('timeline-interrupt')).not.toBeInTheDocument()
 })
+
+test('evento author=alert aparece no thread como ALERTA (chama atenção)', async () => {
+  // #386: a escalada do auto-merge vira um session_event author="alert" → render em destaque.
+  const body = 'data: ' + JSON.stringify({
+    id: 1, kind: 'message', author: 'alert',
+    text: '⚠️ auto-merge do PR #532 falhou 5x — precisa de merge manual.',
+  }) + '\n\n'
+  vi.stubGlobal(
+    'fetch',
+    vi.fn(async (url: string) =>
+      String(url).includes('/events')
+        ? new Response(body, { status: 200, headers: { 'content-type': 'text/event-stream' } })
+        : new Response(null, { status: 200 }),
+    ),
+  )
+  render(<Timeline id={2} interactions={[]} live={false} onChange={() => {}} />)
+  // o rótulo de atenção e o texto do alerta aparecem
+  expect(await screen.findByText('⚠️ atenção')).toBeInTheDocument()
+  expect(screen.getByText(/falhou 5x/)).toBeInTheDocument()
+})

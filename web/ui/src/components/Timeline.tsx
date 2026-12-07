@@ -46,8 +46,8 @@ function SummaryToggle({ detailed, onToggle }: { detailed: boolean; onToggle: ()
 
 // Autor do turno (conversa-frota, fatia 3): rótulo + cor distintos. você/worker/gerente/sistema.
 // 'human'/'user' é tratado à parte (bolha à direita). Default (worker) = "agente".
-const AUTHOR_LABEL: Record<string, string> = { system: 'sistema', manager: 'gerente' }
-const AUTHOR_CLASS: Record<string, string> = { system: 'text-muted', manager: 'text-warning' }
+const AUTHOR_LABEL: Record<string, string> = { system: 'sistema', manager: 'gerente', alert: '⚠️ atenção' }
+const AUTHOR_CLASS: Record<string, string> = { system: 'text-muted', manager: 'text-warning', alert: 'text-destructive' }
 const authorLabel = (a?: string) => (a && AUTHOR_LABEL[a]) || 'agente'
 const authorClass = (a?: string) => (a && AUTHOR_CLASS[a]) || 'text-info'
 
@@ -223,7 +223,15 @@ export function Timeline({
           {authorLabel(it.author)}
           {it.author === 'manager' && <span className="ml-1 text-muted">· automático</span>}
         </span>
-        <div className="md rounded-lg border border-border bg-background/40 p-3 text-sm">
+        <div
+          className={
+            'md rounded-lg border p-3 text-sm ' +
+            // alerta (ex.: escalada do auto-merge) chama atenção: borda+fundo vermelhos
+            (it.author === 'alert'
+              ? 'border-destructive bg-destructive/10'
+              : 'border-border bg-background/40')
+          }
+        >
           <Markdown remarkPlugins={[remarkGfm]}>{it.text}</Markdown>
         </div>
       </div>
