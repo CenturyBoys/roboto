@@ -536,21 +536,24 @@ async def _run_daemon(config: Config, store: Store) -> None:
             return True
 
         async def _notify_escalate(repo: str, number: int, tries: int) -> None:
-            # Escalada do auto-merge (#384): notifica o humano no Telegram — não só comenta no PR.
-            # Pendura o efeito no run mais recente do PR (o correct que aprovou). Best-effort.
-            if not config.chat_id:
-                return
+            # Escalada do auto-merge (#384/#386): avisa o humano por DOIS canais — (1) um alerta NO
+            # THREAD do cockpit (session_event author="alert" → render em vermelho, chama atenção) e
+            # (2) Telegram, se houver chat_id. Pendura no run mais recente do PR. Best-effort.
             runs = await store.list_runs(config.tenant, 100, q=str(number))
             run_pr = next((r for r in runs if r.repo == repo and r.issue_id == str(number)), None)
             if run_pr is None:
                 return
             url = f"https://github.com/{repo}/pull/{number}"
-            await store.enqueue_effect(
-                config.tenant, run_pr.id, "telegram_notify",
-                {"chat_id": config.chat_id,
-                 "text": f"⚠️ auto-merge do PR #{number} falhou {tries}x — merge manual. {url}"},
-                f"automerge-escalate:{repo}:{number}:{tries}", _now(),
+            texto = f"⚠️ auto-merge do PR #{number} falhou {tries}x — precisa de merge manual. {url}"
+            await store.append_session_event(  # aparece no thread do cockpit, estilo ALERTA
+                config.tenant, run_pr.id, "message", _now(), text=texto, author="alert"
             )
+            if config.chat_id:
+                await store.enqueue_effect(
+                    config.tenant, run_pr.id, "telegram_notify",
+                    {"chat_id": config.chat_id, "text": texto},
+                    f"automerge-escalate:{repo}:{number}:{tries}", _now(),
+                )
 
         async def _run_automerge() -> None:
             # auto-merge RESILIENTE (#370): mergeia PR aprovado quando ficar CLEAN, re-tenta e
