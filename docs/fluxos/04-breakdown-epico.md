@@ -84,6 +84,11 @@ muitos checkboxes vira "épico" e some do despacho.
 > corpo — mas ela NÃO entra no índice comentado. Como o guard de "filha aberta" agora lê as **duas
 > fontes**, esse follow-up ABERTO segura o re-tick: sem isso o guard só via o índice (todo fechado) e
 > criava um follow-up NOVO a cada tick de 5 min (spam real: `arenavalendo/main#538/#539/#540`).
+>
+> O título do follow-up **não** carrega a palavra "épico"/"epic" (é `Follow-up de fechamento do #N`),
+> senão o `is_epic` dispararia pelo título (o sinal de título curto-circuita o guard `Parte do épico
+> #N`) e o follow-up viraria "épico" → seria **destrinchado em micro-issues** ao dirigir o pai (cascata
+> real: `#540` → `#541`-`#554`).
 
 **Incremento 4 — cockpit (endpoints + painel)**:
 
