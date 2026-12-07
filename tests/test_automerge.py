@@ -163,21 +163,54 @@ async def test_tick_conflito_real_conta_tentativa() -> None:
 
 
 async def test_tick_conflito_chama_on_conflict_nivel2() -> None:
-    # #376: update-branch deu conflito E há hook (Nível 2) → enfileira o motor (on_conflict) + conta
+    # #376: update-branch deu conflito E há hook (Nível 2) → enfileira o motor (on_conflict).
     store = InMemoryStore()
     await _seed(store, _approved())
     gh = _Gh(mstate="dirty", update="conflict")
     enfileirados: list[tuple[str, int]] = []
 
-    async def _hook(repo: str, number: int) -> None:
+    async def _hook(repo: str, number: int) -> bool:
         enfileirados.append((repo, number))
+        return True  # resolução pendente/em-curso
 
     await process_automerge_tick(
         gh, store, tenant="acme", repos=["o/r"], enabled=True, on_conflict=_hook
     )
     assert enfileirados == [("o/r", 515)]
+
+
+async def test_tick_conflito_pendente_nao_escala_falso() -> None:
+    # #382: enquanto a resolução está em curso (hook retorna True), NÃO conta merge_tries — senão
+    # escalaria falso a cada tick (~7min) mesmo com o motor trabalhando.
+    store = InMemoryStore()
+    await _seed(store, _approved())
+    gh = _Gh(mstate="dirty", update="conflict")
+
+    async def _hook(repo: str, number: int) -> bool:
+        return True
+
+    for _ in range(10):  # 10 ticks seguidos com conflito pendente
+        await process_automerge_tick(
+            gh, store, tenant="acme", repos=["o/r"], enabled=True, on_conflict=_hook
+        )
     st = await store.get_pr_state("acme", "o/r", 515)
-    assert st is not None and st.merge_tries == 1  # conta a tentativa (escala após N se persistir)
+    assert st is not None and st.merge_tries == 0  # nunca contou → nunca escala falso
+
+
+async def test_tick_conflito_sem_resolucao_conta_e_escala() -> None:
+    # hook retorna False (não dá p/ resolver agora) → aí sim conta a tentativa (rumo à escalada)
+    store = InMemoryStore()
+    await _seed(store, _approved())
+    gh = _Gh(mstate="dirty", update="conflict")
+
+    async def _hook(repo: str, number: int) -> bool:
+        return False
+
+    await process_automerge_tick(
+        gh, store, tenant="acme", repos=["o/r"], enabled=True, on_conflict=_hook
+    )
+    st = await store.get_pr_state("acme", "o/r", 515)
+    assert st is not None and st.merge_tries == 1
 
 
 async def test_tick_off_e_noop() -> None:

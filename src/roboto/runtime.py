@@ -516,14 +516,24 @@ async def _run_daemon(config: Config, store: Store) -> None:
 
         _auto_merge_on = os.environ.get("ROBOTO_AUTO_MERGE", "0") in ("1", "true", "yes")
 
-        async def _enqueue_conflict(repo: str, number: int) -> None:
-            # Nível 2 (#376): conflito de conteúdo → enfileira o motor p/ resolver (idempotente por
-            # PR+dia; o conflito persiste até resolver, então não precisa de sha).
+        async def _enqueue_conflict(repo: str, number: int) -> bool:
+            # Nível 2 (#376/#382): enfileira o conflict run SE não há um ATIVO p/ este PR (igual ao
+            # correct_pr_action). Key única (timestamp) — re-dispara depois do anterior terminar
+            # (o dedup por-dia barrava o 2º conflito do mesmo PR no mesmo dia). Retorna True =
+            # resolução pendente/em-curso (o laço de auto-merge não conta falha enquanto isso).
+            active = {RunState.QUEUED, RunState.RUNNING, RunState.VERIFYING}
+            for r in await store.list_runs(config.tenant, 100):
+                if (
+                    r.agent == "conflict" and r.repo == repo
+                    and r.issue_id == str(number) and r.state in active
+                ):
+                    return True  # já tem resolução em curso — não duplica, segue pendente
             ev = GithubEvent(
                 tenant=config.tenant, repo=repo, issue_id=str(number), agent="conflict",
-                idempotency_key=f"conflict:{repo}:{number}:{_now().date().isoformat()}",
+                idempotency_key=f"conflict:{repo}:{number}:{_now().isoformat()}",
             )
             await store.insert_run_if_absent(ev, _now())
+            return True
 
         async def _run_automerge() -> None:
             # auto-merge RESILIENTE (#370): mergeia PR aprovado quando ficar CLEAN, re-tenta e
