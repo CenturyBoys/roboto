@@ -4,6 +4,8 @@ from __future__ import annotations
 
 from datetime import UTC, datetime
 
+import pytest
+
 from roboto.agents.review import Finding
 from roboto.app.git_ops import GitError
 from roboto.app.pr_cycle import (
@@ -519,7 +521,6 @@ async def test_cycle_gives_up_at_max() -> None:
 
 async def test_cycle_blocks_push_on_secret_leak() -> None:
     # H: diff com segredo -> _guard_secrets levanta SecretLeakError ANTES do push; PR não abre.
-    import pytest
 
     from roboto.app.secret_scan import SecretLeakError
 
@@ -1400,6 +1401,28 @@ async def test_correct_tick_approved_pr_is_noop() -> None:
     assert engine.started == []  # nada a corrigir -> motor não roda
     assert git.pushes == []
     assert store._runs[run.id].state is RunState.DONE
+
+
+async def test_correct_tick_aprovado_marca_approved_no_pr_state(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    # #370/#374/#376: com AUTO_MERGE on, o correct que APROVA marca approved=True no pr_state → o
+    # laço de merge pega. Era o gap do deploy ao vivo: poll→correct aprovava mas nunca marcava.
+    monkeypatch.setenv("ROBOTO_AUTO_MERGE", "1")
+    store = InMemoryStore()
+    ev = GithubEvent(
+        tenant="acme", repo="acme/app", issue_id="531", agent="correct", idempotency_key="cam"
+    )
+    await store.insert_run_if_absent(ev, _T0)
+    engine = StubEngine([EngineEvent(EngineEventKind.FINISHED)])
+    git, github = _FakeGit(), _FakeGithub()
+    await process_correct_tick(
+        engine, _SeqGateway([""]), github, store,  # type: ignore[arg-type]
+        tenant="acme", workdir_root="/work", reviewer="review",
+        git_factory=lambda ws: git, now=lambda: _T0,
+    )
+    st = await store.get_pr_state("acme", "acme/app", 531)
+    assert st is not None and st.approved is True  # marcado → auto-merge vai agir
 
 
 async def test_correct_tick_ci_red_forces_correction_even_if_judge_approves() -> None:
