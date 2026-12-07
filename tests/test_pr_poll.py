@@ -40,6 +40,21 @@ def test_stable_within_debounce_waits() -> None:
     assert d.dispatch is False
 
 
+def test_poll_preserva_approved_e_merge_tries() -> None:
+    # CAUSA-RAIZ dos limbos de verifying: o poll NÃO pode zerar o gate de merge que o review setou.
+    # O review grava approved=True com last_seen_sha="" (sem o sha real) → o poll via "sha mudou" e
+    # reconstruía o PrState do zero, apagando approved → auto-merge nunca mergeava → run preso.
+    aprovado = PrState("", _T0, "", approved=True, merge_tries=2)
+    # (a) sha "mudou" (de "" p/ o sha real): preserva approved/merge_tries
+    d1 = decide_pr(1, "shaReal", aprovado, _T0 + timedelta(minutes=1), _DB)
+    assert d1.new_state.approved is True and d1.new_state.merge_tries == 2
+    assert d1.new_state.last_seen_sha == "shaReal"
+    # (b) estável além do debounce (dispara review): também preserva
+    prev2 = PrState("shaReal", _T0, "", approved=True, merge_tries=1)
+    d2 = decide_pr(1, "shaReal", prev2, _T0 + timedelta(minutes=31), _DB)
+    assert d2.dispatch is True and d2.new_state.approved is True and d2.new_state.merge_tries == 1
+
+
 def test_already_reviewed_sha_is_noop() -> None:
     prev = PrState("sha1", _T0, "sha1")
     d = decide_pr(1, "sha1", prev, _T0 + timedelta(hours=2), _DB)

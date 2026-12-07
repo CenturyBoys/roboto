@@ -14,7 +14,7 @@ from __future__ import annotations
 
 import logging
 from collections.abc import Callable
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import datetime, timedelta
 from typing import Protocol
 
@@ -52,8 +52,16 @@ def decide_pr(
         # 1ª vez que vejo este PR: registra atividade, NÃO avalia ainda (espera estabilizar)
         return PrDecision(number, head_sha, False, PrState(head_sha, now, ""))
     if head_sha != prev.last_seen_sha:
-        # mudou desde a última checagem → reinicia o debounce (preserva o que já foi revisado)
-        return PrDecision(number, head_sha, False, PrState(head_sha, now, prev.reviewed_sha))
+        # mudou desde a última checagem → reinicia o debounce (preserva o que já foi revisado).
+        # PRESERVA approved/merge_tries (replace): o poll NÃO é dono do gate de merge — quem seta é
+        # o review (True) e o auto-merge/conflito (False). Antes reconstruía o PrState do zero e
+        # zerava approved → ~60s após o review o auto-merge perdia o gate e o run ficava preso em
+        # verifying pra sempre (causa-raiz dos limbos). O review grava last_seen_sha="" (sem o sha
+        # real), então o poll via "mudou" e apagava — por isso preservamos aqui.
+        return PrDecision(
+            number, head_sha, False,
+            replace(prev, last_seen_sha=head_sha, last_activity_at=now),
+        )
     if head_sha == prev.reviewed_sha:
         # já avaliamos ESTE commit. MAS a CI é ortogonal ao commit: um check lento (ex.: `scan` de
         # segurança) pode VIRAR vermelho DEPOIS do review. Resiliência: re-dispara o `correct` (que
@@ -64,8 +72,9 @@ def decide_pr(
             return PrDecision(number, head_sha, True, prev, ci_recheck=True)
         return PrDecision(number, head_sha, False, prev)  # avaliado e CI ok → nada a fazer
     if ci_failed or now - prev.last_activity_at >= debounce:
-        # CI falhou OU estável há ≥ debounce, e ainda não avaliado → dispara e marca como avaliado
-        stable = PrState(head_sha, prev.last_activity_at, head_sha)
+        # CI falhou OU estável há ≥ debounce, e ainda não avaliado → dispara e marca como avaliado.
+        # PRESERVA approved/merge_tries (replace) — o poll não zera o gate de merge (ver acima).
+        stable = replace(prev, last_seen_sha=head_sha, reviewed_sha=head_sha)
         return PrDecision(number, head_sha, True, stable)
     return PrDecision(number, head_sha, False, prev)  # estável, mas ainda dentro do debounce
 
