@@ -134,9 +134,17 @@ async def test_tick_escala_apos_n_e_para() -> None:
     store = InMemoryStore()
     await _seed(store, _approved(tries=5))
     gh = _Gh(mstate="clean")
-    await process_automerge_tick(gh, store, tenant="acme", repos=["o/r"], enabled=True)
+    notificados: list[tuple[str, int, int]] = []
+
+    async def _on_esc(repo: str, number: int, tries: int) -> None:
+        notificados.append((repo, number, tries))
+
+    await process_automerge_tick(
+        gh, store, tenant="acme", repos=["o/r"], enabled=True, on_escalate=_on_esc
+    )
     assert gh.merged_calls == []  # não tenta mergear
     assert len(gh.comments) == 1 and "manual" in gh.comments[0][1]  # comentou a escalada
+    assert notificados == [("o/r", 515, 5)]  # #384: NOTIFICOU o humano ativamente (não só comentou)
     st = await store.get_pr_state("acme", "o/r", 515)
     assert st is not None and st.approved is False  # zerou → não re-escala todo tick
 
