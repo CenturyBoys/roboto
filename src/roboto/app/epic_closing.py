@@ -201,7 +201,10 @@ async def process_epic_closing_tick(
                 await github.set_issue_state(repo, en, "closed")  # meta OK → FECHA o épico
                 acoes.append((en, "fechado"))
             elif autoclose:
-                titulo = f"Follow-up do épico #{en}: lacunas de fechamento"
+                # título SEM a palavra "épico"/"epic": senão o is_epic dispara (sinal de título
+                # curto-circuita o guard "Parte do épico #N") e o follow-up vira "épico" → é
+                # destrinchado em micro-issues ao dirigir o pai (cascata real: #540 → #541-554).
+                titulo = f"Follow-up de fechamento do #{en}: lacunas"
                 await github.create_issue(repo, titulo, followup_body(en, conc.lacunas))
                 acoes.append((en, "follow-up"))
             else:

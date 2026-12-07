@@ -135,6 +135,10 @@ async def test_tick_autoclose_abre_followup_quando_lacuna() -> None:
     assert gh.closed == [] and len(gh.created) == 1
     titulo, corpo = gh.created[0]
     assert "#73" in titulo and "doc end-to-end" in corpo and "Parte do épico #73" in corpo
+    # o título NÃO pode conter "épico"/"epic": senão o is_epic dispara pelo título e o follow-up
+    # vira "épico" → é destrinchado em micro-issues ao dirigir o pai (cascata #540 → #541-554).
+    from roboto.agents.breakdown import is_epic
+    assert not is_epic(titulo, corpo), f"follow-up não pode ser épico: {titulo!r}"
 
 
 async def test_tick_pula_se_ha_filha_aberta() -> None:
