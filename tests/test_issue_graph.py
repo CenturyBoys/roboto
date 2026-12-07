@@ -45,6 +45,23 @@ def test_epic_child_and_depends_on_from_body() -> None:
     assert graph.has_cycle is False
 
 
+def test_folha_que_cita_epico_em_prosa_nao_e_epico() -> None:
+    # bug do mapa (#526): FOLHA cujo corpo diz "Este épico (#80) implementou…" + muitos checkboxes
+    # enganava o is_epic e vinha marcada como ÉPICO. No grafo, épico = título/label/pai,
+    # não prosa+checkbox. #80 (título "Épico:") = épico; #526 (folha, sem "Parte do épico") = não.
+    corpo_folha = "## Contexto\nEste épico (#80) implementou o ciclo.\n" + "\n".join(
+        f"- [ ] passo {i}" for i in range(18)
+    )
+    issues = [
+        RawIssue(80, "Épico: ciclo de vida do PWA", "guarda-chuva", ["epic"], "open"),
+        RawIssue(526, "Testar fluxo completo", corpo_folha, ["status:to-do"], "open"),
+    ]
+    graph = build_graph(issues)
+    byn = {n.number: n.is_epic for n in graph.nodes}
+    assert byn[80] is True   # título "Épico:" + label epic
+    assert byn[526] is False  # folha: cita o épico em prosa, mas não é épico
+
+
 def test_depends_on_de_issue_fechada_nao_vira_bloqueio() -> None:
     # #286 fechada → não está entre as abertas; a dep da #287 já foi resolvida, então NÃO vira
     # aresta `depends-on` (nada de ⛔ no mapa por algo já pronto).
