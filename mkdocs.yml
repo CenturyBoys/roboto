@@ -79,6 +79,7 @@ nav:
       - Implementação: fluxos/02-implementacao.md
       - Code review: fluxos/03-code-review.md
       - Breakdown de épico: fluxos/04-breakdown-epico.md
+      - Merge & fila de PR: fluxos/05-merge-e-fila-de-pr.md
   - Operação:
       - Gatilhos: triggers.md
       - Mapa de issues: mapa-issues.md

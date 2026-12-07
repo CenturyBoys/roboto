@@ -1,7 +1,8 @@
 # 3. Code review — PR → veredito → correção
 
 **Objetivo:** julgar o diff do PR com um **revisor ≠ autor** (trilha D), realimentar correções e
-parar num veredito. **Aprovação NÃO mergeia** — o merge é gate humano (D7).
+parar num veredito. **Aprovação NÃO mergeia aqui** — o merge é gate humano por padrão (D7); com
+`ROBOTO_AUTO_MERGE` ligado, a aprovação entrega o PR ao [fluxo 5](05-merge-e-fila-de-pr.md).
 
 Código: `src/roboto/agents/review.py` (`review_pr`, `_parse_verdict`), `src/roboto/app/correction.py`
 (`correction_cycle`), `src/roboto/github/webhook.py` (gatilhos), `src/roboto/app/pr_cycle.py`
