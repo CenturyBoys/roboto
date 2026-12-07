@@ -25,7 +25,7 @@ export function FleetView({
   return (
     <div className="space-y-3">
       <div className="flex items-center justify-between gap-2">
-        <h1 className="text-base font-semibold">Frota</h1>
+        <h2 className="text-base font-semibold">Frota</h2>
         <div className="inline-flex rounded-lg border border-border bg-background p-0.5 text-xs" role="tablist" aria-label="modo da frota">
           {(['issue', 'run'] as const).map((m) => (
             <button

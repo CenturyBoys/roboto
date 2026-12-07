@@ -39,7 +39,7 @@ function renderSidebar(over: Partial<Parameters<typeof Sidebar>[0]> = {}) {
     pendingCount: 0,
     token: 't',
     canInstall: false,
-    auto: false,
+    convs: null,
     selectedRun: null,
     onSwitch: vi.fn(),
     onConnect: vi.fn(),

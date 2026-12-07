@@ -7,6 +7,7 @@ import {
   setActiveConnection,
   type Connection,
 } from '@/lib/connections'
+import { useConversations } from '@/lib/use-conversations'
 import { useInstallPrompt } from '@/lib/use-install-prompt'
 import { cn } from '@/lib/utils'
 import { Button } from '@/components/ui/button'
@@ -39,6 +40,9 @@ export function AppShell() {
   const [dialogOpen, setDialogOpen] = useState(false)
   const [drawerOpen, setDrawerOpen] = useState(false)
   const [canInstall, install] = useInstallPrompt()
+  // conversas da Frota: buscadas UMA vez aqui e passadas às DUAS instâncias do Sidebar (rail +
+  // gaveta) — assim a gaveta abre já populada (não "carregando…", #389 blocker 1). SWR no hook.
+  const { convs } = useConversations(auto)
 
   const active = connections.find((c) => c.id === activeId) ?? connections[0]
 
@@ -158,7 +162,7 @@ export function AppShell() {
       pendingCount={pending}
       token={active?.token ?? ''}
       canInstall={canInstall}
-      auto={auto}
+      convs={convs}
       selectedRun={selected}
       onSwitch={switchAgent}
       onConnect={() => {
@@ -217,7 +221,17 @@ export function AppShell() {
         )}
 
         {mode === 'loading' && (
-          <main className="p-5 text-muted">carregando…</main>
+          // splash de boot (#389): tela limpa (logo + nome em cinza) no fundo escuro — nada de
+          // shell meio-renderizado/"carregando…" cru enquanto os primeiros dados chegam.
+          <main className="flex flex-1 flex-col items-center justify-center gap-3 text-muted">
+            <span className="text-4xl opacity-70" style={{ filter: 'drop-shadow(0 0 8px rgba(255,210,30,.35))' }}>
+              ⚡
+            </span>
+            <span className="text-lg font-semibold tracking-wide text-muted">Potter</span>
+            <span className="h-1 w-24 overflow-hidden rounded-full bg-border">
+              <span className="block h-full w-1/2 animate-pulse rounded-full bg-muted" />
+            </span>
+          </main>
         )}
 
         {mode === 'setup' && active && (

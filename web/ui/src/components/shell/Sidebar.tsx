@@ -6,6 +6,7 @@ import { NAV, type View } from '@/components/shell/nav'
 import { FleetNav } from '@/components/shell/FleetNav'
 import { autonomyMeta } from '@/lib/autonomy'
 import type { Connection } from '@/lib/connections'
+import type { Conversation } from '@/lib/fleet'
 
 export type HealthState = 'ok' | 'setup' | 'down' | 'unknown'
 
@@ -110,9 +111,10 @@ function NavItem({
   onClick: () => void
 }) {
   // barra-ativa como IRMÃ no wrapper `relative` (mesma técnica do ConnectionItem) — indicador de
-  // seleção idêntico nos dois lugares e sem clip do `rounded-lg` do botão.
+  // seleção idêntico nos dois lugares e sem clip do `rounded-lg` do botão. `shrink-0`: itens-raiz
+  // (Inbox/Mapa/Config) NÃO encolhem quando a lista da Frota (flex-1) enche (#389 blocker 2).
   return (
-    <div className="relative">
+    <div className="relative shrink-0">
       {active && (
         <span className="absolute left-0 top-1 bottom-1 w-0.5 rounded bg-accent" aria-hidden />
       )}
@@ -148,7 +150,7 @@ export function Sidebar({
   pendingCount,
   token,
   canInstall,
-  auto,
+  convs,
   selectedRun,
   onSwitch,
   onConnect,
@@ -169,7 +171,7 @@ export function Sidebar({
   pendingCount: number
   token: string
   canInstall: boolean
-  auto: boolean
+  convs: Conversation[] | null
   selectedRun: number | null
   onSwitch: (id: string) => void
   onConnect: () => void
@@ -229,7 +231,7 @@ export function Sidebar({
         <FleetNav
           execsActive={view === 'execs'}
           selectedRun={selectedRun}
-          auto={auto}
+          convs={convs}
           onOpenOverview={onOpenOverview}
           onOpenConversation={onOpenConversation}
           onOpenEpic={onOpenEpic}

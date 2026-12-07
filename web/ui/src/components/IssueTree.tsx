@@ -15,6 +15,30 @@ import { Tooltip, TooltipTrigger, TooltipContent, TooltipProvider } from './ui/t
 // (filha → bloqueadora). Guard de ciclo: não revisita um nó já no caminho (DAG best-effort).
 const HIERARCHY = new Set(['epic-child', 'subissue-native'])
 
+// stale-while-revalidate do mapa (#389): "a vista inicial já existe". Ao abrir o Mapa / recarregar,
+// pinta o último grafo conhecido (cache de módulo → localStorage) e revalida por baixo. Skeleton só
+// no 1º uso real (nada em cache).
+const _TREE_LS = 'mapa.tree.v1'
+let _treeMem: IssueGraph | null = null
+function loadTree(): IssueGraph | null {
+  if (_treeMem !== null) return _treeMem
+  try {
+    const raw = localStorage.getItem(_TREE_LS)
+    if (raw) _treeMem = JSON.parse(raw) as IssueGraph
+  } catch {
+    /* indisponível/corrompido: começa do zero */
+  }
+  return _treeMem
+}
+function persistTree(g: IssueGraph): void {
+  _treeMem = g
+  try {
+    localStorage.setItem(_TREE_LS, JSON.stringify(g))
+  } catch {
+    /* quota/indisponível: o cache de módulo serve a sessão */
+  }
+}
+
 function stateDot(isEpic: boolean, blocked: boolean, state: string | null): string {
   if (state === 'closed') return 'bg-border' // fechada (pode entrar como bloqueadora)
   if (blocked) return 'bg-warning' // tem bloqueio pendente
@@ -31,7 +55,7 @@ export function IssueTree({
   onOpenExec?: (runId: number) => void
   onOpenEpic?: (n: number) => void
 }) {
-  const [graph, setGraph] = useState<IssueGraph | null>(null)
+  const [graph, setGraph] = useState<IssueGraph | null>(() => loadTree())  // SWR: pinta o último
   const [error, setError] = useState<string | null>(null)
   const [resolving, setResolving] = useState<number | null>(null)
   const toast = useToast()
@@ -69,7 +93,10 @@ export function IssueTree({
     // F5. Antes buscava 1x ao montar → épico fechado continuava no mapa até sair e voltar.
     const load = () =>
       getIssueTree()
-        .then(setGraph)
+        .then((g) => {
+          setGraph(g)
+          persistTree(g) // snapshot p/ o próximo mount/reload pintar na hora (SWR)
+        })
         .catch(() => setError('erro ao carregar (token correto?)'))
     void load()
     const t = setInterval(() => void load(), 8000)
@@ -134,7 +161,20 @@ export function IssueTree({
   const autonomyMode = graph?.driver?.autonomy ?? ''
 
   if (error) return <p className="text-muted">{error}</p>
-  if (!graph) return <p className="text-muted">carregando…</p>
+  if (!graph) {
+    // skeleton (#389): só no 1º uso real (sem cache); com SWR o grafo já vem pintado no mount.
+    return (
+      <div className="flex flex-col gap-2" data-testid="mapa-skeleton" aria-hidden>
+        {[0, 1, 2, 3, 4, 5].map((i) => (
+          <div
+            key={i}
+            className="h-7 animate-pulse rounded bg-muted/30"
+            style={{ marginLeft: `${(i % 3) * 16}px`, width: `${70 - (i % 3) * 10}%` }}
+          />
+        ))}
+      </div>
+    )
+  }
   if (graph.note || graph.error) {
     return <p className="text-muted">{graph.note ?? graph.error} — configure o GitHub no setup.</p>
   }
