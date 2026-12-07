@@ -30,9 +30,15 @@ def _issue(n: int, body: str, labels: list[str] | None = None) -> tuple:
 
 
 class _FakeEpicGithub:
-    def __init__(self, issues: list[tuple], bodies: dict[int, tuple[str, str]]) -> None:
+    def __init__(
+        self,
+        issues: list[tuple],
+        bodies: dict[int, tuple[str, str]],
+        comments: dict[int, list[str]] | None = None,
+    ) -> None:
         self._issues = issues
         self._bodies = bodies
+        self._comments = comments or {}
 
     async def list_open_issues_full(
         self, repo: str, *, limit: int = 20
@@ -41,6 +47,9 @@ class _FakeEpicGithub:
 
     async def get_issue(self, repo: str, number: int) -> Result[tuple[str, str], Error]:
         return Ok(self._bodies[number])
+
+    async def get_pr_comments(self, repo: str, number: int) -> Result[list[str], Error]:
+        return Ok(self._comments.get(number, []))
 
 
 _EPIC_FIXTURE = {
@@ -250,3 +259,47 @@ async def test_driver_redispacha_abaixo_do_teto(monkeypatch) -> None:  # type: i
     impl = await _impl_runs_287(store)
     assert len(impl) == 3  # os 2 que falharam + 1 NOVO despachado
     assert any(r.state is RunState.QUEUED for r in impl)
+
+
+# DoR completo SEM o marcador "Parte do épico #N" (prova a adoção pelo índice, não pelo corpo).
+_READY_SEM_MARCADOR = (
+    "## Contexto\nqualquer\n## Escopo\nqualquer\n"
+    "## Critérios de aceite\n- [ ] faz X\n## DoD\n- testes verdes\n"
+)
+
+
+def test_plan_epic_adota_filha_do_indice_sem_marcador() -> None:
+    # filha que NÃO cita "Parte do épico #7" no corpo só é adotada via índice do breakdown.
+    opens = [_issue(10, "corpo sem marcador de épico", ["status:to-do"])]
+    assert plan_epic(7, opens).total == 0  # sem índice → não é filha
+    plan = plan_epic(7, opens, index_children=frozenset({10}))  # com índice → adotada e pronta
+    assert plan.total == 1 and plan.ready == [10]
+
+
+def test_plan_epic_folha_com_checkbox_nao_vira_filha_epico() -> None:
+    # filha-épico é sinal ESTRUTURAL (título/label), não prosa+checkbox: folha citando o épico
+    # prosa + muitos checkboxes NÃO vai p/ subdivisão (bug #526) — tem de ser implementada.
+    corpo = "Este épico (#7) saiu.\n" + "\n".join(f"- [ ] passo {i}" for i in range(18))
+    opens = [(10, "Testar fluxo completo", corpo, ["status:to-do"], "open")]
+    plan = plan_epic(7, opens, index_children=frozenset({10}))
+    assert plan.to_subdivide == []  # NÃO é filha-épico
+    assert plan.ready == [10]       # é implementável
+
+
+async def test_driver_adota_filha_orfa_pelo_indice_e_despacha_impl() -> None:
+    # CAUSA-RAIZ (#526): a filha perdeu/nunca teve "Parte do épico #80" no corpo, só aparece no
+    # ÍNDICE do breakdown postado no épico. O driver tem de adotá-la assim mesmo e despachar IMPL —
+    # senão fica órfã (nunca implementada); o epic-closing a conta e trava o épico pra sempre.
+    issues = [
+        (80, "Épico: ciclo de vida", "", ["epic"], "open"),
+        (526, "Testar fluxo", _READY_SEM_MARCADOR, ["status:to-do"], "open"),  # sem marcador
+    ]
+    bodies = {80: ("Épico: ciclo de vida", ""), 526: ("Testar fluxo completo", _READY_SEM_MARCADOR)}
+    comments = {80: ["- [ ] #526 — Testar fluxo completo de atualização"]}  # índice do breakdown
+    github = _FakeEpicGithub(issues, bodies, comments)  # type: ignore[arg-type]
+    store = InMemoryStore()
+    await process_driver_tick(
+        store, github, tenant="acme", repos=["acme/app"], now=lambda: _T0, autonomy="free"
+    )
+    runs = [r for r in await store.list_runs("acme", 10) if r.issue_id == "526"]
+    assert len(runs) == 1 and runs[0].agent == "impl"  # adotada pelo índice → implementada

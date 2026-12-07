@@ -69,6 +69,16 @@ flowchart TB
 - **Fail-fast:** para na 1ª falha de criação (não deixa cadeia pela metade silenciosa); as já criadas
   permanecem e aparecem no comentário do épico.
 
+**Quem é filha do épico (duas fontes, UM conjunto).** O `Parte do épico #N` no corpo e o **índice**
+comentado no épico (`- [ ] #N — título`) devem apontar o MESMO conjunto. O **driver** (`epic_driver`)
+e o **review de fechamento** (`epic_closing`) agora leem AMBAS as fontes: filha = marcador no corpo
+**OU** presença no índice. Antes o driver só olhava o marcador — uma filha que o perdeu (ou nunca
+ganhou, só entrou no índice) ficava **órfã do driver** (nunca implementada), mas o epic-closing a
+contava pelo índice e **segurava o épico aberto pra sempre** (caso real: `arenavalendo/main#526`,
+folha do épico #80). E "filha é ela mesma um épico?" (→ subdividir, não codar) é sinal **estrutural**
+(label `epic` ou "épico"/"epic" no TÍTULO), não a heurística de corpo — senão uma folha com prosa +
+muitos checkboxes vira "épico" e some do despacho.
+
 **Incremento 4 — cockpit (endpoints + painel)**:
 
 - **`POST /issues/{n}/breakdown`** (propor) — checa `is_epic`, roda `breakdown_converse` semeado com

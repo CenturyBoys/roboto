@@ -12,15 +12,29 @@ próximas iterações. Re-rodar o driver pega o que destravou desde a última pa
 
 from __future__ import annotations
 
+import re
 from collections.abc import Awaitable, Callable
 from dataclasses import dataclass, field
 
-from roboto.agents.breakdown import is_epic
 from roboto.app.deps import blocked_by, blocking_labels
 from roboto.app.issue_graph import epic_parents
 
 # issue aberta crua: (número, título, corpo, labels, estado) — casa list_open_issues_full.
 OpenIssue = tuple[int, str, str, list[str], str]
+
+# "épico"/"epic" como PALAVRA no título — sinal ESTRUTURAL de que a filha é ELA MESMA um épico (→
+# subdividir, não codar). NÃO usamos a heurística de corpo do breakdown (`is_epic(title, body)`):
+# uma FOLHA que cita o épico pai em prosa + tem muitos checkboxes dava 2 sinais e vinha marcada como
+# épico, então o driver a mandava p/ subdivisão e NUNCA implementava (ex.: #526, folha do #80).
+_EPIC_TITLE = re.compile(r"\b[eé]pico\b|\bepic\b", re.IGNORECASE)
+
+
+def _child_is_epic(title: str, labels: list[str]) -> bool:
+    """A filha é ELA MESMA um épico (subdividir, não implementar)? Sinal estrutural e barato:
+    label `epic`, ou "épico"/"epic" no TÍTULO. Determinismo primeiro — não lê prosa do corpo."""
+    if any((lab or "").strip().lower() == "epic" for lab in labels):
+        return True
+    return bool(_EPIC_TITLE.search(title or ""))
 
 
 @dataclass(frozen=True)
@@ -50,14 +64,22 @@ def ready_issues(children: list[EpicChild], open_numbers: set[int]) -> list[int]
     ]
 
 
-def plan_epic(epic: int, open_issues: list[OpenIssue]) -> EpicPlan:
-    """Puro: a partir das issues ABERTAS, acha as filhas do ``epic`` ("Parte do épico #N") e separa
-    PRONTAS de ESPERANDO. Dep já fechada não aparece nas abertas → conta como resolvida."""
+def plan_epic(
+    epic: int, open_issues: list[OpenIssue], index_children: frozenset[int] = frozenset()
+) -> EpicPlan:
+    """Puro: a partir das issues ABERTAS, acha as filhas do ``epic`` e separa PRONTAS de ESPERANDO.
+    Dep já fechada não aparece nas abertas → conta como resolvida.
+
+    Uma issue é filha do épico se cita ``"Parte do épico #N"`` no corpo **OU** está no índice do
+    breakdown (``index_children``, linhas ``- [ ] #N — …`` postadas no épico). Antes só o marcador
+    do corpo contava — uma filha refinada que o perdeu (ou nunca ganhou) ficava ÓRFÃ do driver e
+    nunca era implementada, embora o epic-closing (que lê o índice) a contasse e segurasse o épico
+    aberto pra sempre. Agora as duas rotinas enxergam o MESMO conjunto de filhas."""
     open_numbers = {n for n, *_ in open_issues}
     children = [
-        EpicChild(n, blocked_by(body), bool(blocking_labels(labels)), is_epic(title, body))
+        EpicChild(n, blocked_by(body), bool(blocking_labels(labels)), _child_is_epic(title, labels))
         for (n, title, body, labels, _state) in open_issues
-        if epic in epic_parents(body)
+        if epic in epic_parents(body) or n in index_children
     ]
     subdividir = [c.number for c in children if c.is_epic]  # filha-épico → subdividir, não codar
     nao_epico = [c for c in children if not c.is_epic]
@@ -91,13 +113,14 @@ async def drive_epic(
     *, repo: str, epic: int, list_full: ListFull, is_active: IsActive, dispatch: Dispatch,
     wip_limit: int = 0, max_dispatch: int = 0,
     budget_usd: float = 0.0, spend_for: SpendFor | None = None,
-    subdivide: Subdivide | None = None,
+    subdivide: Subdivide | None = None, index_children: frozenset[int] = frozenset(),
 ) -> DriveResult:
     """Planeja o épico e DESPACHA as filhas prontas que ainda não têm impl ativo (respeitando WIP,
     ``max_dispatch`` e o TETO DE BUDGET do épico). Não mergeia nem subdivide (guarda-corpos). O teto
     (``budget_usd``) é um freio AUTÔNOMO: o épico rodando sozinho amplifica custo — se o gasto das
-    filhas já passou do teto, NÃO despacha mais (humano decide). Re-rodar pega o que destravou."""
-    plan = plan_epic(epic, await list_full(repo))
+    filhas já passou do teto, NÃO despacha mais (humano decide). Re-rodar pega o que destravou.
+    ``index_children`` = filhas vindas do índice do breakdown (ver ``plan_epic``)."""
+    plan = plan_epic(epic, await list_full(repo), index_children)
     spent = await spend_for(plan.ready + plan.waiting) if spend_for is not None else 0.0
     if budget_usd > 0 and spent >= budget_usd:
         # teto estourado: trava o despacho (o épico não queima além do limite sem humano)
