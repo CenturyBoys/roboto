@@ -1,11 +1,14 @@
-# Fluxos do roboto — refinamento, implementação e code review
+# Fluxos do roboto — refinamento, implementação, code review, breakdown e merge
 
-Visão geral dos **três grandes fluxos** do sistema, como funcionam hoje (código real) e onde estão
+Visão geral dos **grandes fluxos** do sistema, como funcionam hoje (código real) e onde estão
 os gates. Um documento por etapa:
 
 1. [Refinamento](01-refinamento.md) — ideia → issue acionável (DoR).
 2. [Implementação](02-implementacao.md) — issue → branch → PR.
-3. [Code review](03-code-review.md) — PR → veredito → correção (merge = humano).
+3. [Code review](03-code-review.md) — PR → veredito → correção.
+4. [Breakdown de épico](04-breakdown-epico.md) — épico → sub-issues (bom julgamento).
+5. [Merge & fila de PR](05-merge-e-fila-de-pr.md) — PR aprovado → mergeado, resolvendo a fila
+   (humano por padrão; auto-merge resiliente sob `ROBOTO_AUTO_MERGE`).
 
 Dois princípios atravessam tudo (AGENTS.md): **determinismo primeiro** (código no roteamento; LLM só
 no julgamento/geração) e **output do modelo = proposta; política determinística decide**.
@@ -31,7 +34,11 @@ flowchart LR
       rev{review<br/>reviewer ≠ autor}
       corr[correção<br/>com feedback]
     end
-    merge{{Merge humano<br/>D7}}:::human
+    subgraph M[5. Merge & fila de PR]
+      am{auto-merge<br/>ligado?}
+      niveis[merge / update-branch /<br/>motor resolve conflito]
+    end
+    mergeH{{Merge humano<br/>D7}}:::human
 
     ideia --> conv --> gateDoR -->|aprovado| ok -->|materializa| issue
     gateDoR -->|reprovado| conv
@@ -39,12 +46,16 @@ flowchart LR
     ready -->|incompleta| issue
     ready -->|pronta| tier --> motor --> pr --> rev
     rev -->|reprovado| corr --> motor
-    rev -->|aprovado| merge
+    rev -->|aprovado| am
+    am -->|não (default, D7)| mergeH
+    am -->|sim| niveis
 
     classDef human fill:#ffe9b3,stroke:#d9a400,color:#000;
 ```
 
-O **merge nunca é automático** (D7): aprovado pelo review, o PR fica OPEN aguardando o humano.
+O **merge é humano por padrão** (D7): aprovado pelo review, o PR fica OPEN aguardando o humano. Com
+`ROBOTO_AUTO_MERGE=1`, o [fluxo 5](05-merge-e-fila-de-pr.md) fecha o laço (resolução de máquina ainda
+passa por review). Épico largo passa antes pelo [breakdown](04-breakdown-epico.md).
 
 ## Máquina de estados do run (orquestrador)
 
@@ -88,8 +99,6 @@ Além das três etapas, estes processos existem hoje e aparecem nos documentos:
 
 ## O que ainda NÃO existe (lacunas conhecidas)
 
-- **Gate humano de merge não é um passo automatizado** — é intencional (D7): o fleet para no PR
-  aprovado. Não há automação de merge, e não deve haver sem gate.
 - **Auto-atribuição da issue ao pegar a tarefa** — hoje o assignee é só filtro de opt-in, o bot não
   se marca como responsável. → issue [roboto#150](https://github.com/CenturyBoys/roboto/issues/150).
 - **Re-review com contexto completo do PR** — o review é stateless (só o diff), cego aos comentários
