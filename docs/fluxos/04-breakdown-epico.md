@@ -79,6 +79,12 @@ folha do épico #80). E "filha é ela mesma um épico?" (→ subdividir, não co
 (label `epic` ou "épico"/"epic" no TÍTULO), não a heurística de corpo — senão uma folha com prosa +
 muitos checkboxes vira "épico" e some do despacho.
 
+> **Follow-up de fechamento conta como filha.** Quando as filhas do índice fecham e o review de
+> fechamento acha lacunas, o `epic_closing` abre uma issue de **follow-up** com `Parte do épico #N` no
+> corpo — mas ela NÃO entra no índice comentado. Como o guard de "filha aberta" agora lê as **duas
+> fontes**, esse follow-up ABERTO segura o re-tick: sem isso o guard só via o índice (todo fechado) e
+> criava um follow-up NOVO a cada tick de 5 min (spam real: `arenavalendo/main#538/#539/#540`).
+
 **Incremento 4 — cockpit (endpoints + painel)**:
 
 - **`POST /issues/{n}/breakdown`** (propor) — checa `is_epic`, roda `breakdown_converse` semeado com
