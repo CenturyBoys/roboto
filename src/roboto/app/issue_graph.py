@@ -20,11 +20,26 @@ import re
 from collections.abc import Iterable, Sequence
 from dataclasses import dataclass
 
-from roboto.agents.breakdown import is_epic
 from roboto.app.deps import blocked_by
 
 # "Parte do épico #N" (como o breakdown_apply grava nas sub-issues) → N é o épico desta filha.
 _EPIC_PARENT = re.compile(r"parte do [eé]pico\s*#(\d+)", re.IGNORECASE)
+# "épico"/"epic" como PALAVRA no TÍTULO (sinal forte e barato). NÃO olhamos o corpo: uma FOLHA que
+# menciona "este épico #N" em prosa + tem muitos checkboxes enganava o is_epic do breakdown e vinha
+# marcada como épico no mapa (bug: #526 era folha e aparecia como épico). No grafo, épico = tem o
+# label `epic`, ou "épico" no título, ou é PAI de alguma filha (ver _epic_node).
+_EPIC_TITLE = re.compile(r"\b[eé]pico\b|\bepic\b", re.IGNORECASE)
+
+
+def _epic_node(title: str, labels: Sequence[str], is_parent: bool) -> bool:
+    """Um nó é ÉPICO no grafo se: é PAI de alguma filha (alguém o aponta como épico/sub-issue), OU
+    tem o label `epic`, OU "épico"/"epic" no TÍTULO. Não usa prosa+checkbox do corpo (falso-positivo
+    em folhas que citam o épico pai)."""
+    if is_parent:
+        return True
+    if any((lab or "").strip().lower() == "epic" for lab in labels):
+        return True
+    return bool(_EPIC_TITLE.search(title or ""))
 
 
 @dataclass(frozen=True)
@@ -79,8 +94,16 @@ def build_graph(
     ``subIssues``) colapsa; arestas de KINDS diferentes convivem (épico-nosso × sub-issue-nativa).
     ``xref`` só entra se ambas as pontas forem issues conhecidas (corta o ruído de PRs/fechadas).
     """
+    native_edges = list(native_edges)  # materializa: iteramos 2x (parents+loop); gerador esgotaria
+    # PAIS: quem é apontado como épico/pai de sub-issue (nossa "Parte do épico #N" + nativas). Usado
+    # p/ marcar o nó como épico SEM a heurística de corpo (que dava falso-positivo em folha).
+    parents: set[int] = {e for i in issues for e in epic_parents(i.body)}
+    parents |= {s for s, _t, k in native_edges if k in ("epic-child", "subissue-native")}
     nodes = [
-        IssueNode(i.number, i.title, list(i.labels), is_epic(i.title, i.body), i.state)
+        IssueNode(
+            i.number, i.title, list(i.labels),
+            _epic_node(i.title, i.labels, i.number in parents), i.state,
+        )
         for i in issues
     ]
     known = {n.number for n in nodes}
