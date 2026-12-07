@@ -36,8 +36,9 @@ def test_any_markers_left_lista_os_que_sobraram() -> None:
 
 
 class _Git:
-    def __init__(self, conflicted: list[str]) -> None:
+    def __init__(self, conflicted: list[str], merge_raises: bool = False) -> None:
         self._conflicted = conflicted
+        self._merge_raises = merge_raises
         self.calls: list[str] = []
         self.pushed = False
         self.aborted = False
@@ -48,6 +49,8 @@ class _Git:
 
     async def merge_base_into_head(self, base: str) -> list[str]:
         self.calls.append(f"merge {base}")
+        if self._merge_raises:
+            raise RuntimeError("merge falhou: árvore suja (M5)")
         return self._conflicted
 
     async def merge_abort(self) -> None:
@@ -72,6 +75,9 @@ class _FileIO:
 
     def write(self, path: str, content: str) -> None:
         self.disk[path] = content
+
+    def exists(self, path: str) -> bool:
+        return path in self.disk
 
 
 class _Resolver:
@@ -121,6 +127,31 @@ async def test_motor_falhou_aborta_e_escala() -> None:
     git = _Git(conflicted=["a.ts"])
     fio = _FileIO({"a.ts": "<<<<<<< HEAD\nx\n=======\ny\n>>>>>>> develop\n"})
     resolver = _Resolver(Err(object()))  # motor não deu conta
+    status, files = await resolve_conflict(
+        git=git, fileio=fio, resolver=resolver, branch="roboto/run-9", base="develop"
+    )
+    assert status == "escalate" and git.aborted and not git.pushed
+
+
+async def test_b1_arquivo_em_conflito_ausente_escala() -> None:
+    # B1: conflito modify/delete — o motor deixou o arquivo AUSENTE. Lendo como "" o guard achava
+    # "limpo" e empurrava merge pela metade. Agora: ausente → aborta + escala.
+    git = _Git(conflicted=["sumiu.ts"])
+    fio = _FileIO({})  # arquivo NÃO existe no disco
+    resolver = _Resolver(Ok({}))  # motor "resolveu" (não escreveu nada)
+    status, files = await resolve_conflict(
+        git=git, fileio=fio, resolver=resolver, branch="roboto/run-9", base="develop"
+    )
+    assert status == "escalate" and git.aborted and not git.pushed and not git.committed
+    assert files == ["sumiu.ts"]
+
+
+async def test_m5_merge_erro_real_aborta_e_escala() -> None:
+    # M5: merge rc!=0 SEM conflito de arquivo (árvore suja/índice) → GitError → NÃO trata como
+    # "clean" (empurraria lixo). Aborta e escala.
+    git = _Git(conflicted=[], merge_raises=True)
+    fio = _FileIO({})
+    resolver = _Resolver(Ok({}))
     status, files = await resolve_conflict(
         git=git, fileio=fio, resolver=resolver, branch="roboto/run-9", base="develop"
     )

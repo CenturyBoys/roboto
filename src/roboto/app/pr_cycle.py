@@ -1256,17 +1256,13 @@ async def run_pr_cycle(
             aprovado and os.environ.get("ROBOTO_AUTO_MERGE", "0") in ("1", "true", "yes")
             and store is not None and now is not None
         ):
-            head = await github.get_pr_head(run.repo, pr.number)
-            sha = head.value if isinstance(head, Ok) else ""
+            # só vira approved + zera merge_tries (tentativa fresca, #382 B2). NÃO mexe nos shas:
+            # get_pr_head é o NOME DA BRANCH, não o sha (#381) — quem mantém os shas é o poll.
             prev = await store.get_pr_state(run.tenant, run.repo, pr.number)
-            base = prev or PrState(last_seen_sha=sha, last_activity_at=now, reviewed_sha=sha)
+            base = prev or PrState(last_seen_sha="", last_activity_at=now, reviewed_sha="")
             await store.set_pr_state(
                 run.tenant, run.repo, pr.number,
-                dataclasses.replace(
-                    base, approved=True,
-                    last_seen_sha=sha or base.last_seen_sha,
-                    reviewed_sha=sha or base.reviewed_sha,
-                ),
+                dataclasses.replace(base, approved=True, merge_tries=0),
             )
             await store.append_session_event(
                 run.tenant, run.id, "message", now,
@@ -1815,8 +1811,11 @@ async def process_correct_tick(
                 base_am = prev_am or PrState(
                     last_seen_sha="", last_activity_at=moment, reviewed_sha=""
                 )
+                # aprovação FRESCA = tentativa FRESCA: zera merge_tries (#382 B2). Sem isto, um PR
+                # que já escalou (tries>=max) escala de novo na hora, sem nunca re-tentar o merge.
                 await store.set_pr_state(
-                    run.tenant, run.repo, pr_number, dataclasses.replace(base_am, approved=True)
+                    run.tenant, run.repo, pr_number,
+                    dataclasses.replace(base_am, approved=True, merge_tries=0),
                 )
             await store.set_state(run.id, RunState.DONE, moment)
             return

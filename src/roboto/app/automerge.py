@@ -87,7 +87,9 @@ async def process_automerge_tick(
             if st is None or not st.approved:
                 continue  # só toca PR que o fleet aprovou (o gate do auto-merge)
             is_merged = await github.pr_merged(repo, number)
-            merged = isinstance(is_merged, Ok) and is_merged.value
+            if isinstance(is_merged, Err):
+                continue  # não confirmei se já mergeou → NÃO tenta mergear de novo (#382 m8)
+            merged = is_merged.value
             ms = await github.pr_mergeable_state(repo, number)
             state_str = ms.value if isinstance(ms, Ok) else "unknown"
             action = should_automerge(
