@@ -19,6 +19,7 @@ from roboto.agents.refiner import IssueDraft
 from roboto.agents.review import check_issue_readiness
 from roboto.app.code_intel_brief import code_intel_brief
 from roboto.app.engine_loop import TurnOutcome, drive_turn
+from roboto.app.epic_closing import extract_children
 from roboto.app.epic_driver import drive_epic
 from roboto.app.epic_signal import assess_epic, epic_advisory
 from roboto.app.inbound import IssueLister, dispatch_inbound
@@ -285,6 +286,10 @@ class _EpicSource(Protocol):
 
     async def get_issue(self, repo: str, number: int) -> Result[tuple[str, str], Error]: ...
 
+    # comentários do épico (pra ler o índice do breakdown "- [ ] #N — …" e adotar filhas órfãs do
+    # marcador no corpo). Mesmo endpoint de issue/PR — reusa o do epic_closing.
+    async def get_pr_comments(self, repo: str, number: int) -> Result[list[str], Error]: ...
+
 
 async def process_driver_tick(
     store: Store,
@@ -373,10 +378,17 @@ async def process_driver_tick(
             return total
 
         for epic in epics:
+            # filhas do ÍNDICE do breakdown (as linhas "- [ ] #N — …" postadas no épico): adota as
+            # que perderam/nunca tiveram o marcador "Parte do épico #N" no corpo (senão ficam órfãs
+            # do driver — nunca implementadas — mas contadas pelo epic-closing, travando o épico).
+            idx: frozenset[int] = frozenset()
+            got_comments = await github.get_pr_comments(repo, epic)
+            if isinstance(got_comments, Ok):
+                idx = frozenset(n for n, _t in extract_children(got_comments.value))
             await drive_epic(
                 repo=repo, epic=epic, list_full=_list_full, is_active=_is_active,
                 dispatch=_dispatch, wip_limit=wip_limit, budget_usd=budget_usd,
-                spend_for=_spend_for, subdivide=_subdivide,
+                spend_for=_spend_for, subdivide=_subdivide, index_children=idx,
             )
 
 
