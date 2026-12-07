@@ -145,6 +145,19 @@ async def test_tick_pula_se_ha_filha_aberta() -> None:
     assert out == [] and gh.posted == []
 
 
+async def test_tick_nao_recria_followup_aberto_fora_do_indice() -> None:
+    # CAUSA do spam (#538/#539/#540): o follow-up que o tick cria declara "Parte do épico #N"
+    # no CORPO, mas NÃO entra no índice. Se o guard só olhasse o índice (todo fechado), ele
+    # revalidaria e criaria um follow-up NOVO a cada tick. Com o follow-up ABERTO contado como filha
+    # (pelo marcador no corpo), o tick PULA — sem revalidar, sem criar outro.
+    comp = Completion(text="VEREDITO: incompleto\nRESUMO: x\nLACUNAS:\n- y", model="judge")
+    opens = [_EPIC_ROW, (538, "Follow-up do épico #73: lacunas", "Parte do épico #73.", [], "open")]
+    gh = _FakeGithub(opens, {73: [_INDEX]})  # índice todo fechado; só o follow-up #538 aberto
+    gw = _FakeGateway(comp)
+    out = await process_epic_closing_tick(gh, gw, repos=["acme/app"], autoclose=True)
+    assert out == [] and gh.created == [] and gw.calls == 0  # não revalida nem cria outro follow-up
+
+
 async def test_tick_idempotente_nao_reposta() -> None:
     # já tem comentário de conclusão (marker) → pula.
     gh = _FakeGithub([_EPIC_ROW], {73: [_INDEX, CONCLUSION_MARKER + "\nparecer anterior"]})

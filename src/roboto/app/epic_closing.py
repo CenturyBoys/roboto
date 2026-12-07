@@ -2,7 +2,10 @@
 um review valida se a META foi cumprida PONTA A PONTA — não basta cada peça ter saído; o objetivo
 TRANSVERSAL (integração coerente, docs end-to-end, travas/regras) tem de existir. Então POSTA um
 comentário de conclusão no épico. NÃO fecha o épico (gate humano, como o merge). Idempotente: marca
-o comentário (não re-posta). Filhas = o comentário-índice do breakdown (``- [ ] #N — título``).
+o comentário (não re-posta). Filhas = o comentário-índice do breakdown (``- [ ] #N — título``) E
+quem declara ``Parte do épico #N`` no corpo (mesmo conjunto do driver) — isto inclui os PRÓPRIOS
+follow-ups que este tick cria, sem o quê o guard de "filha aberta" não os via e re-criava follow-up
+a cada tick (spam).
 
 Puro/injetável (tick recebe github + gateway fakes no teste): decisão testável sem rede/LLM vivo."""
 
@@ -14,6 +17,7 @@ from dataclasses import dataclass, field
 from typing import Any, Protocol
 
 from roboto.agents.breakdown import is_epic
+from roboto.app.issue_graph import epic_parents
 from roboto.llm.port import ChatMessage, ModelGateway, Tier
 from roboto.orchestrator.model import Error
 from roboto.result import Ok, Result
@@ -177,8 +181,15 @@ async def process_epic_closing_tick(
             children = extract_children(comments)
             if not children:
                 continue  # épico sem índice de filhas → não conclui
-            if any(cn in open_nums for cn, _ in children):
-                continue  # ainda há filha ABERTA → épico não terminou
+            # Guard de "filha aberta": conta o índice E quem declara "Parte do épico #N" no
+            # CORPO — em especial os follow-ups que este tick cria (NÃO entram no índice
+            # comentado). Sem isto o guard só via o índice (todas fechadas) e re-criava follow-up a
+            # CADA TICK (spam: #538/#539/#540…); um follow-up ABERTO agora segura o re-tick até ser
+            # resolvido. Mesmo conjunto de filhas do driver (ver docs/fluxos/04-breakdown-epico).
+            body_children = {n for (n, _t, b, _lb, _st) in opens if en in epic_parents(b)}
+            child_nums = {cn for cn, _ in children} | body_children
+            if any(cn in open_nums for cn in child_nums):
+                continue  # ainda há filha ABERTA (ou follow-up aberto) → épico não terminou
             res = await gateway.complete(build_messages(et, eb, children), Tier.JUDGE)
             if not isinstance(res, Ok):
                 continue
