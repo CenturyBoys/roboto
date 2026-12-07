@@ -1423,6 +1423,8 @@ async def test_correct_tick_aprovado_marca_approved_no_pr_state(
     )
     st = await store.get_pr_state("acme", "acme/app", 531)
     assert st is not None and st.approved is True  # marcado → auto-merge vai agir
+    # NÃO corrompe os shas com o nome da branch (get_pr_head é branch, não sha) — poll mantém o sha
+    assert "roboto/" not in st.reviewed_sha and "roboto/" not in st.last_seen_sha
 
 
 async def test_correct_tick_ci_red_forces_correction_even_if_judge_approves() -> None:

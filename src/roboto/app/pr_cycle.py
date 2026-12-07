@@ -1806,23 +1806,17 @@ async def process_correct_tick(
                 run.tenant, run.id, "message", moment,
                 text=f"✅ review aprovado + {ci_txt} — nada a corrigir",
             )
-            # AUTO-MERGE (#370/#374/#376): o correct aprovou → marca `approved` no pr_state p/ o
-            # laço de merge pegar (mergeia quando CLEAN / resolve a fila). Sem isto, PR vindo pelo
-            # poll→correct era aprovado mas NUNCA marcado → o auto-merge não tocava (gap ao vivo).
+            # AUTO-MERGE (#370/#374/#376): o correct aprovou → só vira `approved=True` (o laço só
+            # olha approved + mergeable AO VIVO; não usa os shas daqui). NÃO mexe em last_seen_sha/
+            # reviewed_sha: quem os mantém é o poll (sha REAL) — antes eu gravava o get_pr_head, que
+            # é o NOME DA BRANCH, corrompendo reviewed_sha e fazendo o poll re-revisar à toa.
             if os.environ.get("ROBOTO_AUTO_MERGE", "0") in ("1", "true", "yes"):
-                head_am = await github.get_pr_head(run.repo, pr_number)
-                sha_am = head_am.value if isinstance(head_am, Ok) else ""
                 prev_am = await store.get_pr_state(run.tenant, run.repo, pr_number)
                 base_am = prev_am or PrState(
-                    last_seen_sha=sha_am, last_activity_at=moment, reviewed_sha=sha_am
+                    last_seen_sha="", last_activity_at=moment, reviewed_sha=""
                 )
                 await store.set_pr_state(
-                    run.tenant, run.repo, pr_number,
-                    dataclasses.replace(
-                        base_am, approved=True,
-                        last_seen_sha=sha_am or base_am.last_seen_sha,
-                        reviewed_sha=sha_am or base_am.reviewed_sha,
-                    ),
+                    run.tenant, run.repo, pr_number, dataclasses.replace(base_am, approved=True)
                 )
             await store.set_state(run.id, RunState.DONE, moment)
             return
