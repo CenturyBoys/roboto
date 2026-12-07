@@ -3,6 +3,7 @@ import { cn } from '@/lib/utils'
 import { Button } from '@/components/ui/button'
 import { Icon } from '@/components/ui/icon'
 import { NAV, type View } from '@/components/shell/nav'
+import { FleetNav } from '@/components/shell/FleetNav'
 import { autonomyMeta } from '@/lib/autonomy'
 import type { Connection } from '@/lib/connections'
 
@@ -147,10 +148,15 @@ export function Sidebar({
   pendingCount,
   token,
   canInstall,
+  auto,
+  selectedRun,
   onSwitch,
   onConnect,
   onRemove,
   onNavigate,
+  onOpenOverview,
+  onOpenConversation,
+  onOpenEpic,
   onSaveToken,
   onInstall,
   className,
@@ -163,10 +169,15 @@ export function Sidebar({
   pendingCount: number
   token: string
   canInstall: boolean
+  auto: boolean
+  selectedRun: number | null
   onSwitch: (id: string) => void
   onConnect: () => void
   onRemove: (id: string) => void
   onNavigate: (v: View) => void
+  onOpenOverview: () => void
+  onOpenConversation: (runId: number) => void
+  onOpenEpic: (n: number) => void
   onSaveToken: (t: string) => void
   onInstall: () => void
   className?: string
@@ -211,8 +222,18 @@ export function Sidebar({
 
       <div className="my-3 border-t border-border" />
 
-      {/* NAV (escopada ao agente ativo) */}
-      <nav aria-label="Navegação principal" className="flex flex-col gap-0.5 px-2">
+      {/* NAV (escopada ao agente ativo): Frota é a seção expansível de CONVERSAS no topo; o resto
+          são itens planos. min-h-0 + a lista interna rolável garantem que Inbox/Mapa/Config não
+          saiam da tela quando há muitas conversas. */}
+      <nav aria-label="Navegação principal" className="flex min-h-0 flex-1 flex-col gap-0.5 px-2">
+        <FleetNav
+          execsActive={view === 'execs'}
+          selectedRun={selectedRun}
+          auto={auto}
+          onOpenOverview={onOpenOverview}
+          onOpenConversation={onOpenConversation}
+          onOpenEpic={onOpenEpic}
+        />
         {NAV.map((def) => (
           <NavItem
             key={def.view}

@@ -18,7 +18,8 @@ export type View =
 export type NavDef = { view: View; label: string; icon: IconName }
 
 export const NAV: NavDef[] = [
-  { view: 'execs', label: 'Frota', icon: 'execs' },
+  // 'Frota' (execs) NÃO está aqui: virou uma SEÇÃO EXPANSÍVEL própria no topo do Sidebar
+  // (FleetNav — lista de conversas no rail, #388). Segue no union e no MOBILE_TABS.
   { view: 'interactions', label: 'Inbox', icon: 'bell' },
   // 'Issues' saiu do NAV: o Mapa já mostra as issues em árvore e abre o detalhe ao clicar (a view
   // 'issues' segue existindo p/ o detalhe via openIssueFromMap — só não é mais uma aba redundante).

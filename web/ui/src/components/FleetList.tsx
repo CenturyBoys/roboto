@@ -1,7 +1,6 @@
-import { useCallback, useEffect, useMemo, useState } from 'react'
-import { getCosts, getIssueTree, listExecutions, listInteractions } from '@/lib/api'
-import type { Execution, IssueGraph } from '@/types'
-import { groupConversations, convBucket, type Conversation } from '@/lib/fleet'
+import { useMemo, useState } from 'react'
+import { convBucket, type Conversation } from '@/lib/fleet'
+import { useConversations } from '@/lib/use-conversations'
 import { timeAgo } from '@/lib/format'
 import { cn } from '@/lib/utils'
 import { Stat } from './ui/stat'
@@ -47,37 +46,9 @@ export function FleetList({
   onOpenRun: (runId: number) => void
   onOpenEpic: (n: number) => void
 }) {
-  const [convs, setConvs] = useState<Conversation[] | null>(null)
-  const [error, setError] = useState<string | null>(null)
+  const { convs, error, reload } = useConversations(auto)
   const [bucket, setBucket] = useState('todos')
   const [q, setQ] = useState('')
-
-  const load = useCallback(async () => {
-    try {
-      const [ex, tree, costs, inter] = await Promise.all([
-        listExecutions({ limit: 200 }),
-        getIssueTree().catch(() => null as IssueGraph | null),
-        getCosts().catch(() => null),
-        listInteractions().catch(() => ({ interactions: [] })),
-      ])
-      const costByRun: Record<number, { tokens: number; cost_usd: number }> = {}
-      for (const r of costs?.by_execution ?? []) costByRun[r.run_id] = { tokens: r.tokens, cost_usd: r.cost_usd }
-      const pending = new Set((inter.interactions ?? []).filter((i) => i.status === 'pending').map((i) => i.execution_id))
-      setConvs(groupConversations(ex.executions as Execution[], tree, costByRun, pending))
-      setError(null)
-    } catch {
-      setError('Não consegui carregar a frota. Verifique o token do console.')
-    }
-  }, [])
-
-  useEffect(() => {
-    void load()
-  }, [load])
-  useEffect(() => {
-    if (!auto) return
-    const t = setInterval(() => void load(), 4000)
-    return () => clearInterval(t)
-  }, [auto, load])
 
   const counts = useMemo(() => {
     const c: Record<string, number> = { todos: convs?.length ?? 0 }
@@ -97,7 +68,7 @@ export function FleetList({
   const rest = filtered.filter((c) => !c.needsYou && !c.live)
 
   if (convs === null && !error) return <TableSkeleton rows={6} cols={3} />
-  if (error) return <ErrorState message={error} onRetry={() => void load()} />
+  if (error) return <ErrorState message={error} onRetry={reload} />
 
   const open = (c: Conversation) => (c.isEpic && c.latestRunId === 0 ? onOpenEpic(Number(c.issueId)) : onOpenRun(c.latestRunId))
 

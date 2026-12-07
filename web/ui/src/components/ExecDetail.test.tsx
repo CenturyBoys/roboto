@@ -35,9 +35,14 @@ beforeEach(() => {
     'fetch',
     vi.fn(async (url: string, init?: RequestInit) => {
       if (init?.method === 'POST') posted.push(url)
-      const body = url.endsWith('/allow-secret')
+      const u = String(url)
+      const body = u.endsWith('/allow-secret')
         ? { id: 21, state: 'queued' }
-        : DETAIL
+        : u.endsWith('/events')
+          ? { events: [], phases: {} }
+          : /\/issues\/\d+$/.test(u) // getIssue (card de cabeçalho): título+descrição
+            ? { number: 231, title: 'Tela de resgate', body: 'Descrição da issue 231.', dor: {} }
+            : DETAIL
       return new Response(JSON.stringify(body), {
         status: 200,
         headers: { 'content-type': 'application/json' },
@@ -61,4 +66,14 @@ test('não mostra o override quando não é secret_blocked', async () => {
   await screen.findByLabelText('voltar') // montou
   expect(screen.queryByTestId('exec-allow-secret')).toBeNull()
   DETAIL.secret_blocked = true // restaura p/ outros testes
+})
+
+test('mostra o card de cabeçalho da issue (título + descrição) no topo da thread (#388)', async () => {
+  render(<ExecDetail id={21} onBack={() => {}} onOpenRun={() => {}} />)
+  const card = await screen.findByTestId('issue-header-card')
+  expect(card).toHaveTextContent('Tela de resgate')
+  expect(card).toHaveTextContent('Descrição da issue 231.')
+  // link pro GitHub da issue
+  const link = screen.getByRole('link', { name: /#231/ })
+  expect(link).toHaveAttribute('href', 'https://github.com/arenavalendo/main/issues/231')
 })

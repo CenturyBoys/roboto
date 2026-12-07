@@ -129,6 +129,25 @@ export function AppShell() {
     void probeAll(listConnections())
   }
 
+  // abre uma conversa (thread) da Frota direto do rail; no mobile, fecha a gaveta (cara de chat).
+  const openConversation = (runId: number) => {
+    setSelectedIssue(null)
+    setView('execs')
+    setSelected(runId)
+    setDrawerOpen(false)
+  }
+  const openOverview = () => {
+    setSelectedIssue(null)
+    setView('execs')
+    setSelected(null)
+    setDrawerOpen(false)
+  }
+  const openEpic = (n: number) => {
+    setSelectedEpic(n)
+    setView('epic')
+    setDrawerOpen(false)
+  }
+
   const sidebar = (closeOnNav: boolean) => (
     <Sidebar
       connections={connections}
@@ -139,6 +158,8 @@ export function AppShell() {
       pendingCount={pending}
       token={active?.token ?? ''}
       canInstall={canInstall}
+      auto={auto}
+      selectedRun={selected}
       onSwitch={switchAgent}
       onConnect={() => {
         setDialogOpen(true)
@@ -146,6 +167,9 @@ export function AppShell() {
       }}
       onRemove={onRemove}
       onNavigate={go}
+      onOpenOverview={openOverview}
+      onOpenConversation={openConversation}
+      onOpenEpic={openEpic}
       onSaveToken={onSaveToken}
       onInstall={install}
     />
@@ -260,12 +284,15 @@ export function AppShell() {
             {/* tab bar inferior (celular): 4 views de alta frequência; o resto fica na gaveta */}
             <nav aria-label="Navegação por abas" className="fixed bottom-0 left-0 right-0 z-30 flex h-16 border-t border-border bg-surface pb-[env(safe-area-inset-bottom)] lg:hidden">
               {MOBILE_TABS.map((v) => {
-                const def = NAV.find((n) => n.view === v)!
+                // 'execs' (Frota) não está mais no NAV (virou a seção expansível, #388) — meta fixa.
+                const def = NAV.find((n) => n.view === v) ?? { view: v, label: 'Frota', icon: 'execs' as const }
                 const on = view === v
                 return (
                   <button
                     key={v}
-                    onClick={() => go(v)}
+                    // 'Frota' no mobile abre a GAVETA na seção de conversas (a lista vive no rail,
+                    // não numa tela cheia) — o resto navega normal. (#388)
+                    onClick={() => (v === 'execs' ? setDrawerOpen(true) : go(v))}
                     className={cn(
                       'relative flex flex-1 flex-col items-center justify-center gap-0.5 text-[11px]',
                       on ? 'text-foreground' : 'text-muted',
