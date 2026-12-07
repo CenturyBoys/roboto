@@ -3,6 +3,7 @@ import type { IconName } from '@/components/ui/icon'
 // As views da torre (escopadas ao agente ativo). Ordem segue o spec de UX: Interações sobe pro 3º
 // lugar (é a caixa de aprovações, alta frequência num produto centrado em confiança) e ganha badge.
 export type View =
+  | 'home' // boas-vindas / estado-vazio da área principal (default ao abrir, #389)
   | 'monitor'
   | 'execs'
   | 'interactions'
@@ -18,7 +19,8 @@ export type View =
 export type NavDef = { view: View; label: string; icon: IconName }
 
 export const NAV: NavDef[] = [
-  { view: 'execs', label: 'Frota', icon: 'execs' },
+  // 'Frota' (execs) NÃO está aqui: virou uma SEÇÃO EXPANSÍVEL própria no topo do Sidebar
+  // (FleetNav — lista de conversas no rail, #388). Segue no union e no MOBILE_TABS.
   { view: 'interactions', label: 'Inbox', icon: 'bell' },
   // 'Issues' saiu do NAV: o Mapa já mostra as issues em árvore e abre o detalhe ao clicar (a view
   // 'issues' segue existindo p/ o detalhe via openIssueFromMap — só não é mais uma aba redundante).

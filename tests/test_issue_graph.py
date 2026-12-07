@@ -7,8 +7,10 @@ das NOSSAS deps com as NATIVAS do GitHub, e o corte de ``xref`` entre issues des
 from __future__ import annotations
 
 import httpx
+import pytest
 
 from roboto.app.issue_graph import RawIssue, build_graph
+from roboto.app.issue_tree_cache import tree_cache
 from roboto.orchestrator.model import Error
 from roboto.orchestrator.store import InMemoryStore
 from roboto.result import Err, Ok, Result
@@ -16,6 +18,13 @@ from roboto.web.console import build_console
 
 _TOKEN = "console-secret"
 _AUTH = {"Authorization": f"Bearer {_TOKEN}"}
+
+
+@pytest.fixture(autouse=True)
+def _reset_tree_cache() -> None:
+    # o cache do tree é singleton de processo (#389); zera entre testes p/ cada um computar o SEU
+    # fake (em prod o tick de fundo sobrescreve — aqui não há tick).
+    tree_cache().reset()
 
 
 def _edges(graph: object) -> set[tuple[int, int, str]]:
@@ -92,10 +101,12 @@ class _FakeIssues:
         self._full = full
         self._native = native or []
         self._native_err = native_err
+        self.full_calls = 0  # quantas vezes bateu no "GitHub" (p/ provar o cache)
 
     async def list_open_issues_full(
         self, repo: str, *, limit: int = 20
     ) -> Result[list[tuple[int, str, str, list[str], str]], Error]:
+        self.full_calls += 1
         return Ok(self._full)
 
     async def native_issue_links(
@@ -146,3 +157,39 @@ async def test_tree_degrades_when_native_fails() -> None:
         data = (await c.get("/issues/tree", headers=_AUTH)).json()
     assert [n["number"] for n in data["nodes"]] == [2]
     assert {(e["from"], e["to"], e["kind"]) for e in data["edges"]} == {(1, 2, "epic-child")}
+
+
+async def test_tree_boot_computa_sob_demanda_e_cacheia() -> None:
+    # cache vazio (boot): o endpoint computa UMA vez (bate no "GitHub") e popula o snapshot.
+    store = InMemoryStore()
+    src = _FakeIssues(full=[(1, "Épico X", "guarda-chuva", ["epic"], "open")])
+    async with _client(store, src) as c:
+        data = (await c.get("/issues/tree", headers=_AUTH)).json()
+    assert [n["number"] for n in data["nodes"]] == [1]
+    assert src.full_calls == 1  # computou sob demanda
+    assert tree_cache().get("acme/app") is not None  # populou o snapshot
+
+
+async def test_tree_serve_snapshot_sem_rebater_no_github() -> None:
+    # #389: com o snapshot já no cache (o tick preencheria), o endpoint SERVE sem rebater no GitHub.
+    store = InMemoryStore()
+    src = _FakeIssues(full=[(1, "Épico X", "x", ["epic"], "open")])
+    async with _client(store, src) as c:
+        await c.get("/issues/tree", headers=_AUTH)  # 1ª: computa + cacheia (full_calls=1)
+        await c.get("/issues/tree", headers=_AUTH)  # 2ª: lê o snapshot
+        await c.get("/issues/tree", headers=_AUTH)  # 3ª: idem
+    assert src.full_calls == 1  # só a 1ª bateu no GitHub; as outras vieram do snapshot
+
+
+async def test_tree_payload_puro_sem_http() -> None:
+    # compute_tree_payload: função compartilhada pelo tick e pelo handler (mesma lógica).
+    from roboto.app.issue_tree_cache import compute_tree_payload
+
+    src = _FakeIssues(
+        full=[(1, "E", "x", ["epic"], "open"), (2, "s", "Parte do épico #1", [], "open")]
+    )
+    payload = await compute_tree_payload(src, "acme/app", limit=100)  # type: ignore[arg-type]
+    nodes = payload["nodes"]
+    edges = payload["edges"]
+    assert [n["number"] for n in nodes] == [1, 2]  # type: ignore[attr-defined,index]
+    assert {(e["from"], e["to"], e["kind"]) for e in edges} == {(1, 2, "epic-child")}  # type: ignore[attr-defined,index]

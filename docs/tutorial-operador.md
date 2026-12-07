@@ -50,6 +50,23 @@ As **views** (abaixo) são sempre as do agente ativo:
 | **Custos** | tokens e $ por execução/modelo. |
 | **Revisar PR** | **lista os PRs abertos** (clique p/ revisar) ou digite o nº; se reprova, aparece **🔧 Corrigir conforme o review**. |
 
+### 3b. Frota — conversas no rail (#388/#389)
+
+A navegação é **centrada em conversas**, como um app de mensagens:
+
+- **Abre na HOME:** ao entrar, a área principal é uma **tela de boas-vindas** limpa (logo + nome) com
+  uma dica — o cockpit **não** abre a Frota sozinho; você **escolhe no menu** o que ver.
+- **"Frota" é expansível:** clicar no item **Frota** no menu abre/fecha a **lista de conversas** (uma
+  por issue/épico) ali no rail. A 1ª entrada é **"Visão geral da frota"** (o painel de busca/filtros);
+  depois vêm as conversas, com as que **"precisam de você"/"ao vivo"** no topo. A conversa aberta fica
+  destacada (barra + fundo). Clicar numa conversa abre a **thread** da issue na área principal — e o
+  **1º card** mostra **título + descrição** da issue.
+- **Rápido e sem piscar:** o mapa de issues é servido de um **snapshot em memória** no servidor
+  (recomputado em segundo plano a cada ~30s), então Frota/Mapa carregam em milissegundos em vez de
+  esperar o GitHub. O front faz **stale-while-revalidate**: pinta o último conhecido na hora (até num
+  reload) e revalida por baixo — skeleton só no 1º uso sem cache. A tela **atualiza sozinha** (poll),
+  **no lugar**, sem flicker.
+
 ## 4. O fluxo principal (issue → PR)
 
 1. **Issues** → escolha uma → **Refinar com o motor** (o Claude lê o repo e propõe a issue

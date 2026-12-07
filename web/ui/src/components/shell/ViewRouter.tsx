@@ -6,6 +6,7 @@ import { IssueRefine } from '@/components/IssueRefine'
 import { MapaPanel } from '@/components/MapaPanel'
 import { EpicThread } from '@/components/EpicThread'
 import { SettingsPanel } from '@/components/SettingsPanel'
+import { Welcome } from '@/components/shell/Welcome'
 import type { View } from '@/components/shell/nav'
 
 type Props = {
@@ -37,6 +38,9 @@ export function ViewRouter({
   openEpicFromMap,
   backToMapa,
 }: Props) {
+  // home (#389): boas-vindas limpa ao abrir — não abre a Frota sozinho; o usuário escolhe no menu.
+  if (view === 'home') return <Welcome />
+  // "Visão geral da frota" (clicada no menu) → o painel de busca/filtros/buckets.
   if (view === 'execs' && selected === null)
     return <FleetView auto={auto} onOpenRun={setSelected} onOpenEpic={openEpicFromMap} />
   if (view === 'execs' && selected !== null)

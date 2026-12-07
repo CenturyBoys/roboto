@@ -6,6 +6,7 @@ import {
   cancelExecution,
   dispatchImplement,
   getExecution,
+  getIssue,
   getIssueEvents,
   getPrDiff,
   getProposal,
@@ -13,7 +14,8 @@ import {
   retryExecution,
   revertExecution,
 } from '@/lib/api'
-import type { ExecutionDetail, FeedEvent, PrDiff, Risk, Terminal, ToolUsage } from '@/types'
+import type { ExecutionDetail, FeedEvent, IssueDetail, PrDiff, Risk, Terminal, ToolUsage } from '@/types'
+import { cn } from '@/lib/utils'
 import { Button } from './ui/button'
 import { CardLabel } from './ui/card'
 import { MarkdownView } from './MarkdownView'
@@ -46,6 +48,7 @@ export function ExecDetail({
     events: FeedEvent[]
     phases: Record<string, { agent: string; state: string; tokens: number; cost_usd: number }>
   } | null>(null)
+  const [issue, setIssue] = useState<IssueDetail | null>(null) // título+descrição p/ o card de topo
   const [term, setTerm] = useState<Terminal | null>(null)
   const [diff, setDiff] = useState<PrDiff | null>(null)
   const [error, setError] = useState<string | null>(null)
@@ -55,6 +58,7 @@ export function ExecDetail({
   const [applyPreview, setApplyPreview] = useState(true)
   const [applyMsg, setApplyMsg] = useState<string | null>(null)
   const [applying, setApplying] = useState(false)
+  const [descOpen, setDescOpen] = useState(false) // "ver mais" da descrição da issue no card de topo
 
   const load = useCallback(async () => {
     try {
@@ -87,6 +91,15 @@ export function ExecDetail({
     }, 4000)
     return () => clearInterval(t)
   }, [load, data?.execution.state])
+
+  // cabeçalho da issue (título+descrição) p/ o 1º card da thread — degrada em silêncio se falhar.
+  useEffect(() => {
+    if (issueNum === null) {
+      setIssue(null)
+      return
+    }
+    getIssue(issueNum).then(setIssue).catch(() => setIssue(null))
+  }, [issueNum])
 
   useEffect(() => {
     void loadIssueFeed()
@@ -184,6 +197,45 @@ export function ExecDetail({
   // bloco injetado no topo da thread (fatia 4/5): capítulos + alerta de secret + ações da issue
   const threadHeader = (
     <div className="flex flex-col gap-2">
+      {/* 1º CARD da thread (#388): título + descrição da issue — contexto sem rolar até o começo */}
+      {isIssue && issue && (
+        <div
+          data-testid="issue-header-card"
+          className="rounded-lg border border-border bg-surface/60 p-3"
+        >
+          <div className="flex items-start gap-2">
+            <h2 className="min-w-0 flex-1 text-sm font-semibold leading-snug">
+              {issue.title || `issue #${issue.number}`}
+            </h2>
+            <a
+              href={`https://github.com/${e.repo}/issues/${issue.number}`}
+              target="_blank"
+              rel="noopener"
+              className="shrink-0 font-mono text-xs text-accent hover:underline"
+            >
+              #{issue.number} ↗
+            </a>
+          </div>
+          {issue.body?.trim() && (
+            <>
+              <div
+                className={cn(
+                  'markdown-body mt-1.5 text-xs text-muted',
+                  descOpen ? '' : 'line-clamp-3',
+                )}
+              >
+                <MarkdownView>{issue.body}</MarkdownView>
+              </div>
+              <button
+                onClick={() => setDescOpen((o) => !o)}
+                className="mt-1 text-[11px] font-medium text-accent hover:underline"
+              >
+                {descOpen ? 'ver menos' : 'ver mais'}
+              </button>
+            </>
+          )}
+        </div>
+      )}
       {isIssue && (
         <ExecChapters
           issueId={e.issue_id}

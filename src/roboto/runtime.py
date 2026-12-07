@@ -734,6 +734,21 @@ async def _run_daemon(config: Config, store: Store) -> None:
             if acoes:
                 logger.info("epic-closing: %s", acoes)
 
+        async def _run_tree_snapshot() -> None:
+            # SNAPSHOT do mapa de issues (#389): recomputa o tree (bate no GitHub) e guarda no cache
+            # em memória. O endpoint /issues/tree só LÊ o snapshot → a Frota (rail) e o Mapa saem
+            # instantâneos, sem esperar o GitHub nem martelá-lo a cada poll de 4s.
+            if adapters.github is None:
+                return
+            from roboto.app.issue_tree_cache import compute_tree_payload, tree_cache
+
+            for repo_alvo in poll_repos:
+                try:
+                    payload = await compute_tree_payload(adapters.github, repo_alvo, limit=100)
+                    tree_cache().set(repo_alvo, payload)
+                except Exception as exc:  # noqa: BLE001 — best-effort; mantém o snapshot anterior
+                    logger.warning("tree-snapshot: %s falhou: %s", repo_alvo, exc)
+
         # loops que REIVINDICAM e dirigem o motor: só sobem se o CLI do motor existe. Sem isso o
         # daemon pegava runs que estouravam ImportError mudo, presos em RUNNING pra sempre (#363).
         if _engine_cli_ok is not False:
@@ -757,6 +772,7 @@ async def _run_daemon(config: Config, store: Store) -> None:
         tasks.append(run_periodic(_run_token_sync, 90.0, stop))  # auto-refresh token assinatura (O)
         tasks.append(run_periodic(_run_stall_watchdog, 60.0, stop))  # mata run zumbi + grava motivo
         tasks.append(run_periodic(_run_worktree_reaper, 300.0, stop))  # recolhe worktree órfão
+        tasks.append(run_periodic(_run_tree_snapshot, 30.0, stop))  # snapshot do mapa (#389)
 
     # watchdog do event-loop: se o loop CONGELAR (chamada síncrona bloqueante → cockpit cai, laços
     # param), dumpa o stack de todas as threads pro log — pra achar a linha exata do hang (o freeze

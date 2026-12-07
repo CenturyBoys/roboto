@@ -49,7 +49,7 @@ from roboto.app.claude_login import ClaudeLogin
 from roboto.app.comment_poll import BOT_MARKER
 from roboto.app.deps import blocking_labels
 from roboto.app.epic_driver import drive_epic, plan_epic
-from roboto.app.issue_graph import IssueGraph, RawIssue, build_graph
+from roboto.app.issue_tree_cache import compute_tree_payload, tree_cache
 from roboto.app.jev_guard import assess as assess_risk
 from roboto.app.jev_guard import files_from_diff
 from roboto.app.live_accounts import LiveAccounts
@@ -212,27 +212,6 @@ def _sw_version() -> str:
     except OSError:
         content = b"dev"
     return hashlib.sha256(content).hexdigest()[:12]
-
-
-def _graph_dict(repo: str, graph: IssueGraph) -> dict[str, object]:
-    # shape do mapa de issues: nodes + edges (edge usa "from"/"to" — "from" é palavra-chave em py).
-    return {
-        "repo": repo,
-        "nodes": [
-            {
-                "number": n.number,
-                "title": n.title,
-                "labels": n.labels,
-                "is_epic": n.is_epic,
-                "state": n.state,
-            }
-            for n in graph.nodes
-        ],
-        "edges": [
-            {"from": e.source, "to": e.target, "kind": e.kind} for e in graph.edges
-        ],
-        "has_cycle": graph.has_cycle,
-    }
 
 
 def _run_dict(run: Run) -> dict[str, object]:
@@ -809,20 +788,14 @@ def console_routes(
                 {"repo": repo, "nodes": [], "edges": [], "has_cycle": False,
                  "note": "GitHub não configurado"}
             )
-        full = await issues.list_open_issues_full(repo, limit=100)
-        if isinstance(full, Err):
-            return JSONResponse(
-                {"repo": repo, "nodes": [], "edges": [], "has_cycle": False,
-                 "error": full.error.message}
-            )
-        raws = [
-            RawIssue(number=n, title=t, body=b, labels=lbls, state=st)
-            for n, t, b, lbls, st in full.value
-        ]
-        native = await issues.native_issue_links(repo, [r.number for r in raws])
-        native_edges = native.value if isinstance(native, Ok) else []  # Err → degrada p/ só nossas
-        graph = build_graph(raws, native_edges)
-        payload = _graph_dict(repo, graph)
+        # SNAPSHOT (#389): lê o cache (que o tick de fundo mantém fresco). Vazio (boot) → computa
+        # UMA vez sob demanda e popula. A parte CARA (grafo do GitHub) é cacheada; driver = fresco.
+        cache = tree_cache()
+        graph_part = cache.get(repo)
+        if graph_part is None:
+            graph_part = await compute_tree_payload(issues, repo, limit=100)
+            cache.set(repo, graph_part)
+        payload: dict[str, object] = {**graph_part}  # cópia: não muta o snapshot ao anexar o driver
         # driver no mapa (pedido do dono): autonomia (liga/desliga o auto-advance) + issues com run
         # ATIVO agora → o front acende o ▶ driver no épico que está sendo avançado.
         _active = {RunState.QUEUED, RunState.RUNNING, RunState.VERIFYING}

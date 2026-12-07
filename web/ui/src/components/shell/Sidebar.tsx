@@ -3,8 +3,10 @@ import { cn } from '@/lib/utils'
 import { Button } from '@/components/ui/button'
 import { Icon } from '@/components/ui/icon'
 import { NAV, type View } from '@/components/shell/nav'
+import { FleetNav } from '@/components/shell/FleetNav'
 import { autonomyMeta } from '@/lib/autonomy'
 import type { Connection } from '@/lib/connections'
+import type { Conversation } from '@/lib/fleet'
 
 export type HealthState = 'ok' | 'setup' | 'down' | 'unknown'
 
@@ -109,9 +111,10 @@ function NavItem({
   onClick: () => void
 }) {
   // barra-ativa como IRMÃ no wrapper `relative` (mesma técnica do ConnectionItem) — indicador de
-  // seleção idêntico nos dois lugares e sem clip do `rounded-lg` do botão.
+  // seleção idêntico nos dois lugares e sem clip do `rounded-lg` do botão. `shrink-0`: itens-raiz
+  // (Inbox/Mapa/Config) NÃO encolhem quando a lista da Frota (flex-1) enche (#389 blocker 2).
   return (
-    <div className="relative">
+    <div className="relative shrink-0">
       {active && (
         <span className="absolute left-0 top-1 bottom-1 w-0.5 rounded bg-accent" aria-hidden />
       )}
@@ -147,10 +150,15 @@ export function Sidebar({
   pendingCount,
   token,
   canInstall,
+  convs,
+  selectedRun,
   onSwitch,
   onConnect,
   onRemove,
   onNavigate,
+  onOpenOverview,
+  onOpenConversation,
+  onOpenEpic,
   onSaveToken,
   onInstall,
   className,
@@ -163,10 +171,15 @@ export function Sidebar({
   pendingCount: number
   token: string
   canInstall: boolean
+  convs: Conversation[] | null
+  selectedRun: number | null
   onSwitch: (id: string) => void
   onConnect: () => void
   onRemove: (id: string) => void
   onNavigate: (v: View) => void
+  onOpenOverview: () => void
+  onOpenConversation: (runId: number) => void
+  onOpenEpic: (n: number) => void
   onSaveToken: (t: string) => void
   onInstall: () => void
   className?: string
@@ -211,8 +224,18 @@ export function Sidebar({
 
       <div className="my-3 border-t border-border" />
 
-      {/* NAV (escopada ao agente ativo) */}
-      <nav aria-label="Navegação principal" className="flex flex-col gap-0.5 px-2">
+      {/* NAV (escopada ao agente ativo): Frota é a seção expansível de CONVERSAS no topo; o resto
+          são itens planos. min-h-0 + a lista interna rolável garantem que Inbox/Mapa/Config não
+          saiam da tela quando há muitas conversas. */}
+      <nav aria-label="Navegação principal" className="flex min-h-0 flex-1 flex-col gap-0.5 px-2">
+        <FleetNav
+          execsActive={view === 'execs'}
+          selectedRun={selectedRun}
+          convs={convs}
+          onOpenOverview={onOpenOverview}
+          onOpenConversation={onOpenConversation}
+          onOpenEpic={onOpenEpic}
+        />
         {NAV.map((def) => (
           <NavItem
             key={def.view}
