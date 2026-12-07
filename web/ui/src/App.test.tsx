@@ -27,6 +27,13 @@ test('auto-refresh começa LIGADO por padrão (preferência persistida)', async 
   expect(btn).toHaveTextContent('Auto-refresh on')
 })
 
+test('abre na HOME (boas-vindas), não na Frota (#389)', async () => {
+  // a tela principal ao abrir é o Welcome (splash + dica) — o usuário escolhe no menu o que ver;
+  // NÃO abre o painel da Frota sozinho.
+  render(<App />)
+  expect(await screen.findByTestId('welcome-home')).toBeInTheDocument()
+})
+
 test('desligar persiste e sobrevive a remontar (nova aba)', async () => {
   const { unmount } = render(<App />)
   fireEvent.click(await screen.findByTestId('auto-refresh')) // liga -> desliga

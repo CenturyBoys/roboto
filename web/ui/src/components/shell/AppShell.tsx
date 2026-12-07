@@ -29,7 +29,7 @@ export function AppShell() {
   const [activeId, setActiveId] = useState<string>(() => getActiveConnection().id)
   const [health, setHealth] = useState<Record<string, HealthState>>({})
   const [autonomy, setAutonomy] = useState<Record<string, string>>({}) // modo por agente (sidebar)
-  const [view, setView] = useState<View>('execs')
+  const [view, setView] = useState<View>('home') // abre na home (boas-vindas), não na Frota (#389)
   const [selected, setSelected] = useState<number | null>(null)
   const [selectedIssue, setSelectedIssue] = useState<number | null>(null)
   const [selectedEpic, setSelectedEpic] = useState<number | null>(null)

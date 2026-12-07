@@ -3,6 +3,7 @@ import type { IconName } from '@/components/ui/icon'
 // As views da torre (escopadas ao agente ativo). Ordem segue o spec de UX: Interações sobe pro 3º
 // lugar (é a caixa de aprovações, alta frequência num produto centrado em confiança) e ganha badge.
 export type View =
+  | 'home' // boas-vindas / estado-vazio da área principal (default ao abrir, #389)
   | 'monitor'
   | 'execs'
   | 'interactions'
