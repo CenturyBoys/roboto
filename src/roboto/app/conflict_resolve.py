@@ -71,6 +71,7 @@ class ConflictResolver(Protocol):
 class FileIO(Protocol):
     def read(self, path: str) -> str: ...
     def write(self, path: str, content: str) -> None: ...
+    def exists(self, path: str) -> bool: ...
 
 
 async def resolve_conflict(
@@ -83,7 +84,13 @@ async def resolve_conflict(
     - ``escalate``: motor falhou OU sobrou marcador → `merge --abort`, nada empurrado, chama humano.
     """
     await git.checkout_remote(branch)
-    conflicted = await git.merge_base_into_head(base)
+    try:
+        conflicted = await git.merge_base_into_head(base)
+    except Exception as exc:  # noqa: BLE001 — merge falhou por erro REAL (árvore suja/índice, M5):
+        # não é "só-behind limpo". Aborta e escala em vez de empurrar um estado não-pretendido.
+        await git.merge_abort()
+        _log.warning("conflict-resolve: merge falhou em %s — abort+escala (%s)", branch, exc)
+        return "escalate", []
     if not conflicted:
         # só-behind: o merge limpou; empurra a branch atualizada (review/CI seguem o fluxo normal)
         await git.strip_coauthors(base)
@@ -98,7 +105,17 @@ async def resolve_conflict(
     resolved = _value(res)
     for p, txt in resolved.items():
         fileio.write(p, txt)
-    # INVARIANTE 1: nenhum marcador pode sobrar (relê do disco o que ficou gravado)
+    # INVARIANTE 1 (duas checagens, porque merge errado > PR parado):
+    # (a) todo arquivo em conflito tem de EXISTIR no disco resolvido — um conflito modify/delete
+    #     (um lado apagou) que o motor deixou ausente era lido como "" e passava como "limpo" (B1).
+    #     Ausente = não sei resolver com segurança → aborta e escala.
+    missing = sorted(p for p in conflicted if not fileio.exists(p))
+    if missing:
+        await git.merge_abort()
+        _log.warning("conflict-resolve: arquivo em conflito ausente no disco %s — abort + escala",
+                     missing)
+        return "escalate", missing
+    # (b) nenhum marcador pode sobrar (relê do disco o que ficou gravado).
     final = {p: fileio.read(p) for p in conflicted}
     left = any_markers_left(final)
     if left:
@@ -146,6 +163,11 @@ class _OsFileIO:
 
         with open(os.path.join(self._wd, path), "w", encoding="utf-8") as f:
             f.write(content)
+
+    def exists(self, path: str) -> bool:
+        import os
+
+        return os.path.isfile(os.path.join(self._wd, path))
 
 
 class _EngineResolver:
@@ -199,11 +221,21 @@ async def process_conflict_tick(
     if not run.issue_id.isdigit():
         await store.set_state(run.id, RunState.FAILED, moment)  # type: ignore[attr-defined]
         return
+    import dataclasses
+
     pr_number = int(run.issue_id)
     eff_base = (repo_bases or {}).get(run.repo, base)
     workdir = f"{workdir_root}/{run.repo}"
     git = SubprocessGit(workdir)
     fileio = _OsFileIO(workdir)
+    # INVARIANTE 2 / raça (#382 M6): zera `approved` JÁ no CLAIM (não no fim). Enquanto o conflito
+    # está sendo resolvido, o laço de auto-merge (90s) NÃO pode ver `approved=True` e mergear a
+    # branch que este run está editando. Re-aprovação vem só do review, depois do push.
+    prev0 = await store.get_pr_state(tenant, run.repo, pr_number)  # type: ignore[attr-defined]
+    if prev0 is not None and prev0.approved:
+        await store.set_pr_state(  # type: ignore[attr-defined]
+            tenant, run.repo, pr_number, dataclasses.replace(prev0, approved=False)
+        )
     head = await github.get_pr_head(run.repo, pr_number)  # type: ignore[attr-defined]
     if not isinstance(head, Ok) or not head.value:
         await store.set_state(run.id, RunState.FAILED, moment)  # type: ignore[attr-defined]
@@ -220,15 +252,8 @@ async def process_conflict_tick(
         )
         await store.set_state(run.id, RunState.FAILED, moment)  # type: ignore[attr-defined]
         return
-    # resolvido/clean: branch atualizada; zera `approved` p/ FORÇAR review fresco (INVARIANTE 2
-    # — resolução de máquina NÃO entra sem review) e marca o run done.
-    prev = await store.get_pr_state(tenant, run.repo, pr_number)  # type: ignore[attr-defined]
-    if prev is not None:
-        import dataclasses
-
-        await store.set_pr_state(  # type: ignore[attr-defined]
-            tenant, run.repo, pr_number, dataclasses.replace(prev, approved=False)
-        )
+    # resolvido/clean: branch atualizada. `approved` já foi zerado no claim (acima) → o review
+    # fresco é quem re-aprova (INVARIANTE 2 — resolução de máquina NÃO entra sem review).
     await store.append_session_event(  # type: ignore[attr-defined]
         run.tenant, run.id, "message", moment,
         text=f"🔀 conflito com `{eff_base}` resolvido e empurrado ({status}). Vai pro review antes "

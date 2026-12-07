@@ -84,7 +84,13 @@ class SubprocessGit:
         if rc == 0:
             return []  # merge limpo (ex.: só-behind)
         out = await self._git_out("diff", "--name-only", "--diff-filter=U")
-        return [ln.strip() for ln in out.splitlines() if ln.strip()]
+        conflitos = [ln.strip() for ln in out.splitlines() if ln.strip()]
+        if not conflitos:
+            # rc!=0 SEM arquivos em conflito = erro REAL do merge (árvore suja, índice travado,
+            # MERGE_HEAD pendente, hook) — NÃO é "só-behind limpo" (#382 M5). Levanta p/ o chamador
+            # abortar/escalar, em vez de empurrar um estado que não é o merge pretendido.
+            raise GitError(f"git merge origin/{base} falhou (code {rc}) sem conflito de arquivo")
+        return conflitos
 
     async def merge_abort(self) -> None:
         """Aborta um merge em curso (volta ao estado pré-merge). Best-effort — usar quando a

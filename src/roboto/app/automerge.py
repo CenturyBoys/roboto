@@ -24,8 +24,10 @@ from roboto.result import Err, Ok, Result
 
 _log = logging.getLogger(__name__)
 
-# hook do Nível 2 (#376): (repo, pr_number) → enfileira o run do motor p/ resolver o conflito
-ConflictHook = Callable[[str, int], Awaitable[None]]
+# hook do Nível 2 (#376): (repo, pr_number) → enfileira o run do motor p/ resolver o conflito.
+# Retorna True se a resolução está PENDENTE/em-curso (então o laço NÃO conta falha — espera o
+# conflict run; ele escala sozinho se o motor não der conta). False = não dá p/ resolver → conta.
+ConflictHook = Callable[[str, int], Awaitable[bool]]
 _MAX_TRIES = 5  # tentativas de merge antes de escalar p/ humano (CI pendente conta como "wait")
 
 
@@ -85,7 +87,9 @@ async def process_automerge_tick(
             if st is None or not st.approved:
                 continue  # só toca PR que o fleet aprovou (o gate do auto-merge)
             is_merged = await github.pr_merged(repo, number)
-            merged = isinstance(is_merged, Ok) and is_merged.value
+            if isinstance(is_merged, Err):
+                continue  # não confirmei se já mergeou → NÃO tenta mergear de novo (#382 m8)
+            merged = is_merged.value
             ms = await github.pr_mergeable_state(repo, number)
             state_str = ms.value if isinstance(ms, Ok) else "unknown"
             action = should_automerge(
@@ -116,13 +120,16 @@ async def process_automerge_tick(
                     _log.info("auto-merge: #%s (%s) branch atualizada (fila)", number, repo)
                 elif isinstance(upd, Ok) and upd.value == "conflict" and on_conflict is not None:
                     # Nível 2 (#376): conflito de CONTEÚDO → enfileira o motor p/ resolver (com
-                    # review). Conta a tentativa (escala após N se o motor também não der conta).
-                    await on_conflict(repo, number)
-                    await store.set_pr_state(
-                        tenant, repo, number,
-                        dataclasses.replace(st, merge_tries=st.merge_tries + 1),
-                    )
-                    _log.info("auto-merge: #%s conflito → motor vai resolver (Nível 2)", number)
+                    # review). NÃO conta tentativa enquanto a resolução está em curso (senão escala
+                    # falso a cada tick, #382) — o próprio conflict run escala se o motor falhar.
+                    pending = await on_conflict(repo, number)
+                    if not pending:  # não há como resolver agora → aí sim conta (rumo à escalada)
+                        await store.set_pr_state(
+                            tenant, repo, number,
+                            dataclasses.replace(st, merge_tries=st.merge_tries + 1),
+                        )
+                    _log.info("auto-merge: #%s conflito → motor resolve (Nível 2); pending=%s",
+                              number, pending)
                 else:
                     reason = (
                         "conflito de conteúdo" if isinstance(upd, Ok) and upd.value == "conflict"

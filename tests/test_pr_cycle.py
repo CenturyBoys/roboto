@@ -1427,6 +1427,34 @@ async def test_correct_tick_aprovado_marca_approved_no_pr_state(
     assert "roboto/" not in st.reviewed_sha and "roboto/" not in st.last_seen_sha
 
 
+async def test_correct_tick_reaprovacao_zera_merge_tries(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    # #382 B2: PR que já escalou (merge_tries alto) e é re-aprovado por um correct fresco → zera
+    # merge_tries. Sem isto escalaria de novo na hora, sem nunca re-tentar o merge.
+    monkeypatch.setenv("ROBOTO_AUTO_MERGE", "1")
+    store = InMemoryStore()
+    from roboto.orchestrator.model import PrState
+    await store.set_pr_state(  # PR já falhou 5x o merge (escalou)
+        "acme", "acme/app", 531,
+        PrState(last_seen_sha="abc", last_activity_at=_T0, reviewed_sha="abc",
+                approved=False, merge_tries=5),
+    )
+    ev = GithubEvent(
+        tenant="acme", repo="acme/app", issue_id="531", agent="correct", idempotency_key="cz"
+    )
+    await store.insert_run_if_absent(ev, _T0)
+    engine = StubEngine([EngineEvent(EngineEventKind.FINISHED)])
+    git, github = _FakeGit(), _FakeGithub()
+    await process_correct_tick(
+        engine, _SeqGateway([""]), github, store,  # type: ignore[arg-type]
+        tenant="acme", workdir_root="/work", reviewer="review",
+        git_factory=lambda ws: git, now=lambda: _T0,
+    )
+    st = await store.get_pr_state("acme", "acme/app", 531)
+    assert st is not None and st.approved is True and st.merge_tries == 0  # tentativa fresca
+
+
 async def test_correct_tick_ci_red_forces_correction_even_if_judge_approves() -> None:
     # #233: o juiz APROVA o diff, mas a CI está VERMELHA → corrige mesmo assim, com o erro REAL da
     # CI como feedback autoritativo. Era o buraco do #252 (juiz não via o erro de tipo do tsc).
