@@ -535,12 +535,29 @@ async def _run_daemon(config: Config, store: Store) -> None:
             await store.insert_run_if_absent(ev, _now())
             return True
 
+        async def _notify_escalate(repo: str, number: int, tries: int) -> None:
+            # Escalada do auto-merge (#384): notifica o humano no Telegram — não só comenta no PR.
+            # Pendura o efeito no run mais recente do PR (o correct que aprovou). Best-effort.
+            if not config.chat_id:
+                return
+            runs = await store.list_runs(config.tenant, 100, q=str(number))
+            run_pr = next((r for r in runs if r.repo == repo and r.issue_id == str(number)), None)
+            if run_pr is None:
+                return
+            url = f"https://github.com/{repo}/pull/{number}"
+            await store.enqueue_effect(
+                config.tenant, run_pr.id, "telegram_notify",
+                {"chat_id": config.chat_id,
+                 "text": f"⚠️ auto-merge do PR #{number} falhou {tries}x — merge manual. {url}"},
+                f"automerge-escalate:{repo}:{number}:{tries}", _now(),
+            )
+
         async def _run_automerge() -> None:
             # auto-merge RESILIENTE (#370): mergeia PR aprovado quando ficar CLEAN, re-tenta e
-            # escala após N. Conflito de conteúdo → enfileira o motor (Nível 2, #376).
+            # escala após N. Conflito → motor (Nível 2, #376). Escalada → notifica o humano (#384).
             await process_automerge_tick(
                 adapters.github, store, tenant=config.tenant, repos=poll_repos,
-                enabled=_auto_merge_on, on_conflict=_enqueue_conflict,
+                enabled=_auto_merge_on, on_conflict=_enqueue_conflict, on_escalate=_notify_escalate,
             )
 
         async def _run_conflict() -> None:

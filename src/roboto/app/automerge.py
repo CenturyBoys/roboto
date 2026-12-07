@@ -28,6 +28,9 @@ _log = logging.getLogger(__name__)
 # Retorna True se a resolução está PENDENTE/em-curso (então o laço NÃO conta falha — espera o
 # conflict run; ele escala sozinho se o motor não der conta). False = não dá p/ resolver → conta.
 ConflictHook = Callable[[str, int], Awaitable[bool]]
+# hook de ESCALADA (#384): (repo, pr_number, tries) → notifica o humano ATIVAMENTE (ex.: Telegram).
+# Sem ele, a escalada só comentava no PR (enterrado) — um evento que PEDE ação humana ficava mudo.
+EscalateHook = Callable[[str, int, int], Awaitable[None]]
 _MAX_TRIES = 5  # tentativas de merge antes de escalar p/ humano (CI pendente conta como "wait")
 
 
@@ -70,6 +73,7 @@ async def process_automerge_tick(
     github: AutoMergeOps, store: Store, *, tenant: str, repos: list[str],
     enabled: bool, max_tries: int = _MAX_TRIES,
     on_conflict: ConflictHook | None = None,
+    on_escalate: EscalateHook | None = None,
 ) -> list[int]:
     """Laço periódico: por repo, p/ cada PR aberto APROVADO pelo fleet, mergeia quando `CLEAN`
     (re-tenta a cada tick); após N falhas, escala (comenta + loga) e para de insistir. Off = no-op.
@@ -155,6 +159,8 @@ async def process_automerge_tick(
                 await store.set_pr_state(
                     tenant, repo, number, dataclasses.replace(st, approved=False)
                 )
+                if on_escalate is not None:  # notifica o humano ATIVAMENTE (#384) — não só comenta
+                    await on_escalate(repo, number, st.merge_tries)
                 _log.error(
                     "auto-merge: #%s (%s) ESCALADO p/ humano após %d falhas",
                     number, repo, st.merge_tries,
