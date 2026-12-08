@@ -151,3 +151,41 @@ async def refresh_oauth(
     if status != 200:
         return None
     return parse_refresh_response(data, now_ms, prev_refresh=refresh_token)
+
+
+async def sync_subscription_token(
+    *,
+    seed_token: str,
+    save_token: Callable[[str], Awaitable[object]],
+    post: PostJson,
+    now_ms: int,
+    host_path: str,
+    cache_path: str,
+    margin_ms: int = REFRESH_MARGIN_MS,
+    token_url: str = OAUTH_TOKEN_URL,
+    client_id: str = OAUTH_CLIENT_ID,
+    on_refresh: Callable[[], None] | None = None,
+) -> Credentials | None:
+    """Um ciclo de sync do token de assinatura: escolhe o mais FRESCO (host vs cache), renova pelo
+    `refreshToken` se dentro da `margin_ms` de vencimento (persistindo no cache, que ROTACIONA), e
+    HOT-RELOAD da conta (`save_token`) se o accessToken mudou. I/O todo injetado → puro-testável.
+
+    `margin_ms` é o botão de agressividade: o TICK periódico usa a margem padrão (20min); o chamador
+    PRÉ-SPAWN passa uma margem do tamanho de um run INTEIRO — assim o run nasce com TTL cheio e não
+    estoura o token no meio (401 mid-run), já que o motor lê o token só 1x no spawn. Ver token_sync.
+    """
+    cur = fresher(read_credentials(host_path), read_credentials(cache_path))
+    if cur is None and seed_token:  # sem arquivo: usa o token já na conta como base de refresh
+        cur = Credentials(access_token=seed_token)
+    if cur is not None and needs_refresh(cur, now_ms, margin_ms) and cur.refresh_token:
+        novo = await refresh_oauth(
+            cur.refresh_token, now_ms, post=post, token_url=token_url, client_id=client_id
+        )
+        if novo is not None:
+            write_credentials(cache_path, novo)  # persiste (refreshToken rotaciona!)
+            cur = novo
+            if on_refresh is not None:
+                on_refresh()
+    if cur is not None and cur.access_token and cur.access_token != seed_token:
+        await save_token(cur.access_token)  # hot-reload: lido POR-RUN, não toca run em curso
+    return cur

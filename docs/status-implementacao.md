@@ -82,6 +82,8 @@ O que do plano (trilhas + decisões D1–D32) **está no sistema** hoje. Legenda
 
 Pendências da trilha O: aprovação por ação (`can_use_tool` encanado, mas co-piloto usa `bypassPermissions`); comentário-no-diff→agente (gate de review interativo); custo agregado por issue/fleet (L).
 
+**Token de assinatura (auto-refresh, `app/token_sync.py`).** O motor lê o `CLAUDE_CODE_OAUTH_TOKEN` **uma vez, no spawn**. Dois níveis de frescor: (1) o tick de 90s (`_run_token_sync`) escolhe o credential mais fresco (host montado vs. cache do container), renova via `refreshToken` se dentro de 20min do vencimento e faz **hot-reload** da conta; (2) **pré-spawn** (`ensure_token_fresh` em `process_pr_run_tick`, margem `ROBOTO_TOKEN_SPAWN_MARGIN_MS`, default 60min): ao capturar um run de impl, garante TTL cheio **antes** de spawnar — senão um run longo (ex.: ~45min) estoura o token no meio e morre com **401 mid-run** (o tick só serve runs NOVOS). A orquestração é `sync_subscription_token` (I/O injetado, puro-testável); a margem é a alavanca. O link de login (`claude setup-token`) é extraído com os escapes de terminal removidos (CSI + hyperlink OSC 8).
+
 ## Resumo
 - **Pronto (✅):** o **loop interativo de ponta a ponta** — ideia/issue (incl. motor escaneando o repo)
   → proposta→ok → implementação → PR → review → gate humano; Telegram + **cockpit PWA (trilha O,

@@ -1694,3 +1694,57 @@ async def test_tick_ci_vermelha_nao_aprova_mesmo_sem_finding_do_juiz() -> None:
     assert (42, "needs-human") in github.pr_labels
     events = await store.session_events(run.id, 0, 50)
     assert any("CI vermelha" in e.text for e in events)
+
+
+async def test_pr_run_tick_chama_ensure_token_fresh_ao_capturar_run() -> None:
+    # PRÉ-SPAWN (anti-401-mid-run, O): com um run capturado, o tick chama ensure_token_fresh 1x
+    # ANTES de spawnar o motor — garante TTL cheio p/ o run inteiro.
+    store = InMemoryStore()
+    await _run(store)
+    engine = StubEngine([EngineEvent(EngineEventKind.FINISHED)])
+    chamadas = {"n": 0}
+
+    async def _ensure() -> None:
+        chamadas["n"] += 1
+
+    await process_pr_run_tick(
+        engine, _SeqGateway([""]), _FakeGithub(), store,  # type: ignore[arg-type]
+        tenant="acme", workdir_root="/work", reviewer="review",
+        git_factory=lambda ws: _FakeGit(), now=lambda: _T0,
+        ensure_token_fresh=_ensure,
+    )
+    assert chamadas["n"] == 1
+
+
+async def test_pr_run_tick_sem_run_nao_gasta_refresh() -> None:
+    # fila vazia → nenhum run capturado → NÃO chama ensure_token_fresh (não renova à toa a cada 5s).
+    store = InMemoryStore()  # sem run enfileirado
+    chamadas = {"n": 0}
+
+    async def _ensure() -> None:
+        chamadas["n"] += 1
+
+    await process_pr_run_tick(
+        StubEngine([EngineEvent(EngineEventKind.FINISHED)]), _SeqGateway([""]),  # type: ignore[arg-type]
+        _FakeGithub(), store, tenant="acme", workdir_root="/work", reviewer="review",
+        git_factory=lambda ws: _FakeGit(), now=lambda: _T0, ensure_token_fresh=_ensure,
+    )
+    assert chamadas["n"] == 0
+
+
+async def test_pr_run_tick_token_fresh_falha_nao_derruba_o_ciclo() -> None:
+    # best-effort: se o refresh pré-spawn estourar, o ciclo SEGUE com o token atual (abre o PR).
+    store = InMemoryStore()
+    await _run(store)
+    engine = StubEngine([EngineEvent(EngineEventKind.FINISHED)])
+    github = _FakeGithub()
+
+    async def _boom() -> None:
+        raise RuntimeError("refresh pifou")
+
+    await process_pr_run_tick(
+        engine, _SeqGateway([""]), github, store,  # type: ignore[arg-type]
+        tenant="acme", workdir_root="/work", reviewer="review",
+        git_factory=lambda ws: _FakeGit(), now=lambda: _T0, ensure_token_fresh=_boom,
+    )
+    assert github.opened == 1  # seguiu o ciclo apesar do refresh falhar

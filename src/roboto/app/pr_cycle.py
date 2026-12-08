@@ -14,7 +14,7 @@ import logging
 import os
 import re
 import socket
-from collections.abc import Callable, Mapping
+from collections.abc import Awaitable, Callable, Mapping
 from datetime import datetime
 from typing import Protocol
 
@@ -1386,6 +1386,7 @@ async def process_pr_run_tick(
     approval_policy: Policy | None = None,  # policy de 2 eixos; None = sem gate (fluxo autônomo)
     make_manager: MakeManager | None = None,  # escada worker→gerente→humano (fatia 1, #322)
     github_token: str = "",  # setado → run em git worktree ISOLADO (anti-contenção); "" = legado
+    ensure_token_fresh: Callable[[], Awaitable[None]] | None = None,  # pré-spawn (anti-401-mid-run)
 ) -> None:
     """Pega o próximo run da fila e roda o ciclo. Aprovado -> VERIFYING; desistiu -> FAILED.
 
@@ -1398,6 +1399,13 @@ async def process_pr_run_tick(
     )
     if run is None:
         return
+    # PRÉ-SPAWN: garante que a assinatura tem token com TTL p/ o run INTEIRO (anti-401-mid-run, O).
+    # Só agora (run capturado) — não a cada tick de 5s. Best-effort: erro não derruba o ciclo.
+    if ensure_token_fresh is not None:
+        try:
+            await ensure_token_fresh()
+        except Exception:  # noqa: BLE001 — refresh é best-effort; segue com o token atual
+            logging.getLogger(__name__).warning("pré-spawn token-sync falhou; sigo com o atual")
     base = (repo_bases or {}).get(run.repo, base)  # base POR-REPO (#331): resolve pelo repo do run
     persona = (repo_personas or {}).get(run.repo, persona)  # persona POR-REPO (#331 p2)
     repo_engine_model = (repo_models or {}).get(run.repo, "")  # modelo do motor POR-REPO (#331 p2)

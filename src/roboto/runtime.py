@@ -438,6 +438,59 @@ async def _run_daemon(config: Config, store: Store) -> None:
         _autonomy = os.environ.get("ROBOTO_AUTONOMY", "free")
         _approval_policy = policy_from_autonomy(_autonomy) if _approval_on else None
 
+        async def _oauth_post(
+            url: str, payload: dict[str, object]
+        ) -> tuple[int, dict[str, object]]:
+            import httpx
+
+            async with httpx.AsyncClient(timeout=30.0) as c:
+                r = await c.post(url, json=payload)
+                try:
+                    body = r.json()
+                except ValueError:
+                    body = {}
+                return r.status_code, body if isinstance(body, dict) else {}
+
+        async def _sync_sub_token(margin_ms: int, reason: str) -> None:
+            # Núcleo comum do auto-refresh da assinatura (tick + pré-spawn). engine_subscription()
+            # None (sem conta de assinatura) → no-op. Ver [[token_sync]].
+            from roboto.app.token_sync import (
+                DEFAULT_CREDENTIALS_PATH,
+                OAUTH_CLIENT_ID,
+                OAUTH_TOKEN_URL,
+                sync_subscription_token,
+            )
+
+            acc = live_accounts.engine_subscription()
+            if acc is None:
+                return
+            await sync_subscription_token(
+                seed_token=acc.oauth_token,
+                save_token=lambda t: live_accounts.save(
+                    {"id": acc.id, "kind": acc.kind.value, "oauth_token": t}
+                ),
+                post=_oauth_post,
+                now_ms=int(_now().timestamp() * 1000),
+                host_path=os.environ.get(
+                    "ROBOTO_CLAUDE_CREDENTIALS_FILE", DEFAULT_CREDENTIALS_PATH
+                ),
+                cache_path=os.environ.get(
+                    "ROBOTO_CLAUDE_TOKEN_CACHE", "/work/.roboto-oauth-cache.json"
+                ),
+                margin_ms=margin_ms,
+                token_url=os.environ.get("ROBOTO_OAUTH_TOKEN_URL") or OAUTH_TOKEN_URL,
+                client_id=os.environ.get("ROBOTO_OAUTH_CLIENT_ID") or OAUTH_CLIENT_ID,
+                on_refresh=lambda: logger.info("token-sync: token RENOVADO (%s)", reason),
+            )
+
+        async def _ensure_engine_token_fresh() -> None:
+            # PRÉ-SPAWN (anti-401-mid-run): antes de despachar um impl, garante que a conta tem um
+            # token com TTL suficiente p/ o run INTEIRO. Sem isto, run longo (ex.: #312, ~45min)
+            # estoura o token no meio e morre com 401 — o motor lê o token 1x no spawn e o tick de
+            # 90s só serve runs NOVOS. Margem = ROBOTO_TOKEN_SPAWN_MARGIN_MS (default 60min).
+            margin = int(os.environ.get("ROBOTO_TOKEN_SPAWN_MARGIN_MS", "") or 60 * 60 * 1000)
+            await _sync_sub_token(margin, "pré-spawn")
+
         async def _run_impl() -> None:
             # ciclo completo: motor->git->PR->review(≠autor)->correção. Merge = gate humano (D7).
             await process_pr_run_tick(
@@ -462,6 +515,7 @@ async def _run_daemon(config: Config, store: Store) -> None:
                 repo_bases=config.repo_bases,  # base POR-REPO (#331)
                 repo_models=config.repo_models,  # modelo do motor POR-REPO (#331 p2)
                 repo_personas=config.repo_personas,  # persona do impl POR-REPO (#331 p2)
+                ensure_token_fresh=_ensure_engine_token_fresh,  # anti-401-mid-run (pré-spawn, O)
             )
 
         async def _run_scope() -> None:
@@ -625,70 +679,14 @@ async def _run_daemon(config: Config, store: Store) -> None:
                 )
 
         async def _run_token_sync() -> None:
-            # AUTO-REFRESH do token de assinatura, SEM restart. Dois caminhos (ver [[token_sync]]):
-            # 1) HOST: o CLI do host renova o credentials.json (montado read-only) — se o host está
-            #    acordado, basta ler o accessToken fresco.
-            # 2) CONTAINER (host-independente): se o host dorme, o token vence e a frota morre de
-            #    madrugada. Então NÓS renovamos via refreshToken contra o endpoint OAuth e
-            #    persistimos num CACHE gravável (/work) — o refreshToken ROTACIONA, tem que durar.
-            # Escolhe a fonte mais FRESCA (host vs cache); se perto de vencer, renova; hot-reload se
-            # o accessToken mudou (o token é lido POR-RUN no events(), então não toca run em curso).
-            import httpx
+            # AUTO-REFRESH do token de assinatura, SEM restart (tick de 90s). Dois caminhos
+            # (ver [[token_sync]]): (1) HOST renova o credentials.json montado; (2) se o host dorme,
+            # o CONTAINER renova via refreshToken e persiste no cache. A orquestração mora em
+            # `sync_subscription_token`; aqui é só o tick com a margem padrão (20min). O PRÉ-SPAWN
+            # (`_ensure_engine_token_fresh`) usa a MESMA função com margem de run inteiro.
+            from roboto.app.token_sync import REFRESH_MARGIN_MS
 
-            from roboto.app.token_sync import (
-                DEFAULT_CREDENTIALS_PATH,
-                Credentials,
-                fresher,
-                needs_refresh,
-                read_credentials,
-                refresh_oauth,
-                write_credentials,
-            )
-
-            acc = live_accounts.engine_subscription()
-            if acc is None:
-                return
-            host_path = os.environ.get("ROBOTO_CLAUDE_CREDENTIALS_FILE", DEFAULT_CREDENTIALS_PATH)
-            cache_path = os.environ.get(
-                "ROBOTO_CLAUDE_TOKEN_CACHE", "/work/.roboto-oauth-cache.json"
-            )
-            now_ms = int(_now().timestamp() * 1000)
-            cur = fresher(read_credentials(host_path), read_credentials(cache_path))
-            # sem arquivo nenhum: usa o token que já está na conta (seed) como base de refresh
-            if cur is None and acc.oauth_token:
-                cur = Credentials(access_token=acc.oauth_token)
-
-            if cur is not None and needs_refresh(cur, now_ms) and cur.refresh_token:
-                async def _post(
-                    url: str, payload: dict[str, object]
-                ) -> tuple[int, dict[str, object]]:
-                    async with httpx.AsyncClient(timeout=30.0) as c:
-                        r = await c.post(url, json=payload)
-                        try:
-                            body = r.json()
-                        except ValueError:
-                            body = {}
-                        return r.status_code, body if isinstance(body, dict) else {}
-
-                novo = await refresh_oauth(
-                    cur.refresh_token, now_ms, post=_post,
-                    token_url=os.environ.get("ROBOTO_OAUTH_TOKEN_URL")
-                    or "https://console.anthropic.com/v1/oauth/token",
-                    client_id=os.environ.get("ROBOTO_OAUTH_CLIENT_ID")
-                    or "9d1c250a-e61b-44d9-88ed-5944d1962f5e",
-                )
-                if novo is not None:
-                    write_credentials(cache_path, novo)  # persiste (refreshToken rotaciona!)
-                    cur = novo
-                    logger.info(
-                        "token-sync: token RENOVADO pelo container (refresh_token, sem host)"
-                    )
-
-            if cur is not None and cur.access_token and cur.access_token != acc.oauth_token:
-                await live_accounts.save(
-                    {"id": acc.id, "kind": acc.kind.value, "oauth_token": cur.access_token}
-                )
-                logger.info("token-sync: oauth da assinatura atualizado (hot-reload)")
+            await _sync_sub_token(REFRESH_MARGIN_MS, "tick")
 
         async def _run_stall_watchdog() -> None:
             # WATCHDOG de run zumbi: o idle-timeout vive DENTRO do motor; se o processo morre
