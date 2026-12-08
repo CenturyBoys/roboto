@@ -237,7 +237,8 @@ export function Timeline({
   // um turno do feed: pílula de ações, bolha do humano (à direita), ou mensagem do agente (full-width)
   const renderItem = (it: DisplayItem, key: React.Key) =>
     it.type === 'tools' ? (
-      <ToolBurst key={key} tools={it.tools} />
+      // ações do motor (ferramentas usadas): mostra só quando TEM conteúdo; vazio não vira pílula
+      it.tools.length ? <ToolBurst key={key} tools={it.tools} /> : null
     ) : it.kind === 'user' ? (
       // bolha do humano OPACA (bg-surface + borda accent): o tile não vaza sob o texto
       <div key={key} className="self-end rounded-2xl rounded-tr-sm border border-accent/40 bg-surface px-3 py-1.5 text-sm">
@@ -307,8 +308,6 @@ export function Timeline({
         )}
       </div>
 
-      {header && <div className="mx-auto w-full max-w-[72ch]">{header}</div>}
-
       <div
         ref={scrollRef}
         onScroll={(e) => {
@@ -321,9 +320,11 @@ export function Timeline({
           (fill ? 'min-h-0 flex-1' : 'max-h-[60vh]')
         }
       >
-        {/* coluna de LEITURA (~72ch) centralizada + ancorada embaixo (mt-auto): com pouca mensagem elas
-            assentam perto do composer (cara de chat), não no topo com um vazio enorme embaixo. */}
+        {/* coluna de LEITURA (~72ch) centralizada + ancorada embaixo (mt-auto): com pouca mensagem o
+            CONTEXTO (card/fases) e as bolhas assentam JUNTOS perto do composer — sem buraco no meio.
+            O header entra no FLUXO (não pinado no topo): vira a 1ª "mensagem" da conversa. */}
         <div className="mx-auto mt-auto flex w-full max-w-[72ch] flex-col gap-3 px-1 py-2">
+        {header}
         {feedLen === 0 && interactions.length === 0 && (
           <div
             data-testid="thread-empty"
