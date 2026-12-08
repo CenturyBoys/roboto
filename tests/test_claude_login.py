@@ -44,6 +44,22 @@ def test_url_quebrada_pelo_pty_e_rejuntada() -> None:
     assert url.endswith("state=OeaIm")  # pegou até o fim, parou na linha em branco
 
 
+# bug real: o Claude CLI embrulha o link num hyperlink OSC 8 (\x1b]8;;URL\x07 texto \x1b]8;;\x07).
+# O `\S*` ingênuo engolia o BEL + a URL duplicada + o fecha-OSC → link com %07…%1B]8;; (inválido).
+_URL = (
+    "https://claude.ai/oauth/authorize?code=true&client_id=9d1c250a"
+    "&response_type=code&state=OeaIm"
+)
+_OSC8 = f"Use the url below\n\n\x1b]8;;{_URL}\x07{_URL}\x1b]8;;\x07\n\nPaste code here >"
+
+
+def test_link_envolvido_em_hyperlink_osc8_sai_limpo() -> None:
+    url = find_auth_url(_OSC8)
+    assert url == _URL  # sem BEL, sem ESC, sem duplicar, sem o fecha-OSC
+    assert "\x07" not in url and "\x1b" not in url
+    assert url.count("https://") == 1  # não duplicou
+
+
 def test_acha_o_token_oat() -> None:
     out = "Success! Your token:\nsk-ant-oat01-ABCdef_0123456789-xyz\nGuarde com segurança."
     assert find_token(out) == "sk-ant-oat01-ABCdef_0123456789-xyz"
