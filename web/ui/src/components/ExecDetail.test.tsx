@@ -77,3 +77,14 @@ test('mostra o card de cabeçalho da issue (título + descrição) no topo da th
   const link = screen.getByRole('link', { name: /#231/ })
   expect(link).toHaveAttribute('href', 'https://github.com/arenavalendo/main/issues/231')
 })
+
+test('"ver descrição completa" abre a descrição numa TELA própria (overlay), não inline', async () => {
+  render(<ExecDetail id={21} onBack={() => {}} onOpenRun={() => {}} />)
+  await screen.findByTestId('issue-header-card')
+  expect(screen.queryByRole('dialog')).toBeNull() // fechado por default
+  fireEvent.click(screen.getByText(/ver descrição completa/))
+  const dialog = await screen.findByRole('dialog') // Radix Dialog (foco preso, Esc, aria-modal)
+  expect(dialog).toHaveTextContent('Descrição da issue 231.')
+  fireEvent.keyDown(dialog, { key: 'Escape' }) // Esc fecha (ganho do Dialog acessível)
+  await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull())
+})

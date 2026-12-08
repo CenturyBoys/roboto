@@ -30,17 +30,10 @@ const PHASE_LABEL: Record<string, string> = {
   correct: 'Correção',
   resolve: 'Resolução',
 }
-// cor do dot de status da fase (card da exec na thread contínua)
-function phaseDot(state: string): string {
-  if (state === 'done') return 'bg-success'
-  if (state === 'failed' || state === 'abandoned') return 'bg-destructive'
-  if (state === 'running' || state === 'verifying') return 'bg-info'
-  if (state === 'waiting') return 'bg-warning'
-  return 'bg-muted'
-}
 import { ApprovalCard } from './ApprovalCard'
 import { Button } from './ui/button'
 import { Card, CardLabel } from './ui/card'
+import { StatusAvatar } from './ui/status-avatar'
 import { ToolActivity } from './ui/tool-activity'
 
 // parseAction mora no ApprovalCard agora; re-exporto p/ compat com quem importa daqui.
@@ -358,7 +351,8 @@ export function Timeline({
                   className="scroll-mt-2 rounded-xl border border-border bg-background"
                 >
                   <div className="flex flex-wrap items-center gap-2 rounded-t-xl border-b border-border bg-surface px-3 py-2">
-                    <span className={'inline-block size-2 shrink-0 rounded-full ' + phaseDot(g.state)} />
+                    {/* avatar do Potter tingido pelo status da FASE (ex-dot) — cara de chat */}
+                    <StatusAvatar state={g.state} label={g.state || 'fase'} className="size-5" />
                     <span className="text-sm font-semibold">{g.label}</span>
                     <span className="font-mono text-[10px] text-muted">#{g.runId}</span>
                     <span className="flex-1" />

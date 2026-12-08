@@ -394,3 +394,20 @@ removida. tsc limpo, vitest 90 passed, build ok.
 
 **Dívida registrada (nice-to-have):** hora por mensagem (o `DisplayItem` do feed não carrega timestamp
 barato) e agrupamento visual por autor (space-y variável) — hoje `gap-3` uniforme.
+
+---
+
+## Avatar de status (Potter) + descrição em tela própria (dez/2026)
+
+### Avatar pixel-art tingido pelo status
+Ideia do dono: o "pontinho" de status (azul/vermelho) vira um **avatar pixel-art do Potter** — token
+tipo "dado" com o raio ⚡ **vazado** (`fill-rule: evenodd`) desenhado em `currentColor`, então a cor do
+status "passa a máscara". Componente `components/ui/status-avatar.tsx` (`StatusAvatar`), usado onde havia
+os dots: **Frota (ConvItem)** e **header de fase na thread**. Status segue legível por TEXTO ao lado (cor
+nunca é o único sinal); épico usa `accent`. O glyph é trocável por um pixel art mais fino sem mexer nos
+callers — só o arquivo do componente.
+
+### "Ver mais" da issue → tela própria
+A descrição refinada é grande e inchava a thread quando expandia inline. Agora o preview no card de topo
+é **sempre curto** (`line-clamp-3`) e **"ver descrição completa ↗"** abre um **overlay** (`role="dialog"`)
+com título + corpo roláveis — mesmo padrão dos overlays de Terminal/Diff/Aplicar do `ExecDetail`.
