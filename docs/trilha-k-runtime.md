@@ -97,6 +97,16 @@ motor. Fix: volume nomeado **`engine_conv`** montado em `/home/roboto/.claude/pr
 cria o dir **dono roboto** no build p/ o volume herdar o dono, igual `/work`). Agora o contexto
 sobrevive a restart/rebuild. (Portabilidade de backup — guardar a conversa no DB — fica como follow-up.)
 
+## 4g. Retenção de dados — poda texto de issue fechada (`ROBOTO_RETENTION_DAYS`)
+
+O `session_event` cresce sem teto (cada mensagem/tool-call vira linha). Política (decisão do dono),
+num tick de 6h (`_run_retention`): **issue ABERTA ou evento recente (≤ janela) → mantém TUDO** (thread
+vivo, resume); **issue FECHADA/mergeada + evento antigo → zera o `text`** dos eventos (mantém
+`kind/tool/at` — o esqueleto da thread: fases + contagem de ações), porque o trabalho já virou
+PR/commit (o registro durável). O estado da issue vem do GitHub (`get_issue_state`); só poda `closed`.
+Janela por env `ROBOTO_RETENTION_DAYS` (default 30; **0 = desligado**). Determinístico, best-effort —
+`app/retention.py` + `store.issues_with_prunable_text`/`prune_event_text`.
+
 ## 4d. Reaper de worktree órfão (#368)
 
 Cada run roda num **worktree git isolado** (`/work/.worktrees/{repo}/run-{id}`, branch

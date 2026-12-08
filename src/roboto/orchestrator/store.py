@@ -209,6 +209,17 @@ class Store(Protocol):
 
     async def tool_counts_for_execution(self, execution_id: int) -> dict[str, int]: ...
 
+    # RETENÇÃO: (repo, issue_id) distintos que têm texto PODÁVEL (eventos com texto antes do corte).
+    async def issues_with_prunable_text(
+        self, tenant: str, before: datetime
+    ) -> list[tuple[str, str]]: ...
+
+    # RETENÇÃO: zera o `text` dos eventos antigos (< before) dessa issue, mantendo os metadados
+    # (kind/tool/at — o esqueleto da thread). Devolve quantos foram podados.
+    async def prune_event_text(
+        self, tenant: str, repo: str, issue_id: str, before: datetime
+    ) -> int: ...
+
     async def set_execution_pr(
         self, execution_id: int, number: int, url: str, diff: str, now: datetime
     ) -> None: ...
@@ -758,3 +769,32 @@ class InMemoryStore:
             if e.execution_id == execution_id and e.kind == "tool_call" and e.tool:
                 counts[e.tool] = counts.get(e.tool, 0) + 1
         return counts
+
+    async def issues_with_prunable_text(
+        self, tenant: str, before: datetime
+    ) -> list[tuple[str, str]]:
+        seen: list[tuple[str, str]] = []
+        for e in self._session_events:
+            if e.tenant != tenant or not e.text or e.at >= before:
+                continue
+            run = self._runs.get(e.execution_id)
+            if run is None:
+                continue
+            key = (run.repo, run.issue_id)
+            if key not in seen:
+                seen.append(key)
+        return seen
+
+    async def prune_event_text(
+        self, tenant: str, repo: str, issue_id: str, before: datetime
+    ) -> int:
+        run_ids = {
+            rid for rid, r in self._runs.items()
+            if r.tenant == tenant and r.repo == repo and r.issue_id == issue_id
+        }
+        podados = 0
+        for i, e in enumerate(self._session_events):
+            if e.execution_id in run_ids and e.text and e.at < before:
+                self._session_events[i] = replace(e, text="")
+                podados += 1
+        return podados

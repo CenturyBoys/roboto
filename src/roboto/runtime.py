@@ -734,6 +734,23 @@ async def _run_daemon(config: Config, store: Store) -> None:
             if acoes:
                 logger.info("epic-closing: %s", acoes)
 
+        async def _run_retention() -> None:
+            # RETENÇÃO (decisão do dono): poda o TEXTO dos session_event antigos de issues FECHADAS
+            # (o trabalho já virou PR/commit). Issue aberta / evento recente fica. Lê a janela
+            # por-tick (ROBOTO_RETENTION_DAYS, default 30; 0=off). Determinístico, best-effort.
+            if adapters.github is None:
+                return
+            from roboto.app.retention import process_retention_tick
+
+            _days = int(os.environ.get("ROBOTO_RETENTION_DAYS", "30") or "30")
+            acoes = await process_retention_tick(
+                adapters.github, store, tenant=config.tenant, repos=poll_repos,
+                now=_now(), retention_days=_days,
+            )
+            if acoes:
+                total = sum(n for _r, _i, n in acoes)
+                logger.info("retention: podei %s evento(s) de %s issue(s)", total, len(acoes))
+
         async def _run_tree_snapshot() -> None:
             # SNAPSHOT do mapa de issues (#389): recomputa o tree (bate no GitHub) e guarda no cache
             # em memória. O endpoint /issues/tree só LÊ o snapshot → a Frota (rail) e o Mapa saem
@@ -773,6 +790,7 @@ async def _run_daemon(config: Config, store: Store) -> None:
         tasks.append(run_periodic(_run_stall_watchdog, 60.0, stop))  # mata run zumbi + grava motivo
         tasks.append(run_periodic(_run_worktree_reaper, 300.0, stop))  # recolhe worktree órfão
         tasks.append(run_periodic(_run_tree_snapshot, 30.0, stop))  # snapshot do mapa (#389)
+        tasks.append(run_periodic(_run_retention, 21600.0, stop))  # poda texto de fechada (6h)
 
     # watchdog do event-loop: se o loop CONGELAR (chamada síncrona bloqueante → cockpit cai, laços
     # param), dumpa o stack de todas as threads pro log — pra achar a linha exata do hang (o freeze

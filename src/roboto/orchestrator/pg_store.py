@@ -893,3 +893,30 @@ class PostgresStore:
                 execution_id,
             )
             return {r["tool"]: int(r["n"]) for r in rows}
+
+    async def issues_with_prunable_text(
+        self, tenant: str, before: datetime
+    ) -> list[tuple[str, str]]:
+        async with self._pool.acquire() as conn:
+            rows = await conn.fetch(
+                "SELECT DISTINCT r.repo, r.issue_id FROM session_event se "
+                "JOIN run r ON r.id = se.execution_id "
+                "WHERE se.tenant = $1 AND se.at < $2 "
+                "AND se.text IS NOT NULL AND se.text <> ''",
+                tenant, before,
+            )
+            return [(r["repo"], r["issue_id"]) for r in rows]
+
+    async def prune_event_text(
+        self, tenant: str, repo: str, issue_id: str, before: datetime
+    ) -> int:
+        async with self._pool.acquire() as conn:
+            status = await conn.execute(
+                "UPDATE session_event SET text = '' "
+                "WHERE tenant = $1 AND at < $4 AND text IS NOT NULL AND text <> '' "
+                "AND execution_id IN ("
+                "  SELECT id FROM run WHERE tenant = $1 AND repo = $2 AND issue_id = $3)",
+                tenant, repo, issue_id, before,
+            )
+            # asyncpg devolve "UPDATE <n>"; extrai o n (0 se não casou)
+            return int(status.split()[-1]) if status else 0
