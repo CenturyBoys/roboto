@@ -170,7 +170,9 @@ async def list_run_worktrees(repo: str, *, workdir_root: str = "/work") -> list[
     try:
         for name in await asyncio.to_thread(os.listdir, base):
             m = re.fullmatch(r"run-(\d+)", name)
-            if m and await asyncio.to_thread(os.path.isdir, os.path.join(base, name)):
+            if m is None:
+                continue
+            if await asyncio.to_thread(os.path.isdir, os.path.join(base, name)):
                 ids.append(int(m.group(1)))
     except OSError:
         pass  # base ausente / ilegível → só as registradas
