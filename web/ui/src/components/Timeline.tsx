@@ -28,6 +28,16 @@ const THREAD_TILE = (() => {
   return `url("data:image/svg+xml,${encodeURIComponent(svg)}")`
 })()
 
+// tint sutil do cabeçalho do card de fase pela cor do STATUS (as 5 cores de estado) — dá um respiro
+// de cor sem brigar com o texto (opacidade baixa sobre o card escuro).
+function phaseTint(state: string): string {
+  if (state === 'done') return 'bg-success/15'
+  if (state === 'failed' || state === 'abandoned') return 'bg-destructive/15'
+  if (state === 'running' || state === 'verifying') return 'bg-info/15'
+  if (state === 'waiting') return 'bg-warning/15'
+  return 'bg-surface'
+}
+
 // rótulo humano da fase (agente do run) p/ o separador da thread contínua da issue (fatia 7)
 const PHASE_LABEL: Record<string, string> = {
   refine: 'Refino',
@@ -39,7 +49,6 @@ const PHASE_LABEL: Record<string, string> = {
 import { ApprovalCard } from './ApprovalCard'
 import { Button } from './ui/button'
 import { StatusAvatar } from './ui/status-avatar'
-import { ToolActivity } from './ui/tool-activity'
 
 // parseAction mora no ApprovalCard agora; re-exporto p/ compat com quem importa daqui.
 export { parseAction } from './ApprovalCard'
@@ -65,30 +74,6 @@ const AUTHOR_CLASS: Record<string, string> = { system: 'text-muted', manager: 't
 const authorLabel = (a?: string) => (a && AUTHOR_LABEL[a]) || 'agente'
 const authorClass = (a?: string) => (a && AUTHOR_CLASS[a]) || 'text-info'
 
-// pílula de ações COLAPSÁVEL: clica → lista os nomes das tools do burst (args não existem no feed
-// resumido; só em aprovações via parseAction). Mantém o ToolActivity como o estado fechado.
-function ToolBurst({ tools }: { tools: string[] }) {
-  const [open, setOpen] = useState(false)
-  return (
-    <div className="self-center">
-      <button onClick={() => setOpen((o) => !o)} className="cursor-pointer">
-        <ToolActivity tools={tools} />
-      </button>
-      {open && (
-        <ul className="mt-1 rounded-lg border border-border bg-background/60 p-2 font-mono text-[11px] text-muted">
-          {tools.map((t, i) => (
-            <li key={i} className="py-0.5">
-              · {t}
-            </li>
-          ))}
-          <li className="mt-1 border-t border-border pt-1 not-italic opacity-70">
-            só o nome é guardado — argumentos e resultado não são armazenados
-          </li>
-        </ul>
-      )}
-    </div>
-  )
-}
 
 // "Conversar com o agente" (#274): UMA linha do tempo por execução — feed ao vivo (mensagens +
 // tool-calls) + cartão de APROVAÇÃO inline (pendências do gate, #265/#267) + caixa de steer +
@@ -168,12 +153,13 @@ export function Timeline({
   const [sending, setSending] = useState(false)
   const [sendErr, setSendErr] = useState<string | null>(null) // erro de envio INLINE (não toast)
   const composerRef = useRef<HTMLTextAreaElement>(null)
-  // auto-grow do composer até ~5 linhas (depois rola) — cara de app de mensagem
+  const [audioNote, setAudioNote] = useState(false) // placeholder "áudio em breve"
+  // auto-grow do composer: mínimo ~3 linhas (caixa maior/melhor), cresce até ~7 e depois rola.
   const autoGrow = () => {
     const el = composerRef.current
     if (!el) return
     el.style.height = 'auto'
-    el.style.height = `${Math.min(el.scrollHeight, 132)}px`
+    el.style.height = `${Math.max(72, Math.min(el.scrollHeight, 168))}px`
   }
 
   // detalhe por-CARD (cada fase/exec tem seu toggle resumido↔detalhado); default = resumido
@@ -189,6 +175,13 @@ export function Timeline({
     const el = scrollRef.current
     if (el && stuck) el.scrollTop = el.scrollHeight
   }, [feedLen, interactions.length, stuck])
+  // ABRIR um thread (muda o id) → volta a GRUDAR no fim: o foco inicial é a ÚLTIMA mensagem (embaixo),
+  // não o topo. O efeito acima então rola pro fim quando o feed carrega.
+  useEffect(() => {
+    setStuck(true)
+    const el = scrollRef.current
+    if (el) el.scrollTop = el.scrollHeight
+  }, [id])
 
   async function decide(i: Interaction, answer: string) {
     if (!answer.trim()) return
@@ -248,8 +241,8 @@ export function Timeline({
   // um turno do feed: pílula de ações, bolha do humano (à direita), ou mensagem do agente (full-width)
   const renderItem = (it: DisplayItem, key: React.Key) =>
     it.type === 'tools' ? (
-      // ações do motor (ferramentas usadas): mostra só quando TEM conteúdo; vazio não vira pílula
-      it.tools.length ? <ToolBurst key={key} tools={it.tools} /> : null
+      // ferramentas usadas (🔧 N ações): removidas por ora — não agregavam na conversa (decisão do dono)
+      null
     ) : it.kind === 'user' ? (
       // bolha do humano OPACA (bg-surface + borda accent): o tile não vaza sob o texto
       <div key={key} className="self-end rounded-2xl rounded-tr-sm border border-accent/60 bg-surface px-3 py-1.5 text-sm ring-1 ring-accent/20">
@@ -334,11 +327,18 @@ export function Timeline({
                   id={`phase-${g.runId}`}
                   className="scroll-mt-2 rounded-xl border border-border bg-background"
                 >
-                  <div className="flex flex-wrap items-center gap-2 rounded-t-xl border-b border-border bg-surface px-3 py-2">
-                    {/* avatar do Potter tingido pelo status da FASE (ex-dot) — cara de chat */}
+                  <div
+                    className={
+                      // cabeçalho do card tingido pela cor do STATUS (sutil, ~/15) + avatar e #run no
+                      // canto esquerdo. Texto fica legível (tint baixo sobre o card bg-background).
+                      'flex flex-wrap items-center gap-2 rounded-t-xl border-b border-border px-3 py-2 ' +
+                      phaseTint(g.state)
+                    }
+                  >
+                    {/* avatar do Potter tingido pelo status da FASE + #run juntos à ESQUERDA */}
                     <StatusAvatar state={g.state} label={g.state || 'fase'} className="size-5" />
-                    <span className="text-sm font-semibold">{g.label}</span>
                     <span className="font-mono text-[10px] text-muted">#{g.runId}</span>
+                    <span className="text-sm font-semibold">{g.label}</span>
                     <span className="flex-1" />
                     {g.tokens > 0 && (
                       <span className="font-mono text-[10px] text-muted">
@@ -432,12 +432,18 @@ export function Timeline({
         </div>
       )}
 
+      {/* placeholder "áudio em breve" (neutro, muted) — o botão já está pronto; o envio vem depois */}
+      {audioNote && (
+        <p role="status" className="mx-auto mt-2 w-full max-w-[72ch] text-[11px] text-muted">
+          🎤 envio de áudio chega em breve.
+        </p>
+      )}
       <div className="mx-auto mt-2 flex w-full max-w-[72ch] items-end gap-2 border-t border-border pt-2">
         <textarea
           ref={composerRef}
           data-testid="timeline-steer"
           value={steer}
-          rows={1}
+          rows={3}
           onChange={(e) => {
             setSteer(e.target.value)
             autoGrow()
@@ -449,11 +455,23 @@ export function Timeline({
             void sendSteer()
           }}
           placeholder={live ? 'orienta o agente (steer)…' : 'envie uma mensagem…'}
-          className="max-h-32 flex-1 resize-none rounded-lg border border-border bg-background px-2.5 py-2 text-sm outline-none focus-visible:border-accent focus-visible:ring-2 focus-visible:ring-accent/60"
+          className="max-h-44 min-h-[72px] flex-1 resize-none rounded-lg border border-border bg-background px-2.5 py-2 text-sm outline-none focus-visible:border-accent focus-visible:ring-2 focus-visible:ring-accent/60"
         />
-        <Button variant="default" disabled={sending} onClick={() => void sendSteer()}>
-          {sending ? '…' : 'Enviar'}
-        </Button>
+        <div className="flex shrink-0 flex-col gap-1">
+          <Button variant="default" disabled={sending} onClick={() => void sendSteer()}>
+            {sending ? '…' : 'Enviar'}
+          </Button>
+          {/* áudio: botão JÁ pronto; envio chega depois (placeholder) */}
+          <Button
+            variant="outline"
+            aria-label="enviar áudio (em breve)"
+            title="enviar áudio (em breve)"
+            data-testid="timeline-audio"
+            onClick={() => setAudioNote(true)}
+          >
+            🎤
+          </Button>
+        </div>
       </div>
       <div className="mx-auto mt-1 flex w-full max-w-[72ch] items-start gap-2 text-[11px] text-muted">
         <p className="flex-1">
