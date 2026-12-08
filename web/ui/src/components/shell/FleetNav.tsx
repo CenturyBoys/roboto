@@ -326,7 +326,7 @@ function ConvItem({ c, active, onOpen }: { c: Conversation; active: boolean; onO
           live={c.live}
           epic={c.isEpic}
           label={c.isEpic ? 'épico' : stateWord(c.phaseState)}
-          className="mt-[1px] size-5"
+          className="mt-[1px] size-6"
         />
         <span className="min-w-0 flex-1">
           <span className="block truncate text-[13px] leading-tight">{c.title || `issue #${c.issueId}`}</span>

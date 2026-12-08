@@ -23,6 +23,7 @@ import { ExecChapters } from './ExecChapters'
 import { StatePill } from './ui/state-pill'
 import { Td, TableWrap, Th } from './ui/table'
 import { Drawer, DrawerContent } from './ui/drawer'
+import { Dialog, DialogContent, DialogTitle } from './ui/dialog'
 import { DropdownMenu, DropdownMenuTrigger, DropdownMenuContent, DropdownMenuItem } from './ui/dropdown-menu'
 import { ConfirmDialog } from './ui/confirm-dialog'
 
@@ -488,22 +489,15 @@ export function ExecDetail({
         </div>
       )}
 
-      {/* descrição completa da issue em TELA PRÓPRIA (overlay): o "ver mais" não incha a thread */}
-      {descOpen && issue && (
-        <div
-          className="fixed inset-0 z-20 flex flex-col bg-background p-4"
-          role="dialog"
-          aria-label={`descrição da issue #${issue.number}`}
-          onClick={() => setDescOpen(false)}
-        >
-          <div
-            className="mx-auto flex min-h-0 w-full max-w-3xl flex-1 flex-col gap-2"
-            onClick={(ev) => ev.stopPropagation()}
-          >
-            <div className="flex shrink-0 items-center gap-2">
-              <h2 className="min-w-0 flex-1 truncate text-sm font-bold">
+      {/* descrição completa da issue em TELA PRÓPRIA — Dialog Radix (Esc, foco preso/restaurado,
+          aria-modal, trava scroll de fundo): o "ver mais" não incha a thread. */}
+      {issue && (
+        <Dialog open={descOpen} onOpenChange={setDescOpen}>
+          <DialogContent className="flex max-h-[85vh] w-[min(92vw,768px)] flex-col gap-3">
+            <div className="flex items-center gap-2 pr-8">
+              <DialogTitle className="min-w-0 flex-1 truncate">
                 {issue.title || `issue #${issue.number}`}
-              </h2>
+              </DialogTitle>
               <a
                 href={`https://github.com/${e.repo}/issues/${issue.number}`}
                 target="_blank"
@@ -512,15 +506,12 @@ export function ExecDetail({
               >
                 #{issue.number} ↗
               </a>
-              <Button variant="ghost" size="sm" onClick={() => setDescOpen(false)}>
-                fechar
-              </Button>
             </div>
-            <div className="markdown-body min-h-0 flex-1 overflow-auto rounded-lg border border-border bg-surface p-4 text-sm">
+            <div className="markdown-body min-h-0 flex-1 overflow-auto rounded-lg border border-border bg-background p-4 text-sm">
               <MarkdownView>{issue.body || '(sem descrição)'}</MarkdownView>
             </div>
-          </div>
-        </div>
+          </DialogContent>
+        </Dialog>
       )}
 
       {applyBody !== null && (
