@@ -1,0 +1,2345 @@
+
+<!doctype html>
+<html lang="pt" class="no-js">
+  <head>
+    
+      <meta charset="utf-8">
+      <meta name="viewport" content="width=device-width,initial-scale=1">
+      
+        <meta name="description" content="Fleet de agentes cobrindo o ciclo de vida de software no GitHub">
+      
+      
+      
+      
+      
+      
+        
+      
+      
+      <link rel="icon" href="../../assets/images/favicon.png">
+      <meta name="generator" content="mkdocs-1.6.1, mkdocs-material-9.8.2">
+    
+    
+      
+        <title>Frota — a tela principal vira uma LISTA DE CONVERSAS (uma linha por issue/épico) - Potter ⚡ — Continuous Development</title>
+      
+    
+    
+      <link rel="stylesheet" href="../../assets/stylesheets/main.57a0d79d.min.css">
+      
+        
+        <link rel="stylesheet" href="../../assets/stylesheets/palette.fb2fffe2.min.css">
+      
+      
+
+
+    
+    
+      
+    
+    
+      
+        
+        
+        <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+        <link rel="stylesheet" href="https://fonts.googleapis.com/css?family=Inter:300,300i,400,400i,700,700i%7CJetBrains+Mono:400,400i,700,700i&display=fallback">
+        <style>:root{--md-text-font:"Inter";--md-code-font:"JetBrains Mono"}</style>
+      
+    
+    
+      <link rel="stylesheet" href="../../stylesheets/potter.css">
+    
+    <script>__md_scope=new URL("../..",location),__md_hash=e=>[...e].reduce(((e,_)=>(e<<5)-e+_.charCodeAt(0)),0),__md_get=(e,_=localStorage,t=__md_scope)=>JSON.parse(_.getItem(t.pathname+"."+e)),__md_set=(e,_,t=localStorage,a=__md_scope)=>{try{t.setItem(a.pathname+"."+e,JSON.stringify(_))}catch(e){}}</script>
+    
+      
+
+    
+    
+  </head>
+  
+  
+    
+    
+      
+    
+    
+    
+    
+    <body dir="ltr" data-md-color-scheme="slate" data-md-color-primary="black" data-md-color-accent="yellow">
+  
+    
+    <input class="md-toggle" data-md-toggle="drawer" type="checkbox" id="__drawer" autocomplete="off">
+    <input class="md-toggle" data-md-toggle="search" type="checkbox" id="__search" autocomplete="off">
+    <label class="md-overlay" for="__drawer"></label>
+    <div data-md-component="skip">
+      
+        
+        <a href="#frota-a-tela-principal-vira-uma-lista-de-conversas-uma-linha-por-issueepico" class="md-skip">
+          Pular para conteúdo
+        </a>
+      
+    </div>
+    <div data-md-component="announce">
+      
+    </div>
+    
+    
+      
+
+  
+
+<header class="md-header md-header--shadow" data-md-component="header">
+  <nav class="md-header__inner md-grid" aria-label="Cabeçalho">
+    <a href="../.." title="Potter ⚡ — Continuous Development" class="md-header__button md-logo" aria-label="Potter ⚡ — Continuous Development" data-md-component="logo">
+      
+  
+  <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M12 8a3 3 0 0 0 3-3 3 3 0 0 0-3-3 3 3 0 0 0-3 3 3 3 0 0 0 3 3m0 3.54C9.64 9.35 6.5 8 3 8v11c3.5 0 6.64 1.35 9 3.54 2.36-2.19 5.5-3.54 9-3.54V8c-3.5 0-6.64 1.35-9 3.54"/></svg>
+
+    </a>
+    <label class="md-header__button md-icon" for="__drawer">
+      
+      <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M3 6h18v2H3zm0 5h18v2H3zm0 5h18v2H3z"/></svg>
+    </label>
+    <div class="md-header__title" data-md-component="header-title">
+      <div class="md-header__ellipsis">
+        <div class="md-header__topic">
+          <span class="md-ellipsis">
+            Potter ⚡ — Continuous Development
+          </span>
+        </div>
+        <div class="md-header__topic" data-md-component="header-topic">
+          <span class="md-ellipsis">
+            
+              Frota — a tela principal vira uma LISTA DE CONVERSAS (uma linha por issue/épico)
+            
+          </span>
+        </div>
+      </div>
+    </div>
+    
+      
+        <form class="md-header__option" data-md-component="palette">
+  
+    
+    
+    
+    <input class="md-option" data-md-color-media="(prefers-color-scheme: dark)" data-md-color-scheme="slate" data-md-color-primary="black" data-md-color-accent="yellow"  aria-label="tema claro"  type="radio" name="__palette" id="__palette_0">
+    
+      <label class="md-header__button md-icon" title="tema claro" for="__palette_1" hidden>
+        <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M12 7a5 5 0 0 1 5 5 5 5 0 0 1-5 5 5 5 0 0 1-5-5 5 5 0 0 1 5-5m0 2a3 3 0 0 0-3 3 3 3 0 0 0 3 3 3 3 0 0 0 3-3 3 3 0 0 0-3-3m0-7 2.39 3.42C13.65 5.15 12.84 5 12 5s-1.65.15-2.39.42zM3.34 7l4.16-.35A7.2 7.2 0 0 0 5.94 8.5c-.44.74-.69 1.5-.83 2.29zm.02 10 1.76-3.77a7.131 7.131 0 0 0 2.38 4.14zM20.65 7l-1.77 3.79a7.02 7.02 0 0 0-2.38-4.15zm-.01 10-4.14.36c.59-.51 1.12-1.14 1.54-1.86.42-.73.69-1.5.83-2.29zM12 22l-2.41-3.44c.74.27 1.55.44 2.41.44.82 0 1.63-.17 2.37-.44z"/></svg>
+      </label>
+    
+  
+    
+    
+    
+    <input class="md-option" data-md-color-media="(prefers-color-scheme: light)" data-md-color-scheme="default" data-md-color-primary="black" data-md-color-accent="yellow"  aria-label="tema escuro"  type="radio" name="__palette" id="__palette_1">
+    
+      <label class="md-header__button md-icon" title="tema escuro" for="__palette_0" hidden>
+        <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="m17.75 4.09-2.53 1.94.91 3.06-2.63-1.81-2.63 1.81.91-3.06-2.53-1.94L12.44 4l1.06-3 1.06 3zm3.5 6.91-1.64 1.25.59 1.98-1.7-1.17-1.7 1.17.59-1.98L15.75 11l2.06-.05L18.5 9l.69 1.95zm-2.28 4.95c.83-.08 1.72 1.1 1.19 1.85-.32.45-.66.87-1.08 1.27C15.17 23 8.84 23 4.94 19.07c-3.91-3.9-3.91-10.24 0-14.14.4-.4.82-.76 1.27-1.08.75-.53 1.93.36 1.85 1.19-.27 2.86.69 5.83 2.89 8.02a9.96 9.96 0 0 0 8.02 2.89m-1.64 2.02a12.08 12.08 0 0 1-7.8-3.47c-2.17-2.19-3.33-5-3.49-7.82-2.81 3.14-2.7 7.96.31 10.98 3.02 3.01 7.84 3.12 10.98.31"/></svg>
+      </label>
+    
+  
+</form>
+      
+    
+    
+      <script>var palette=__md_get("__palette");if(palette&&palette.color){if("(prefers-color-scheme)"===palette.color.media){var media=matchMedia("(prefers-color-scheme: light)"),input=document.querySelector(media.matches?"[data-md-color-media='(prefers-color-scheme: light)']":"[data-md-color-media='(prefers-color-scheme: dark)']");palette.color.media=input.getAttribute("data-md-color-media"),palette.color.scheme=input.getAttribute("data-md-color-scheme"),palette.color.primary=input.getAttribute("data-md-color-primary"),palette.color.accent=input.getAttribute("data-md-color-accent")}for(var[key,value]of Object.entries(palette.color))document.body.setAttribute("data-md-color-"+key,value)}</script>
+    
+    
+    
+      
+      
+        <label class="md-header__button md-icon" for="__search">
+          
+          <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M9.5 3A6.5 6.5 0 0 1 16 9.5c0 1.61-.59 3.09-1.56 4.23l.27.27h.79l5 5-1.5 1.5-5-5v-.79l-.27-.27A6.52 6.52 0 0 1 9.5 16 6.5 6.5 0 0 1 3 9.5 6.5 6.5 0 0 1 9.5 3m0 2C7 5 5 7 5 9.5S7 14 9.5 14 14 12 14 9.5 12 5 9.5 5"/></svg>
+        </label>
+        <div class="md-search" data-md-component="search" role="dialog">
+  <label class="md-search__overlay" for="__search"></label>
+  <div class="md-search__inner" role="search">
+    <form class="md-search__form" name="search">
+      <input type="text" class="md-search__input" name="query" aria-label="Buscar" placeholder="Buscar" autocapitalize="off" autocorrect="off" autocomplete="off" spellcheck="false" data-md-component="search-query" required>
+      <label class="md-search__icon md-icon" for="__search">
+        
+        <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M9.5 3A6.5 6.5 0 0 1 16 9.5c0 1.61-.59 3.09-1.56 4.23l.27.27h.79l5 5-1.5 1.5-5-5v-.79l-.27-.27A6.52 6.52 0 0 1 9.5 16 6.5 6.5 0 0 1 3 9.5 6.5 6.5 0 0 1 9.5 3m0 2C7 5 5 7 5 9.5S7 14 9.5 14 14 12 14 9.5 12 5 9.5 5"/></svg>
+        
+        <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M20 11v2H8l5.5 5.5-1.42 1.42L4.16 12l7.92-7.92L13.5 5.5 8 11z"/></svg>
+      </label>
+      <nav class="md-search__options" aria-label="Pesquisar">
+        
+        <button type="reset" class="md-search__icon md-icon" title="Limpar" aria-label="Limpar" tabindex="-1">
+          
+          <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M19 6.41 17.59 5 12 10.59 6.41 5 5 6.41 10.59 12 5 17.59 6.41 19 12 13.41 17.59 19 19 17.59 13.41 12z"/></svg>
+        </button>
+      </nav>
+      
+        <div class="md-search__suggest" data-md-component="search-suggest"></div>
+      
+    </form>
+    <div class="md-search__output">
+      <div class="md-search__scrollwrap" tabindex="0" data-md-scrollfix>
+        <div class="md-search-result" data-md-component="search-result">
+          <div class="md-search-result__meta">
+            Inicializando busca
+          </div>
+          <ol class="md-search-result__list" role="presentation"></ol>
+        </div>
+      </div>
+    </div>
+  </div>
+</div>
+      
+    
+    
+  </nav>
+  
+</header>
+    
+    <div class="md-container" data-md-component="container">
+      
+      
+        
+          
+        
+      
+      <main class="md-main" data-md-component="main">
+        <div class="md-main__inner md-grid">
+          
+            
+              
+              <div class="md-sidebar md-sidebar--primary" data-md-component="sidebar" data-md-type="navigation" >
+                <div class="md-sidebar__scrollwrap">
+                  <div class="md-sidebar__inner">
+                    
+
+
+
+<nav class="md-nav md-nav--primary" aria-label="Navegação" data-md-level="0">
+  <label class="md-nav__title" for="__drawer">
+    <a href="../.." title="Potter ⚡ — Continuous Development" class="md-nav__button md-logo" aria-label="Potter ⚡ — Continuous Development" data-md-component="logo">
+      
+  
+  <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M12 8a3 3 0 0 0 3-3 3 3 0 0 0-3-3 3 3 0 0 0-3 3 3 3 0 0 0 3 3m0 3.54C9.64 9.35 6.5 8 3 8v11c3.5 0 6.64 1.35 9 3.54 2.36-2.19 5.5-3.54 9-3.54V8c-3.5 0-6.64 1.35-9 3.54"/></svg>
+
+    </a>
+    Potter ⚡ — Continuous Development
+  </label>
+  
+  <ul class="md-nav__list" data-md-scrollfix>
+    
+      
+      
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../.." class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Início
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../status/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Estado do projeto
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    
+    
+    
+    
+      
+        
+        
+      
+    
+    
+    <li class="md-nav__item md-nav__item--section md-nav__item--nested">
+      
+        
+        
+        <input class="md-nav__toggle md-toggle " type="checkbox" id="__nav_3" >
+        
+          
+          <label class="md-nav__link" for="__nav_3" id="__nav_3_label" tabindex="">
+            
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Tutoriais
+  
+
+    
+  </span>
+  
+  
+
+            <span class="md-nav__icon md-icon"></span>
+          </label>
+        
+        <nav class="md-nav" data-md-level="1" aria-labelledby="__nav_3_label" aria-expanded="false">
+          <label class="md-nav__title" for="__nav_3">
+            <span class="md-nav__icon md-icon"></span>
+            
+  
+    Tutoriais
+  
+
+          </label>
+          <ul class="md-nav__list" data-md-scrollfix>
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../tutorial-operador/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Operador (como usar)
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../tutorial-dev/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Dev / arquitetura
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../convencao-diagramas/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Convenção de diagramas
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+          </ul>
+        </nav>
+      
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    
+    
+    
+    
+      
+        
+        
+      
+    
+    
+    <li class="md-nav__item md-nav__item--section md-nav__item--nested">
+      
+        
+        
+        <input class="md-nav__toggle md-toggle " type="checkbox" id="__nav_4" >
+        
+          
+          <label class="md-nav__link" for="__nav_4" id="__nav_4_label" tabindex="">
+            
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Arquitetura
+  
+
+    
+  </span>
+  
+  
+
+            <span class="md-nav__icon md-icon"></span>
+          </label>
+        
+        <nav class="md-nav" data-md-level="1" aria-labelledby="__nav_4_label" aria-expanded="false">
+          <label class="md-nav__title" for="__nav_4">
+            <span class="md-nav__icon md-icon"></span>
+            
+  
+    Arquitetura
+  
+
+          </label>
+          <ul class="md-nav__list" data-md-scrollfix>
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../mapa/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Mapa do sistema
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../arquitetura/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Visão geral
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../orquestrador/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Orquestrador
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../responsabilidades/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Responsabilidades
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../status-implementacao/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Status da implementação
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+          </ul>
+        </nav>
+      
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    
+    
+    
+    
+      
+        
+        
+      
+    
+    
+    <li class="md-nav__item md-nav__item--section md-nav__item--nested">
+      
+        
+        
+        <input class="md-nav__toggle md-toggle " type="checkbox" id="__nav_5" >
+        
+          
+          <label class="md-nav__link" for="__nav_5" id="__nav_5_label" tabindex="">
+            
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Trilhas (como funciona)
+  
+
+    
+  </span>
+  
+  
+
+            <span class="md-nav__icon md-icon"></span>
+          </label>
+        
+        <nav class="md-nav" data-md-level="1" aria-labelledby="__nav_5_label" aria-expanded="false">
+          <label class="md-nav__title" for="__nav_5">
+            <span class="md-nav__icon md-icon"></span>
+            
+  
+    Trilhas (como funciona)
+  
+
+          </label>
+          <ul class="md-nav__list" data-md-scrollfix>
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../trilha-0-papeis/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    0 — Papéis → agentes
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../trilha-a-contratos/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    A — Contratos de trabalho
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../trilha-b-orquestracao/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    B — Orquestração e gatilhos
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../trilha-c-skills/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    C — Skills do fleet
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../trilha-d-review/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    D — Review de PR
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../trilha-e-padroes/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    E — Padrões de código
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../trilha-f-token/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    F — Economia de token
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../trilha-g-memoria/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    G — Memória e second brain
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../trilha-h-qualidade/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    H — Qualidade e segurança
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../trilha-i-roteamento/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    I — Roteamento de modelos
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../trilha-j-escala/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    J — Escala e backpressure
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../trilha-k-runtime/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    K — Runtime containerizado
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../trilha-l-custo/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    L — Modelo de custo
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../trilha-m-observabilidade/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    M — Observabilidade e Telegram
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+          </ul>
+        </nav>
+      
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    
+    
+    
+    
+      
+        
+        
+      
+    
+    
+    <li class="md-nav__item md-nav__item--section md-nav__item--nested">
+      
+        
+        
+        <input class="md-nav__toggle md-toggle " type="checkbox" id="__nav_6" >
+        
+          
+          <label class="md-nav__link" for="__nav_6" id="__nav_6_label" tabindex="">
+            
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Fluxos
+  
+
+    
+  </span>
+  
+  
+
+            <span class="md-nav__icon md-icon"></span>
+          </label>
+        
+        <nav class="md-nav" data-md-level="1" aria-labelledby="__nav_6_label" aria-expanded="false">
+          <label class="md-nav__title" for="__nav_6">
+            <span class="md-nav__icon md-icon"></span>
+            
+  
+    Fluxos
+  
+
+          </label>
+          <ul class="md-nav__list" data-md-scrollfix>
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../fluxos/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Visão geral
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../fluxos/01-refinamento/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Refinamento
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../fluxos/02-implementacao/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Implementação
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../fluxos/03-code-review/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Code review
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../fluxos/04-breakdown-epico/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Breakdown de épico
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../fluxos/05-merge-e-fila-de-pr/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Merge & fila de PR
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+          </ul>
+        </nav>
+      
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    
+    
+    
+    
+      
+        
+        
+      
+    
+    
+    <li class="md-nav__item md-nav__item--section md-nav__item--nested">
+      
+        
+        
+        <input class="md-nav__toggle md-toggle " type="checkbox" id="__nav_7" >
+        
+          
+          <label class="md-nav__link" for="__nav_7" id="__nav_7_label" tabindex="">
+            
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Operação
+  
+
+    
+  </span>
+  
+  
+
+            <span class="md-nav__icon md-icon"></span>
+          </label>
+        
+        <nav class="md-nav" data-md-level="1" aria-labelledby="__nav_7_label" aria-expanded="false">
+          <label class="md-nav__title" for="__nav_7">
+            <span class="md-nav__icon md-icon"></span>
+            
+  
+    Operação
+  
+
+          </label>
+          <ul class="md-nav__list" data-md-scrollfix>
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../triggers/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Gatilhos
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../mapa-issues/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Mapa de issues
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../telegram-guia/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Telegram
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../TOOLS/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Ferramentas (code-intel)
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+          </ul>
+        </nav>
+      
+    </li>
+  
+
+    
+  </ul>
+</nav>
+                  </div>
+                </div>
+              </div>
+            
+            
+              
+              <div class="md-sidebar md-sidebar--secondary" data-md-component="sidebar" data-md-type="toc" >
+                <div class="md-sidebar__scrollwrap">
+                  <div class="md-sidebar__inner">
+                    
+
+<nav class="md-nav md-nav--secondary" aria-label="Índice">
+  
+  
+  
+    
+  
+  
+    <label class="md-nav__title" for="__toc">
+      <span class="md-nav__icon md-icon"></span>
+      Índice
+    </label>
+    <ul class="md-nav__list" data-md-component="toc" data-md-scrollfix>
+      
+        <li class="md-nav__item">
+  <a href="#0-tldr-decisivo" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        0. TL;DR decisivo
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#1-por-que-agrupar-o-problema-em-1-quadro" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        1. Por que agrupar (o problema, em 1 quadro)
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#a-anatomia-de-uma-linha-de-conversa-issue" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        A. Anatomia de uma linha de conversa (issue)
+      
+    </span>
+  </a>
+  
+    <nav class="md-nav" aria-label="A. Anatomia de uma linha de conversa (issue)">
+      <ul class="md-nav__list">
+        
+          <li class="md-nav__item">
+  <a href="#a-regra-de-status-da-conversa-deterministica-o-dev-implementa-isto" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        A regra de "status da conversa" (determinística — o dev implementa isto)
+      
+    </span>
+  </a>
+  
+</li>
+        
+      </ul>
+    </nav>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#b-epico-como-conversa-cara-propria" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        B. Épico como conversa (cara própria)
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#c-ordenacao-e-agrupamento" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        C. Ordenação e agrupamento
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#d-o-toggle-por-issue-por-run" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        D. O toggle Por issue · Por run
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#e-busca-e-filtro-adaptacao-a-lista-de-conversas" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        E. Busca e filtro (adaptação à lista de conversas)
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#f-clique-e-navegacao" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        F. Clique e navegação
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#g-nome-da-telaaba-recomendo-frota" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        G. Nome da tela/aba — recomendo Frota
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#h-mobile-tela-estreita-cards-full-width" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        H. Mobile (tela estreita — cards full-width)
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#i-riscos-e-armadilhas-com-mitigacao" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        I. Riscos e armadilhas (com mitigação)
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#j-resumo-para-o-dev-o-que-implementar" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        J. Resumo para o dev (o que implementar)
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#reforma-ui-dez2026-fatias-1-e-2" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Reforma UI (dez/2026) — Fatias 1 e 2
+      
+    </span>
+  </a>
+  
+    <nav class="md-nav" aria-label="Reforma UI (dez/2026) — Fatias 1 e 2">
+      <ul class="md-nav__list">
+        
+          <li class="md-nav__item">
+  <a href="#fatia-1-titulo-sempre-presente" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Fatia 1 — Título sempre presente
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#fatia-2-agrupar-conversas-sob-o-epico" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Fatia 2 — Agrupar conversas sob o épico
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#pendentes-proximas-fatias" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Pendentes (próximas fatias)
+      
+    </span>
+  </a>
+  
+</li>
+        
+      </ul>
+    </nav>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#reforma-ui-dez2026-fatias-3-e-4-thread-estilo-chat" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Reforma UI (dez/2026) — Fatias 3 e 4 (thread estilo chat)
+      
+    </span>
+  </a>
+  
+    <nav class="md-nav" aria-label="Reforma UI (dez/2026) — Fatias 3 e 4 (thread estilo chat)">
+      <ul class="md-nav__list">
+        
+          <li class="md-nav__item">
+  <a href="#fatia-3-thread-com-cara-de-chat" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Fatia 3 — Thread com cara de chat
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#fatia-4-fundo-tileado-torre-de-controle" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Fatia 4 — Fundo tileado "torre de controle"
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#validacao-2-passadas-do-sub-agente-de-ux" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Validação (2 passadas do sub-agente de UX)
+      
+    </span>
+  </a>
+  
+</li>
+        
+      </ul>
+    </nav>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#avatar-de-status-potter-descricao-em-tela-propria-dez2026" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Avatar de status (Potter) + descrição em tela própria (dez/2026)
+      
+    </span>
+  </a>
+  
+    <nav class="md-nav" aria-label="Avatar de status (Potter) + descrição em tela própria (dez/2026)">
+      <ul class="md-nav__list">
+        
+          <li class="md-nav__item">
+  <a href="#avatar-pixel-art-tingido-pelo-status" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Avatar pixel-art tingido pelo status
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#ver-mais-da-issue-tela-propria" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        "Ver mais" da issue → tela própria
+      
+    </span>
+  </a>
+  
+</li>
+        
+      </ul>
+    </nav>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#thread-full-bleed-dez2026-redesenho" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Thread full-bleed (dez/2026) — redesenho
+      
+    </span>
+  </a>
+  
+</li>
+      
+    </ul>
+  
+</nav>
+                  </div>
+                </div>
+              </div>
+            
+          
+          
+            <div class="md-content" data-md-component="content">
+              
+              <article class="md-content__inner md-typeset">
+                
+                  
+
+
+
+<h1 id="frota-a-tela-principal-vira-uma-lista-de-conversas-uma-linha-por-issueepico">Frota — a tela principal vira uma LISTA DE CONVERSAS (uma linha por issue/épico)<a class="headerlink" href="#frota-a-tela-principal-vira-uma-lista-de-conversas-uma-linha-por-issueepico" title="Permanent link">&para;</a></h1>
+<blockquote>
+<p>Documento de <strong>design/conceito</strong> (o <em>porquê</em> + o mockup de implementação). <strong>Status:</strong> proposta de
+UX, decisiva. Parecer do especialista; no projeto o veredito de UX manda
+(<a href="../../responsabilidades/">UX via sub-agente</a>). Evolui o conceito aprovado
+<a href="../conversa-frota/">conversa-frota</a>: lá definimos que <strong>1 run = 1 Thread</strong>; aqui definimos como a
+<strong>lista de topo</strong> agrupa runs em <strong>conversas por issue/épico</strong> (inbox estilo Slack), com toggle
+<code>Por issue / Por run</code> para não perder o fallback de debug.</p>
+</blockquote>
+<h2 id="0-tldr-decisivo">0. TL;DR decisivo<a class="headerlink" href="#0-tldr-decisivo" title="Permanent link">&para;</a></h2>
+<ul>
+<li><strong>Nome da aba:</strong> <strong>Frota</strong> (não "Execuções", não "Conversas", não "Threads"). Justificativa em §G.</li>
+<li><strong>Linha = conversa</strong> (uma issue ou um épico), <strong>não</strong> uma run. Ordenação <strong>inbox</strong>: última
+  atividade no topo, com uma <strong>faixa "Precisa de você / Ao vivo"</strong> fixada acima do resto.</li>
+<li><strong>Status da conversa = estado da FASE ATUAL</strong> (a run mais recente da issue), com um <strong>sufixo de
+  histórico</strong> quando houve falhas antes (ex.: <code>impl · falhou (2ª tentativa)</code>). Regra de precedência
+  determinística em §A.</li>
+<li><strong>Toggle <code>Por issue · Por run</code></strong> no topo-direito da lista. <code>Por run</code> = exatamente a tabela crua de
+  hoje (runs soltos), sem agrupar — fallback de debug. Default = <code>Por issue</code>.</li>
+<li><strong>Épico</strong> é uma conversa com <strong>cara própria</strong> (ícone 📦, borda-accent, progresso <code>3/7 filhos</code>) e
+  <strong>não</strong> mostra runs diretos — mostra agregado dos filhos. Clique abre a <strong>épico-thread</strong> (já existe).</li>
+<li>Clique em issue → <strong>thread contínua</strong> da issue. Deep-link <code>#/frota/482</code>. Voltar = volta pra lista
+  <strong>preservando scroll/filtro/toggle</strong>.</li>
+</ul>
+<h2 id="1-por-que-agrupar-o-problema-em-1-quadro">1. Por que agrupar (o problema, em 1 quadro)<a class="headerlink" href="#1-por-que-agrupar-o-problema-em-1-quadro" title="Permanent link">&para;</a></h2>
+<p>Hoje (lista de runs soltos) — 3 linhas são a <strong>mesma</strong> issue #469:</p>
+<div class="highlight"><pre><span></span><code><a id="__codelineno-0-1" name="__codelineno-0-1" href="#__codelineno-0-1"></a>done    #469  impl     21h   181
+<a id="__codelineno-0-2" name="__codelineno-0-2" href="#__codelineno-0-2"></a>failed  #469  impl     21h   180
+<a id="__codelineno-0-3" name="__codelineno-0-3" href="#__codelineno-0-3"></a>done    #469  refine   22h   179       ← 179/180/181 = refino + 2 tentativas de impl da MESMA issue
+<a id="__codelineno-0-4" name="__codelineno-0-4" href="#__codelineno-0-4"></a>done    #468  impl     22h   178
+<a id="__codelineno-0-5" name="__codelineno-0-5" href="#__codelineno-0-5"></a>failed  #468  impl     22h   177
+<a id="__codelineno-0-6" name="__codelineno-0-6" href="#__codelineno-0-6"></a>failed  #468  impl     1d    176 ·t1
+</code></pre></div>
+<p>O olho precisa <strong>remontar</strong> mentalmente qual run pertence a qual issue e em que ordem. A frota é uma
+<strong>fila de trabalhos</strong> (issues), não uma fila de eventos (runs). A unidade de atenção do dono é a
+<strong>issue</strong>: "o #469 já saiu do forno?" — não "o que foi a run 180?".</p>
+<h2 id="a-anatomia-de-uma-linha-de-conversa-issue">A. Anatomia de uma linha de conversa (issue)<a class="headerlink" href="#a-anatomia-de-uma-linha-de-conversa-issue" title="Permanent link">&para;</a></h2>
+<p>A linha condensa <strong>N runs da issue</strong> num único status legível. Layout de uma linha (desktop):</p>
+<div class="highlight"><pre><span></span><code><a id="__codelineno-1-1" name="__codelineno-1-1" href="#__codelineno-1-1"></a>┌────────────────────────────────────────────────────────────────────────────────────────┐
+<a id="__codelineno-1-2" name="__codelineno-1-2" href="#__codelineno-1-2"></a>│ ◐  #469  Corrigir refresh de token no login                      🟢 vivo   ⚠ alto   21h │
+<a id="__codelineno-1-3" name="__codelineno-1-3" href="#__codelineno-1-3"></a>│    impl · falhou (2ª tentativa) · worker travado                 3 fases · $0.42        │
+<a id="__codelineno-1-4" name="__codelineno-1-4" href="#__codelineno-1-4"></a>└────────────────────────────────────────────────────────────────────────────────────────┘
+<a id="__codelineno-1-5" name="__codelineno-1-5" href="#__codelineno-1-5"></a>  │    │    │                                                        │        │        └ timestamp (última atividade)
+<a id="__codelineno-1-6" name="__codelineno-1-6" href="#__codelineno-1-6"></a>  │    │    └ título da issue (1 linha, trunca com …)                │        └ badges direita (vivo/risco)
+<a id="__codelineno-1-7" name="__codelineno-1-7" href="#__codelineno-1-7"></a>  │    └ #N (mono, accent se vivo)                                   └ meta-linha: fase atual + estado + sinais
+<a id="__codelineno-1-8" name="__codelineno-1-8" href="#__codelineno-1-8"></a>  └ avatar/ícone de FASE (◐ = fase em curso; ✓ done; ✕ failed; ⏸ travado)
+</code></pre></div>
+<p><strong>Os campos, da esquerda pra direita:</strong></p>
+<ol>
+<li><strong>Ícone de fase + estado</strong> (glifo único, carrega cor): o estado AGREGADO vira um glifo —
+   <code>◐</code> em curso (running/queued/verifying), <code>✓</code> done, <code>✕</code> failed, <code>⏸</code> travado (stall sem resgate),
+   <code>⏾</code> abandoned. A cor segue o token de status (verde/âmbar/vermelho/cinza), <strong>nunca</strong> o accent de
+   marca (regra já estabelecida na fatia 2.1 do cockpit: status ≠ marca).</li>
+<li><strong><code>#N</code></strong> da issue, mono, e <strong>título</strong> da issue (fonte da verdade = GitHub; fallback em §I).</li>
+<li><strong>Meta-linha (a "prévia", como o preview de msg do Slack):</strong> <code>fase-atual · estado [· sufixo de
+   tentativas] [· sinal de atenção]</code>. Ex.: <code>impl · falhou (2ª tentativa) · worker travado</code>;
+   <code>refino · concluído</code>; <code>review · em curso</code>.</li>
+<li><strong>Badges à direita:</strong></li>
+<li>🟢 <strong>vivo</strong> — existe run com <code>live=true</code> nessa issue (sessão interativa). Pulsa levemente.</li>
+<li>❗ <strong>precisa de você</strong> — há <code>interaction</code> pendente (approval/question/decision) OU run travado.
+     Tem precedência visual sobre "vivo" (vermelho ganha de verde).</li>
+<li>⚠ <strong>risco</strong> — o <strong>maior</strong> risco entre as runs ativas da issue (alto &gt; médio; baixo não mostra
+     badge, para não poluir).</li>
+<li><strong>timestamp</strong> — <code>max(updated_at)</code> de todas as runs da issue, relativo (<code>21h</code>, <code>3d</code>).</li>
+<li><strong>Segunda linha de meta (secundária, cinza):</strong> <code>N fases · $total</code> — número de runs e custo somado
+   de todas as fases. Clicável? Não; a linha inteira é o alvo de clique.</li>
+</ol>
+<h3 id="a-regra-de-status-da-conversa-deterministica-o-dev-implementa-isto">A regra de "status da conversa" (determinística — o dev implementa isto)<a class="headerlink" href="#a-regra-de-status-da-conversa-deterministica-o-dev-implementa-isto" title="Permanent link">&para;</a></h3>
+<blockquote>
+<p>Uma issue com <strong>refino done + impl failed</strong> mostra qual estado? → <strong>o estado da fase ATUAL
+(a run mais recente por <code>created_at</code>)</strong>, NÃO um "pior estado" nem um "melhor estado". O dono quer
+saber <em>onde o trabalho está agora</em>.</p>
+</blockquote>
+<p>Precedência para o <strong>badge de atenção</strong> (a faixa superior), que é ortogonal ao estado da fase:</p>
+<div class="highlight"><pre><span></span><code><a id="__codelineno-2-1" name="__codelineno-2-1" href="#__codelineno-2-1"></a>atenção := há interaction pendente?  → ❗ "precisa de você"   (prioridade 1)
+<a id="__codelineno-2-2" name="__codelineno-2-2" href="#__codelineno-2-2"></a>        := há run travado (stall)?    → ⏸  "travado"           (prioridade 2)
+<a id="__codelineno-2-3" name="__codelineno-2-3" href="#__codelineno-2-3"></a>        := há run live?               → 🟢 "ao vivo"           (prioridade 3)
+<a id="__codelineno-2-4" name="__codelineno-2-4" href="#__codelineno-2-4"></a>        := senão                      → (sem badge; vai pro corpo da lista)
+</code></pre></div>
+<p>Estado exibido na meta-linha (a "fase atual"):</p>
+<div class="highlight"><pre><span></span><code><a id="__codelineno-3-1" name="__codelineno-3-1" href="#__codelineno-3-1"></a>fase  := run de maior created_at da issue        → agent dela = "impl"/"refino"/"review"/...
+<a id="__codelineno-3-2" name="__codelineno-3-2" href="#__codelineno-3-2"></a>estado:= state dessa run                          → done/failed/running/...
+<a id="__codelineno-3-3" name="__codelineno-3-3" href="#__codelineno-3-3"></a>sufixo:= se agent=impl e houve &gt;1 tentativa de impl → "(Nª tentativa)" usando o attempt mais alto
+<a id="__codelineno-3-4" name="__codelineno-3-4" href="#__codelineno-3-4"></a>sinal := se a fase atual é impl falhada e a próxima ação é humana → "· aguardando você" etc.
+</code></pre></div>
+<p><strong>Por que "fase atual" e não "pior/melhor":</strong> é o único que responde "e agora?" sem mentir. Um
+"done agregado" esconderia o impl falhado; um "failed agregado" esconderia que o refino foi bem. A
+fase atual + o sufixo de tentativas conta a história curta e verdadeira numa linha.</p>
+<h2 id="b-epico-como-conversa-cara-propria">B. Épico como conversa (cara própria)<a class="headerlink" href="#b-epico-como-conversa-cara-propria" title="Permanent link">&para;</a></h2>
+<p>Épico <strong>não tem runs diretos</strong> — tem filhos, cada um com suas runs. A linha agrega os filhos:</p>
+<div class="highlight"><pre><span></span><code><a id="__codelineno-4-1" name="__codelineno-4-1" href="#__codelineno-4-1"></a>┌────────────────────────────────────────────────────────────────────────────────────────┐
+<a id="__codelineno-4-2" name="__codelineno-4-2" href="#__codelineno-4-2"></a>│ 📦 #470  Onboarding Google (épico)                               🟢 driver ativo    4h   │
+<a id="__codelineno-4-3" name="__codelineno-4-3" href="#__codelineno-4-3"></a>│    ███████░░░░  3/7 filhos concluídos · 1 em curso · 1 precisa de você    $1.84         │
+<a id="__codelineno-4-4" name="__codelineno-4-4" href="#__codelineno-4-4"></a>└────────────────────────────────────────────────────────────────────────────────────────┘
+<a id="__codelineno-4-5" name="__codelineno-4-5" href="#__codelineno-4-5"></a>  │                                                                  │
+<a id="__codelineno-4-6" name="__codelineno-4-6" href="#__codelineno-4-6"></a>  │                                                                  └ barra de progresso + breakdown de filhos
+<a id="__codelineno-4-7" name="__codelineno-4-7" href="#__codelineno-4-7"></a>  └ ícone 📦 + borda esquerda em accent (marca o "container"); o resto da linha é dessaturado 1 passo
+</code></pre></div>
+<p><strong>Diferenças visuais issue × épico (sem ler o texto):</strong></p>
+<table>
+<thead>
+<tr>
+<th>sinal</th>
+<th>issue normal</th>
+<th>épico</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>ícone-líder</td>
+<td><code>◐/✓/✕/⏸</code> (estado de fase)</td>
+<td><code>📦</code> fixo</td>
+</tr>
+<tr>
+<td>borda</td>
+<td>nenhuma</td>
+<td><strong>borda-esquerda accent</strong> 2px (o único uso de accent na lista — marca "container")</td>
+</tr>
+<tr>
+<td>corpo</td>
+<td>fase atual + custo</td>
+<td><strong>barra de progresso</strong> <code>3/7</code> + breakdown de filhos</td>
+</tr>
+<tr>
+<td>badge "vivo"</td>
+<td><code>🟢 vivo</code> (sessão)</td>
+<td><code>🟢 driver ativo</code> (o gerente/driver do épico está orquestrando)</td>
+</tr>
+<tr>
+<td>clique</td>
+<td>thread contínua da issue</td>
+<td><strong>épico-thread</strong> (já existe)</td>
+</tr>
+</tbody>
+</table>
+<p><strong>Agregação do épico (determinística):</strong>
+- progresso = <code>filhos com estado terminal done / total de filhos</code>;
+- <code>precisa de você</code> do épico = OR dos filhos (se <strong>qualquer</strong> filho tem interaction pendente);
+- risco do épico = <strong>maior</strong> risco entre filhos ativos;
+- custo = soma dos custos de <strong>todos</strong> os runs de <strong>todos</strong> os filhos;
+- timestamp = <code>max(updated_at)</code> entre filhos <strong>e</strong> o próprio driver.</p>
+<p><strong>Trade-off escolhido:</strong> o épico <strong>não</strong> expande inline (nada de acordeão com os 7 filhos na lista
+principal). Justificativa: a lista é uma inbox — expandir quebra o ritmo de varredura e a ordenação
+por atividade fica incoerente. Os filhos vivem <strong>dentro</strong> da épico-thread. (Se o dono insistir em
+preview, a solução é um <code>▸</code> que abre um popover, não um push inline — mas o default é não expandir.)</p>
+<h2 id="c-ordenacao-e-agrupamento">C. Ordenação e agrupamento<a class="headerlink" href="#c-ordenacao-e-agrupamento" title="Permanent link">&para;</a></h2>
+<p><strong>Uma faixa fixa no topo + o resto por atividade.</strong> Nada de múltiplos grupos colapsáveis (isso é
+inbox de e-mail corporativo, não torre de controle). Dois blocos, só:</p>
+<div class="highlight"><pre><span></span><code><a id="__codelineno-5-1" name="__codelineno-5-1" href="#__codelineno-5-1"></a>╭─ PRECISA DE VOCÊ · AO VIVO (2) ───────────────────────────────────────────── [ocultar] ╮
+<a id="__codelineno-5-2" name="__codelineno-5-2" href="#__codelineno-5-2"></a>│ ❗ #482  Implementar refresh de token          aprovação pendente · risco ALTO   🟢  2m  │
+<a id="__codelineno-5-3" name="__codelineno-5-3" href="#__codelineno-5-3"></a>│ 🟢 #477  Login Google — fallback user/pass     impl · em curso                   🟢  40s │
+<a id="__codelineno-5-4" name="__codelineno-5-4" href="#__codelineno-5-4"></a>╰──────────────────────────────────────────────────────────────────────────────────────────╯
+<a id="__codelineno-5-5" name="__codelineno-5-5" href="#__codelineno-5-5"></a>
+<a id="__codelineno-5-6" name="__codelineno-5-6" href="#__codelineno-5-6"></a>TODAS AS CONVERSAS · por última atividade
+<a id="__codelineno-5-7" name="__codelineno-5-7" href="#__codelineno-5-7"></a>  ◐ #469  Corrigir refresh de token no login     impl · falhou (2ª tentativa)   ⚠ alto  21h
+<a id="__codelineno-5-8" name="__codelineno-5-8" href="#__codelineno-5-8"></a>  ✓ #468  Ajuste de layout do cockpit            impl · concluído                        22h
+<a id="__codelineno-5-9" name="__codelineno-5-9" href="#__codelineno-5-9"></a>  📦 #470 Onboarding Google (épico)              3/7 filhos · 1 precisa de você   🟢     4h
+<a id="__codelineno-5-10" name="__codelineno-5-10" href="#__codelineno-5-10"></a>  ✓ #461  Documentar o motor de assinatura       refino · concluído                      1d
+</code></pre></div>
+<ul>
+<li><strong>Topo (faixa "Precisa de você · Ao vivo"):</strong> une interaction-pendente + travado + live. É a
+  materialização da <strong>Inbox</strong> (§5 do conversa-frota) <strong>dentro</strong> da Frota — mesma fonte da verdade,
+  mesmo badge de nav. Ordem interna: ❗ precisa-de-você antes de 🟢 vivo. Colapsável (<code>[ocultar]</code>),
+  <strong>estado persistido</strong> por usuário.</li>
+<li><strong>Corpo:</strong> <code>order by max(updated_at) desc</code>. Ponto. Sem agrupar por estado, sem agrupar por dia.
+  (A noção "runs de hoje" é a visão <strong>Por run</strong> — §D.)</li>
+</ul>
+<p><strong>Por que não agrupar por estado (done/failed/…):</strong> a pergunta do dono é temporal ("o que mexeu?"),
+não categórica. Agrupar por estado afunda o que acabou de mudar. A faixa superior já resolve o
+"preciso agir"; o resto é cronologia pura. Decisão: <strong>atividade desc, faixa de atenção fixa, mais nada.</strong></p>
+<h2 id="d-o-toggle-por-issue-por-run">D. O toggle <code>Por issue · Por run</code><a class="headerlink" href="#d-o-toggle-por-issue-por-run" title="Permanent link">&para;</a></h2>
+<p>Canto superior direito da lista, ao lado da busca. Segmented control (primitivo que já existe no
+cockpit):</p>
+<div class="highlight"><pre><span></span><code><a id="__codelineno-6-1" name="__codelineno-6-1" href="#__codelineno-6-1"></a>┌ Frota ─────────────────────────────────────────── 🔍 buscar #  ┌ Por issue │ Por run ┐ ─┐
+<a id="__codelineno-6-2" name="__codelineno-6-2" href="#__codelineno-6-2"></a>│                                                                 └──────────┴─────────┘  │
+</code></pre></div>
+<ul>
+<li><strong><code>Por issue</code></strong> (default): a lista de conversas descrita acima.</li>
+<li><strong><code>Por run</code></strong>: <strong>exatamente</strong> a tabela crua de hoje — um run por linha, sem agrupar. É o fallback
+  de debug; <strong>não perde dado nenhum</strong>. Mantém colunas atuais (<code>state · #issue · agent · idade · id ·
+  tN</code>) e os mesmos filtros de estado. Esta visão é implicitamente "runs recentes/de hoje" (a janela
+  atual da tabela), e deve dizê-lo num sub-rótulo: <code>runs individuais · mais recentes</code>.</li>
+</ul>
+<div class="highlight"><pre><span></span><code><a id="__codelineno-7-1" name="__codelineno-7-1" href="#__codelineno-7-1"></a>Por run · runs individuais · mais recentes
+<a id="__codelineno-7-2" name="__codelineno-7-2" href="#__codelineno-7-2"></a>  done    #469  impl     21h   181
+<a id="__codelineno-7-3" name="__codelineno-7-3" href="#__codelineno-7-3"></a>  failed  #469  impl     21h   180
+<a id="__codelineno-7-4" name="__codelineno-7-4" href="#__codelineno-7-4"></a>  done    #469  refino   22h   179
+<a id="__codelineno-7-5" name="__codelineno-7-5" href="#__codelineno-7-5"></a>  done    #468  impl     22h   178
+<a id="__codelineno-7-6" name="__codelineno-7-6" href="#__codelineno-7-6"></a>  failed  #468  impl     22h   177
+<a id="__codelineno-7-7" name="__codelineno-7-7" href="#__codelineno-7-7"></a>  failed  #468  impl     1d    176 ·t1
+</code></pre></div>
+<p><strong>Persistência do toggle:</strong> por usuário (localStorage/pref), para o dono que vive no modo debug não
+reencontrar <code>Por issue</code> a cada reload. Deep-link carrega o parâmetro: <code>#/frota?view=run</code>.</p>
+<p><strong>Trade-off:</strong> NÃO fundir os dois num só com "expandir issue → ver runs". Mantém-se dois modos
+explícitos porque o <code>Por run</code> tem semântica diferente (cronologia de eventos, não de trabalhos) e é
+ferramenta de debug — fundir borraria as duas intenções.</p>
+<h2 id="e-busca-e-filtro-adaptacao-a-lista-de-conversas">E. Busca e filtro (adaptação à lista de conversas)<a class="headerlink" href="#e-busca-e-filtro-adaptacao-a-lista-de-conversas" title="Permanent link">&para;</a></h2>
+<p>A busca por número <strong>melhora</strong> no modo conversa: <code>#469</code> acha a <strong>conversa</strong> da issue (e, dentro dela,
+você vê todas as runs). Buscar o <strong>id de um run</strong> (ex.: <code>181</code>) em modo <code>Por issue</code> deve <strong>resolver
+para a conversa da issue dona daquele run</strong> e, idealmente, fazer scroll até a fase correspondente ao
+abrir a thread. Em modo <code>Por run</code>, <code>181</code> acha a linha do run direto.</p>
+<p>Filtros de estado (hoje: Todos / Ativos / Na fila / Concluídos / Falhas) <strong>reinterpretados por
+conversa</strong> — o filtro casa contra o <strong>estado da fase atual</strong> da conversa:</p>
+<div class="highlight"><pre><span></span><code><a id="__codelineno-8-1" name="__codelineno-8-1" href="#__codelineno-8-1"></a>🔍 #____              ┌ Todos ┆ Ativos ┆ Na fila ┆ Concluídos ┆ Falhas ┐     ┌ Por issue │ Por run ┐
+<a id="__codelineno-8-2" name="__codelineno-8-2" href="#__codelineno-8-2"></a>                      └───────────────────────────────────────────────┘     └──────────┴─────────┘
+</code></pre></div>
+<ul>
+<li><strong>Ativos</strong> = conversas cuja fase atual está running/verifying <strong>ou</strong> que têm run live.</li>
+<li><strong>Falhas</strong> = conversas cuja <strong>fase atual</strong> está failed (não "qualquer run já falhou" — senão tudo
+  vira falha; o que importa é o estado atual). Uma issue com impl-falhado-agora cai aqui mesmo que o
+  refino tenha dado done.</li>
+<li><strong>Concluídos</strong> = fase atual done <strong>e</strong> sem fase posterior pendente.</li>
+<li>A faixa "Precisa de você" é um <strong>filtro implícito sempre-visível</strong> no topo; opcionalmente um chip
+  extra <code>❗ Precisa de você</code> nos filtros para ver só eles.</li>
+</ul>
+<p><strong>Decisão:</strong> o filtro opera sobre o estado AGREGADO (fase atual), consistente com a coluna de status.
+Mesma régua em <code>Por run</code>, mas aí casa run-a-run (o comportamento de hoje, intacto).</p>
+<h2 id="f-clique-e-navegacao">F. Clique e navegação<a class="headerlink" href="#f-clique-e-navegacao" title="Permanent link">&para;</a></h2>
+<ul>
+<li><strong>Clique na conversa-issue</strong> → abre a <strong>thread contínua da issue</strong> (feed por fases, que já existe).
+  Deep-link: <code>#/frota/469</code>.</li>
+<li><strong>Clique no épico</strong> → abre a <strong>épico-thread</strong> (já existe). Deep-link: <code>#/frota/epico/470</code> (ou
+  <code>#/frota/470?tipo=epico</code> — escolha do router; o importante é ser distinguível).</li>
+<li><strong>Voltar</strong> → volta pra lista <strong>preservando</strong>: scroll position, filtro ativo, toggle issue/run,
+  estado colapsado da faixa. Botão <code>← Frota</code> no header da thread + gesto de swipe no mobile + tecla
+  <code>Esc</code>.</li>
+<li><strong>Dentro do épico</strong>, clicar num filho → empilha a thread do filho; <code>←</code> volta pra épico-thread, <code>←</code>
+  de novo volta pra Frota (breadcrumb <code>Frota › 📦 #470 › #473</code>).</li>
+<li><strong>Deep-link direto</strong> a uma run específica (vindo da Inbox ou de <code>Por run</code>): <code>#/frota/469?fase=181</code>
+  abre a thread da issue e dá scroll até o card daquela fase.</li>
+</ul>
+<h2 id="g-nome-da-telaaba-recomendo-frota">G. Nome da tela/aba — recomendo <strong>Frota</strong><a class="headerlink" href="#g-nome-da-telaaba-recomendo-frota" title="Permanent link">&para;</a></h2>
+<table>
+<thead>
+<tr>
+<th>candidato</th>
+<th>a favor</th>
+<th>contra</th>
+<th>veredito</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><strong>Frota</strong></td>
+<td>é o substantivo que já cunhamos (conversa-frota §2); é a lista de trabalhos da frota de agentes; curto; não colide com "Thread"/"Inbox"</td>
+<td>exige a metáfora já internalizada</td>
+<td><strong>ESCOLHIDO</strong></td>
+</tr>
+<tr>
+<td>Conversas</td>
+<td>casa com a metáfora de inbox</td>
+<td>genérico, colide conceitualmente com Thread; some a ideia de "frota de agentes"</td>
+<td>não</td>
+</tr>
+<tr>
+<td>Threads</td>
+<td>técnico-correto</td>
+<td>jargão; e Thread já é o <strong>item</strong> (a tela de um run), não a lista</td>
+<td>não</td>
+</tr>
+<tr>
+<td>Execuções (atual)</td>
+<td>status quo</td>
+<td>é o nome do problema — sugere "lista de runs", que é justo o que estamos deixando de ser</td>
+<td><strong>trocar</strong></td>
+</tr>
+</tbody>
+</table>
+<p><strong>Decisão:</strong> <strong>Frota</strong>. A aba "Frota" é a lista de conversas; dentro dela cada item abre uma
+<strong>Thread</strong>; a <strong>Inbox</strong> continua sendo o recorte acionável (e aparece como a faixa superior aqui). Um
+único vocabulário com o conversa-frota. (Atualizar o rótulo do nav e o título da view.)</p>
+<h2 id="h-mobile-tela-estreita-cards-full-width">H. Mobile (tela estreita — cards full-width)<a class="headerlink" href="#h-mobile-tela-estreita-cards-full-width" title="Permanent link">&para;</a></h2>
+<p>Cada conversa vira um card full-width de 2 linhas. A densidade some em favor de toque:</p>
+<div class="highlight"><pre><span></span><code><a id="__codelineno-9-1" name="__codelineno-9-1" href="#__codelineno-9-1"></a>╭─ Precisa de você · Ao vivo (2) ───────────────╮
+<a id="__codelineno-9-2" name="__codelineno-9-2" href="#__codelineno-9-2"></a>│ ❗ #482  Refresh de token            🟢  2m   │
+<a id="__codelineno-9-3" name="__codelineno-9-3" href="#__codelineno-9-3"></a>│    aprovação pendente · risco ALTO            │
+<a id="__codelineno-9-4" name="__codelineno-9-4" href="#__codelineno-9-4"></a>├───────────────────────────────────────────────┤
+<a id="__codelineno-9-5" name="__codelineno-9-5" href="#__codelineno-9-5"></a>│ 🟢 #477  Login Google                🟢  40s  │
+<a id="__codelineno-9-6" name="__codelineno-9-6" href="#__codelineno-9-6"></a>│    impl · em curso                            │
+<a id="__codelineno-9-7" name="__codelineno-9-7" href="#__codelineno-9-7"></a>╰───────────────────────────────────────────────╯
+<a id="__codelineno-9-8" name="__codelineno-9-8" href="#__codelineno-9-8"></a>
+<a id="__codelineno-9-9" name="__codelineno-9-9" href="#__codelineno-9-9"></a>Todas as conversas
+<a id="__codelineno-9-10" name="__codelineno-9-10" href="#__codelineno-9-10"></a>╭───────────────────────────────────────────────╮
+<a id="__codelineno-9-11" name="__codelineno-9-11" href="#__codelineno-9-11"></a>│ ◐ #469  Corrigir refresh de token      ⚠  21h │
+<a id="__codelineno-9-12" name="__codelineno-9-12" href="#__codelineno-9-12"></a>│    impl · falhou (2ª tentativa)               │
+<a id="__codelineno-9-13" name="__codelineno-9-13" href="#__codelineno-9-13"></a>│    3 fases · $0.42                            │
+<a id="__codelineno-9-14" name="__codelineno-9-14" href="#__codelineno-9-14"></a>├───────────────────────────────────────────────┤
+<a id="__codelineno-9-15" name="__codelineno-9-15" href="#__codelineno-9-15"></a>│ 📦 #470  Onboarding Google             🟢  4h │
+<a id="__codelineno-9-16" name="__codelineno-9-16" href="#__codelineno-9-16"></a>│    ███████░░  3/7 · 1 precisa de você         │
+<a id="__codelineno-9-17" name="__codelineno-9-17" href="#__codelineno-9-17"></a>╰───────────────────────────────────────────────╯
+</code></pre></div>
+<ul>
+<li><strong>Toggle <code>Por issue · Por run</code>:</strong> vira um ícone/segmented compacto no header; em telas muito
+  estreitas, entra no menu <code>⋯</code> junto com busca, pra não brigar com o título.</li>
+<li><strong>Badges:</strong> no mobile prioriza 2 — o de atenção (❗/🟢/⏸) e o timestamp. Risco e custo descem pra
+  terceira linha ou somem em telas minúsculas (custo é info de supervisão, não de pressa).</li>
+<li><strong>Alvo de toque:</strong> card inteiro, min 56px de altura. Sem ações inline no card (aprovar etc. mora na
+  Inbox/thread) — evita toque acidental destrutivo.</li>
+<li><strong>Faixa superior:</strong> não colapsa automaticamente no mobile; é o que o dono quer ver primeiro.</li>
+</ul>
+<h2 id="i-riscos-e-armadilhas-com-mitigacao">I. Riscos e armadilhas (com mitigação)<a class="headerlink" href="#i-riscos-e-armadilhas-com-mitigacao" title="Permanent link">&para;</a></h2>
+<table>
+<thead>
+<tr>
+<th>risco</th>
+<th>mitigação (decisão)</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><strong>Issue com 1 run só</strong> — vale "agrupar"?</td>
+<td>Sim: continua sendo uma conversa de 1 fase. Badge <code>1 fase</code> some (só mostra <code>N fases</code> se N&gt;1). Clicar abre a thread com 1 card. Coerência &gt; caso especial.</td>
+</tr>
+<tr>
+<td><strong>Issue sem título carregado</strong> (GitHub lento/off)</td>
+<td>Fallback <code>#469 · (carregando título…)</code> e, se falhar de vez, <code>#469 · sem título</code>. Nunca linha em branco; o <code>#N</code> sempre identifica. Buscar título é lazy/cacheado; a lista <strong>não</strong> bloqueia esperando título.</td>
+</tr>
+<tr>
+<td><strong>Épico vs issue ambíguo</strong></td>
+<td>Fonte única: <code>/issues/tree</code> (<code>is_epic</code>). Se o tree não carregou, trata como issue normal (degrada para baixo, nunca inventa 📦).</td>
+</tr>
+<tr>
+<td><strong>Performance de agrupar muitos runs</strong></td>
+<td>Agrupamento é <code>group-by issue_id</code> + reduce (max created_at p/ fase, soma custo, max risco, OR atenção) — O(n) sobre os runs já carregados, memoizado por <code>issue_id</code>. Não refaz a cada render. Se o backend puder entregar já agregado por issue, melhor (um endpoint <code>/fleet/conversations</code>); mas o front consegue derivar do que já tem.</td>
+</tr>
+<tr>
+<td><strong>"Fase atual" errada se relógios divergem</strong></td>
+<td>Ordenar fase por <code>created_at</code> do run (monotônico no backend), com <code>id</code> como desempate (ids crescentes). Nunca por <code>updated_at</code> (muda sozinho).</td>
+</tr>
+<tr>
+<td><strong>Faixa superior infla</strong> (muitos pendentes)</td>
+<td>Scroll interno na faixa com <code>max-height</code> (~3 itens) + "ver todos (N) na Inbox ↗"; nunca empurra o corpo pra fora da tela.</td>
+</tr>
+<tr>
+<td><strong>Toggle perdido</strong></td>
+<td>Persistir por usuário + refletir no deep-link; nunca resetar pra <code>Por issue</code> em reload.</td>
+</tr>
+<tr>
+<td><strong>Status da conversa mente</strong> (done escondendo impl-failed)</td>
+<td>É justamente por isso que status = <strong>fase atual</strong> + sufixo de tentativas, nunca um agregado otimista. O corpo diz a verdade do "agora".</td>
+</tr>
+<tr>
+<td><strong>SSE cai, badge 🟢 mente</strong></td>
+<td>Mesma regra do conversa-frota §9: sem stream confirmado, o 🟢 degrada pra ⚪ "reconectando"; a lista não pinta vivo sem evidência.</td>
+</tr>
+<tr>
+<td><strong>Épico gigante (muitos filhos)</strong> trava a barra</td>
+<td>Progresso é 1 número (<code>done/total</code>); breakdown limita a 3 categorias (concluídos / em curso / precisa-de-você). Nada por-filho na lista.</td>
+</tr>
+</tbody>
+</table>
+<h2 id="j-resumo-para-o-dev-o-que-implementar">J. Resumo para o dev (o que implementar)<a class="headerlink" href="#j-resumo-para-o-dev-o-que-implementar" title="Permanent link">&para;</a></h2>
+<ol>
+<li><strong>Nova view <code>Frota</code></strong> substitui o rótulo "Execuções" no nav e no título.</li>
+<li><strong>Reducer <code>runs → conversas</code>:</strong> <code>group by issue_id</code>; por grupo derive <code>{fase_atual, estado,
+   tentativas_impl, custo_total, risco_max, atencao, live, ultima_atividade, n_fases}</code>. Memoizar.</li>
+<li><strong><code>/issues/tree</code></strong> para marcar épicos e montar o agregado de filhos (épico não agrupa runs
+   diretos; agrega os filhos).</li>
+<li><strong>Componente <code>ConversationRow</code></strong> (issue) e <code>EpicRow</code> (épico) — glifo de fase, título, meta-linha,
+   badges; borda-accent só no épico.</li>
+<li><strong>Faixa superior "Precisa de você · Ao vivo"</strong> = recorte (interaction-pendente ∪ travado ∪ live),
+   mesma fonte da Inbox/badge-nav; colapsável e persistida.</li>
+<li><strong>Toggle <code>Por issue · Por run</code></strong> (segmented), persistido por usuário + no deep-link; <code>Por run</code> =
+   tabela crua atual, intacta.</li>
+<li><strong>Busca</strong> resolve <code>#issue</code> e <code>id-de-run</code> → conversa dona; <strong>filtros</strong> operam sobre a fase atual.</li>
+<li><strong>Rotas:</strong> <code>#/frota</code>, <code>#/frota/:issue</code>, <code>#/frota/epico/:id</code>, <code>?view=run</code>, <code>?fase=:runId</code>; voltar
+   preserva scroll/filtro/toggle.</li>
+<li><strong>Mobile:</strong> cards full-width de 2 linhas, alvo 56px, toggle no <code>⋯</code>, faixa superior sempre aberta.</li>
+<li><strong>Status = fase atual</strong> (run de maior <code>created_at</code>), nunca agregado otimista; cor de status
+    (verde/âmbar/vermelho/cinza), <strong>nunca</strong> accent (accent só marca épico/container).
+```</li>
+</ol>
+<hr />
+<h2 id="reforma-ui-dez2026-fatias-1-e-2">Reforma UI (dez/2026) — Fatias 1 e 2<a class="headerlink" href="#reforma-ui-dez2026-fatias-1-e-2" title="Permanent link">&para;</a></h2>
+<p>Parecer de UX (sub-agente especialista) dividiu a reforma em 4 fatias. Entregues aqui:</p>
+<h3 id="fatia-1-titulo-sempre-presente">Fatia 1 — Título sempre presente<a class="headerlink" href="#fatia-1-titulo-sempre-presente" title="Permanent link">&para;</a></h3>
+<p><strong>Problema:</strong> <code>/executions</code> não devolve o título da issue; o nome vinha só do <code>/issues/tree</code>, que
+lista <strong>apenas issues ABERTAS</strong>. Run de issue fechada ou de PR (ex.: follow-ups fechados, PRs da
+cascata) não achava nó → a lista mostrava <code>#557</code> cru, inconsistente com os que rodam.</p>
+<p><strong>Correção (front-end):</strong> cache acumulado de títulos por <code>issueId</code> (<code>frota.titles.v1</code> em localStorage),
+alimentado de <strong>todo <code>tree.nodes</code></strong> que já passou. <code>resolveTitle</code> encadeia <code>tree → cache → "Conversa #N"</code>
+— nunca mais <code>#N</code> nu. Implementado em <code>lib/fleet.ts</code> (<code>resolveTitle</code>) + <code>lib/use-conversations.ts</code>
+(<code>rememberTitles</code>).</p>
+<h3 id="fatia-2-agrupar-conversas-sob-o-epico">Fatia 2 — Agrupar conversas sob o épico<a class="headerlink" href="#fatia-2-agrupar-conversas-sob-o-epico" title="Permanent link">&para;</a></h3>
+<p><code>groupConversations</code> passa a gravar <code>epicNumber</code> em cada filha (mapa inverso das arestas
+<code>epic-child</code>/<code>subissue-native</code>). O <code>FleetNav</code> agrupa: cada <strong>épico vira uma caixa colapsável</strong>
+(<code>EpicGroup</code>) com chevron <code>aria-expanded</code> + ícone + nome + progresso <code>fechadas/total</code> + badge
+ao-vivo/precisa-de-você; filhas <strong>indentadas</strong> sob um trilho <code>border-l</code>. O que não tem épico vai em
+<strong>"Avulsas"</strong> (<code>AvulsasGroup</code>, colapsado por default). Regras:
+- <strong>Buscando (<code>q</code>) ou sem épico nenhum → lista PLANA</strong> (compat + resultados de busca planos).
+- <strong>Colapso persistente</strong> por épico (<code>frota.epic.&lt;id&gt;</code>): épico <strong>com filha ativa</strong> nasce ABERTO; os
+  demais colapsados (não deixa o rail quilométrico).
+- Épicos ordenados por <strong>atenção</strong> (needsYou/live, próprio ou de alguma filha) e depois atividade.
+- Acessibilidade: <code>aria-expanded</code>+<code>aria-controls</code> no header, <code>role="group"</code>+<code>aria-label</code> nas filhas,
+  foco visível (<code>focus-visible:ring</code>), badge com <code>aria-label</code> textual (status não só por cor).</p>
+<h3 id="pendentes-proximas-fatias">Pendentes (próximas fatias)<a class="headerlink" href="#pendentes-proximas-fatias" title="Permanent link">&para;</a></h3>
+<ul>
+<li><strong>Fatia 4</strong> — fundo tileado "torre de controle" (grafo sutil, <code>background-repeat</code> fixo, opacidade
+  0.04–0.06, texto sempre sobre superfície opaca) na thread.</li>
+<li><strong>Fatia 3</strong> — thread com cara de chat (largura de leitura <code>~72ch</code>, mensagens ancoradas embaixo,
+  auto-scroll só quando no fim + pílula "↓ novas", composer com Shift+Enter/IME, erro inline).</li>
+</ul>
+<hr />
+<h2 id="reforma-ui-dez2026-fatias-3-e-4-thread-estilo-chat">Reforma UI (dez/2026) — Fatias 3 e 4 (thread estilo chat)<a class="headerlink" href="#reforma-ui-dez2026-fatias-3-e-4-thread-estilo-chat" title="Permanent link">&para;</a></h2>
+<p>Toda a thread vive em <code>components/Timeline.tsx</code> (o <code>ExecDetail</code> só a envolve). Mudanças:</p>
+<h3 id="fatia-3-thread-com-cara-de-chat">Fatia 3 — Thread com cara de chat<a class="headerlink" href="#fatia-3-thread-com-cara-de-chat" title="Permanent link">&para;</a></h3>
+<ul>
+<li><strong>Largura de leitura:</strong> coluna central <code>max-w-[72ch] mx-auto</code> (header, bolhas e composer herdam) —
+  acaba o texto atravessando a tela e o vazio à direita.</li>
+<li><strong>Ancorado embaixo:</strong> a coluna usa <code>mt-auto</code> dentro do container rolável → com pouca mensagem elas
+  assentam perto do composer (cara de chat), não no topo com um vazio enorme embaixo.</li>
+<li><strong>Auto-scroll só quando no fim:</strong> gruda no fundo enquanto <code>stuck</code>; se o usuário rolou pra cima lendo
+  histórico, aparece a pílula "↓ novas mensagens" (não sequestra a leitura).</li>
+<li><strong>Bolhas OPACAS</strong> (<code>bg-surface</code>, cantos <code>rounded-2xl rounded-tl-sm</code>): o tile do fundo nunca vaza sob
+  o texto → contraste AA garantido.</li>
+<li><strong>Composer:</strong> <code>&lt;textarea&gt;</code> auto-grow (até ~5 linhas); <strong>Enter envia, Shift+Enter quebra linha</strong>, não
+  envia durante composição IME (<code>isComposing</code>), ignora <code>repeat</code>; botão Enviar sempre visível.</li>
+<li><strong>Erro inline PERSISTENTE</strong> (<code>role="alert"</code> + "tentar de novo"), não toast efêmero; o texto fica no
+  campo p/ reenviar.</li>
+<li><strong>Empty-state:</strong> bloco centrado (⚡ + "Conversa iniciando… o motor vai falar aqui") em vez de área
+  branca.</li>
+</ul>
+<h3 id="fatia-4-fundo-tileado-torre-de-controle">Fatia 4 — Fundo tileado "torre de controle"<a class="headerlink" href="#fatia-4-fundo-tileado-torre-de-controle" title="Permanent link">&para;</a></h3>
+<p>SVG data-uri (grafo técnico sutil: nós + arestas + um alvo — NÃO corações do WhatsApp) como
+<code>background-image</code> do PRÓPRIO elemento rolável (<code>backgroundRepeat: repeat</code>): fica parado enquanto as
+mensagens rolam por cima (sensação infinita). Alpha baixo (stroke <code>0.14</code> / fill <code>0.22</code> na cor <code>#3a4760</code>,
+afinado no 2º parecer de UX — o 0.45 inicial lia como "grade azul"); texto sempre sobre bolha opaca,
+nunca sobre o tile. Tunável na constante <code>THREAD_TILE</code>.</p>
+<h3 id="validacao-2-passadas-do-sub-agente-de-ux">Validação (2 passadas do sub-agente de UX)<a class="headerlink" href="#validacao-2-passadas-do-sub-agente-de-ux" title="Permanent link">&para;</a></h3>
+<p>A espec guiou a 1ª implementação; a tela final voltou pro sub-agente, que validou contra o código real e
+apontou ajustes — <strong>todos aplicados</strong>: tile mais sutil; <strong>superfícies de texto opacas</strong> (bolha humana/
+alerta, card e header de fase — antes translúcidas, o tile vazava sob o texto); <strong>foco visível</strong> em todo
+controle operável (composer, toggles, "↓ novas", "tentar de novo"; os <code>&lt;Button&gt;</code> já têm <code>ring-ring</code>);
+<strong>reduced-motion</strong> nos pontos de "digitando"; histerese do auto-scroll <code>40→80px</code>; classe morta <code>md</code>
+removida. tsc limpo, vitest 90 passed, build ok.</p>
+<p><strong>Dívida registrada (nice-to-have):</strong> hora por mensagem (o <code>DisplayItem</code> do feed não carrega timestamp
+barato) e agrupamento visual por autor (space-y variável) — hoje <code>gap-3</code> uniforme.</p>
+<hr />
+<h2 id="avatar-de-status-potter-descricao-em-tela-propria-dez2026">Avatar de status (Potter) + descrição em tela própria (dez/2026)<a class="headerlink" href="#avatar-de-status-potter-descricao-em-tela-propria-dez2026" title="Permanent link">&para;</a></h2>
+<h3 id="avatar-pixel-art-tingido-pelo-status">Avatar pixel-art tingido pelo status<a class="headerlink" href="#avatar-pixel-art-tingido-pelo-status" title="Permanent link">&para;</a></h3>
+<p>Ideia do dono: o "pontinho" de status (azul/vermelho) vira um <strong>avatar pixel-art do Potter</strong> — token
+tipo "dado" com o raio ⚡ <strong>vazado</strong> (<code>fill-rule: evenodd</code>) desenhado em <code>currentColor</code>, então a cor do
+status "passa a máscara". Componente <code>components/ui/status-avatar.tsx</code> (<code>StatusAvatar</code>), usado onde havia
+os dots: <strong>Frota (ConvItem)</strong> e <strong>header de fase na thread</strong>. Status segue legível por TEXTO ao lado (cor
+nunca é o único sinal); épico usa <code>accent</code>. O glyph é trocável por um pixel art mais fino sem mexer nos
+callers — só o arquivo do componente.</p>
+<h3 id="ver-mais-da-issue-tela-propria">"Ver mais" da issue → tela própria<a class="headerlink" href="#ver-mais-da-issue-tela-propria" title="Permanent link">&para;</a></h3>
+<p>A descrição refinada é grande e inchava a thread quando expandia inline. Agora o preview no card de topo
+é <strong>sempre curto</strong> (<code>line-clamp-3</code>) e <strong>"ver descrição completa ↗"</strong> abre um <strong>overlay</strong> (<code>role="dialog"</code>)
+com título + corpo roláveis — mesmo padrão dos overlays de Terminal/Diff/Aplicar do <code>ExecDetail</code>.</p>
+<hr />
+<h2 id="thread-full-bleed-dez2026-redesenho">Thread full-bleed (dez/2026) — redesenho<a class="headerlink" href="#thread-full-bleed-dez2026-redesenho" title="Permanent link">&para;</a></h2>
+<p>A thread deixou de ser um <code>&lt;Card&gt;</code> (border + bg-surface + p-4) e virou <strong>superfície full-bleed</strong> que
+preenche o <code>#main-content</code>. Mudanças (parecer do sub-agente de UX):
+- <strong>Sem card, sem título</strong> "Thread · issue inteira". O header de 1 linha do <code>ExecDetail</code> (#id · TÍTULO
+  da issue truncado · agente · status · risco · ⋯) já diz o que é.
+- <strong>Terminal / Diff / Detalhes</strong> mudaram-se pro menu <strong>⋯</strong> (header minimalista).
+- <strong>Fundo tileável "radar/constelação"</strong> (<code>THREAD_TILE</code>): dominante são PONTOS (poeira de luz clara
+  <code>#93a3c4</code> @0.07; linhas/anel/crosshair @0.05) — pontos não têm direção (não lê como "grade", o erro
+  do tile anterior); linhas curtas/diagonais/interiores (não tocam a borda → emenda imperceptível).
+  Tile 220×220, <code>background-repeat</code> no elemento rolável (fica parado, mensagens rolam por cima). Texto
+  SEMPRE sobre bolha opaca (<code>bg-surface</code>) → o tile nunca toca a letra (AA).
+- <strong>Custo</strong> = chip muted no rodapé do composer (<code>timeline-cost</code>). <strong>Interromper/encerrar</strong> = <strong>live bar</strong>
+  (<code>role="status"</code>) só quando ao vivo, acima do composer.
+- A11y: superfície <code>role="log" aria-live="polite"</code>; foco visível (ring) nos controles; reduced-motion
+  nos pulsos; ⋯ com <code>aria-haspopup="menu"</code>.</p>
+
+
+
+
+
+
+
+
+
+
+
+
+                
+              </article>
+            </div>
+          
+          
+<script>var target=document.getElementById(location.hash.slice(1));target&&target.name&&(target.checked=target.name.startsWith("__tabbed_"))</script>
+        </div>
+        
+          <button type="button" class="md-top md-icon" data-md-component="top" hidden>
+  
+  <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M13 20h-2V8l-5.5 5.5-1.42-1.42L12 4.16l7.92 7.92-1.42 1.42L13 8z"/></svg>
+  Voltar para o topo
+</button>
+        
+      </main>
+      
+        <footer class="md-footer">
+  
+  <div class="md-footer-meta md-typeset">
+    <div class="md-footer-meta__inner md-grid">
+      <div class="md-copyright">
+  
+  
+    Made with
+    <a href="https://squidfunk.github.io/mkdocs-material/" target="_blank" rel="noopener">
+      Material for MkDocs
+    </a>
+  
+</div>
+      
+    </div>
+  </div>
+</footer>
+      
+    </div>
+    <div class="md-dialog" data-md-component="dialog">
+      <div class="md-dialog__inner md-typeset"></div>
+    </div>
+    
+    
+    
+      
+      
+      <script id="__config" type="application/json">{"annotate": null, "base": "../..", "features": ["navigation.sections", "navigation.top", "navigation.tracking", "toc.follow", "search.suggest", "content.code.copy"], "search": "../../assets/javascripts/workers/search.a7633da7.min.js", "tags": null, "translations": {"clipboard.copied": "Copiado para \u00e1rea de transfer\u00eancia", "clipboard.copy": "Copiar para \u00e1rea de transfer\u00eancia", "search.result.more.one": "mais 1 nesta p\u00e1gina", "search.result.more.other": "# mais nesta p\u00e1gina", "search.result.none": "Nenhum documento encontrado", "search.result.one": "1 documento encontrado", "search.result.other": "# documentos encontrados", "search.result.placeholder": "Digite para iniciar a busca", "search.result.term.missing": "Ausente", "select.version": "Selecione a vers\u00e3o"}, "version": null}</script>
+    
+    
+      <script src="../../assets/javascripts/bundle.a5f9d56c.min.js"></script>
+      
+    
+  </body>
+</html>
