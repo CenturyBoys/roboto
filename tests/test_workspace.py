@@ -186,3 +186,49 @@ async def test_reconcile_recolhe_orfaos_e_preserva_ativo(tmp_path: object) -> No
     assert await list_run_worktrees(repo, workdir_root=root) == [2]
     assert not _isdir(run_worktree_path(repo, 1, workdir_root=root))
     assert _isdir(run_worktree_path(repo, 2, workdir_root=root))
+
+
+@pytest.mark.skipif(shutil.which("git") is None, reason="git ausente")
+async def test_list_e_remove_pegam_dir_orfao_desregistrado(tmp_path: object) -> None:
+    # modo B: um worktree DESregistrado do git (ex.: branch deletada no merge) some do
+    # `worktree list` mas o DIR fica — invisível ao reaper por-registro e prende o checkout.
+    # list_run_worktrees varre o disco (acha o órfão) e remove_run_worktree apaga o dir na marra.
+    root = str(tmp_path)
+    repo = "owner/app"
+    _mk_remote_and_clone(root, repo)
+    orfao = run_worktree_path(repo, 42, workdir_root=root)
+    os.makedirs(orfao)  # dir órfão, SEM registro no git
+    _write(os.path.join(orfao, "resto.txt"), "x")
+    assert 42 in await list_run_worktrees(repo, workdir_root=root)  # achou pela varredura de disco
+    await remove_run_worktree(repo, 42, workdir_root=root)
+    assert not _isdir(orfao)  # apagou o dir desregistrado
+    assert 42 not in await list_run_worktrees(repo, workdir_root=root)
+
+
+@pytest.mark.skipif(shutil.which("git") is None, reason="git ausente")
+async def test_watchdog_reapa_worktree_do_zumbi(tmp_path: object) -> None:
+    # o watchdog mata o run zumbi E remove o worktree NA HORA (senão o `correct` colide no checkout
+    # de roboto/run-<id> antes dos 300s do reaper — foi o run 316/pr 580).
+    from datetime import UTC, datetime, timedelta
+
+    from roboto.app.loops import process_stall_watchdog
+    from roboto.orchestrator.model import GithubEvent, RunState
+    from roboto.orchestrator.store import InMemoryStore
+
+    root = str(tmp_path)
+    repo = "owner/app"
+    _mk_remote_and_clone(root, repo)
+    store = InMemoryStore()
+    t0 = datetime(2026, 1, 1, tzinfo=UTC)
+    ev = GithubEvent(tenant="acme", repo=repo, issue_id="7", agent="impl", idempotency_key="k")
+    run, _ = await store.insert_run_if_absent(ev, t0)
+    await store.set_state(run.id, RunState.RUNNING, t0)
+    wt = await ensure_run_worktree(repo, run.id, base="main", token="", workdir_root=root)
+    assert isinstance(wt, Ok) and _isdir(wt.value)
+
+    mortos = await process_stall_watchdog(
+        store, tenant="acme", now=t0 + timedelta(seconds=1200), zombie_timeout_s=900.0,
+        is_live=lambda _rid: False, workdir_root=root,
+    )
+    assert mortos == [run.id]
+    assert not _isdir(wt.value)  # worktree removido NA HORA (branch liberada p/ o correct)

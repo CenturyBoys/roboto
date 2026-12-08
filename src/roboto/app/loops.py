@@ -400,7 +400,7 @@ async def process_driver_tick(
 
 async def process_stall_watchdog(
     store: Store, *, tenant: str, now: datetime, zombie_timeout_s: float,
-    is_live: Callable[[int], bool], verbose: bool = False,
+    is_live: Callable[[int], bool], verbose: bool = False, workdir_root: str = "/work",
 ) -> list[int]:
     """Watchdog de RUN ZUMBI (fora do motor). O idle-timeout do motor vive DENTRO do processo; se
     ele morre calado (crash, OOM, saída sem atualizar estado), ninguém marca o run → fica RUNNING
@@ -422,6 +422,12 @@ async def process_stall_watchdog(
             )
             await store.dead_letter_run(r.id, motivo, now)
             await store.append_session_event(r.tenant, r.id, "message", now, text="⚠️ " + motivo)
+            # libera a branch NA HORA: o run morreu fora do `finally` do tick (que removeria o
+            # worktree), então o worktree isolado vaza e o `correct` colide no checkout de
+            # `roboto/run-<id>` (foi o run 316/pr 580). Não espera os 300s do reaper. Best-effort.
+            from roboto.app.workspace import remove_run_worktree
+
+            await remove_run_worktree(r.repo, r.id, workdir_root=workdir_root)
             log.warning(
                 "watchdog: run %s (issue %s) zumbi → FAILED [%ds mudo]",
                 r.id, r.issue_id, int(silencio),
