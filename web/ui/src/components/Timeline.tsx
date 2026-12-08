@@ -252,7 +252,7 @@ export function Timeline({
       it.tools.length ? <ToolBurst key={key} tools={it.tools} /> : null
     ) : it.kind === 'user' ? (
       // bolha do humano OPACA (bg-surface + borda accent): o tile não vaza sob o texto
-      <div key={key} className="self-end rounded-2xl rounded-tr-sm border border-accent/40 bg-surface px-3 py-1.5 text-sm">
+      <div key={key} className="self-end rounded-2xl rounded-tr-sm border border-accent/60 bg-surface px-3 py-1.5 text-sm ring-1 ring-accent/20">
         <span className="text-accent">você:</span> {it.text}
       </div>
     ) : (
@@ -289,7 +289,7 @@ export function Timeline({
         ref={scrollRef}
         role="log"
         aria-live="polite"
-        aria-label={`conversa da issue`}
+        aria-label={`conversa #${id}`}
         onScroll={(e) => {
           const el = e.currentTarget
           setStuck(el.scrollHeight - el.scrollTop - el.clientHeight < 80)
@@ -315,7 +315,8 @@ export function Timeline({
             <span className="grid size-12 place-items-center rounded-2xl border border-border bg-surface text-2xl">
               ⚡
             </span>
-            <p className="text-sm">
+            {/* copy num chip OPACO (não fica sobre o tile) */}
+            <p className="rounded-lg bg-surface px-3 py-2 text-sm">
               Conversa iniciando… o motor vai falar aqui.
               {live && <span className="block text-[11px] text-success">sessão ao vivo</span>}
             </p>
