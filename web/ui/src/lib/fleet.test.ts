@@ -67,6 +67,35 @@ test('épico com filhos vira card de épico (barra de filhos)', () => {
   expect(epic.latestRunId).toBe(0)
 })
 
+test('Fatia 1: título nunca é "#N" cru — usa o cache quando o run não está no tree', () => {
+  // run de issue FECHADA/PR não aparece no /issues/tree (só abertas) → antes virava "#557".
+  const runs = [run({ id: 9, issue_id: '557', agent: 'correct', state: 'failed' })]
+  // sem cache: cai no humano-legível "Conversa #557" (nunca "#557" nu)
+  const semCache = groupConversations(runs, null, {}, new Set())
+  expect(semCache[0].title).toBe('Conversa #557')
+  // com o cache (título conhecido de quando a issue estava aberta): mantém o nome
+  const cache = new Map([['557', 'Garantir version-gating']])
+  const comCache = groupConversations(runs, null, {}, new Set(), cache)
+  expect(comCache[0].title).toBe('Garantir version-gating')
+})
+
+test('Fatia 2: filha recebe epicNumber do pai (p/ agrupar sob o épico)', () => {
+  const tree: IssueGraph = {
+    repo: 'a/b',
+    nodes: [
+      { number: 77, title: 'Épico: Pipeline', labels: [], is_epic: true, state: 'open' },
+      { number: 568, title: 'Worker BullMQ', labels: [], is_epic: false, state: 'open' },
+    ],
+    edges: [{ from: 77, to: 568, kind: 'epic-child' }],
+    has_cycle: false,
+  }
+  const runs = [run({ id: 20, issue_id: '568', agent: 'impl', state: 'running' })]
+  const convs = groupConversations(runs, tree, {}, new Set(), new Map())
+  const filha = convs.find((c) => c.issueId === '568')!
+  expect(filha.epicNumber).toBe(77) // aponta o épico-pai
+  expect(convs.find((c) => c.issueId === '77')?.epicNumber).toBeUndefined() // épico não tem pai
+})
+
 test('ordena: precisa-de-você/ao-vivo primeiro, depois por última atividade', () => {
   const runs = [
     run({ id: 20, issue_id: '600', agent: 'impl', state: 'done', updated_at: '2026-12-04T05:00:00Z' }),

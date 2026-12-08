@@ -60,6 +60,11 @@ export function FleetNav({
   const rest = filtered.filter((c) => !c.needsYou && !c.live)
   const openConv = (c: Conversation) =>
     c.isEpic && c.latestRunId === 0 ? onOpenEpic(Number(c.issueId)) : onOpenConversation(c.latestRunId)
+  const isActive = (c: Conversation) => execsActive && selectedRun === c.latestRunId
+  // agrupa sob o épico (Fatia 2): cada épico vira uma caixa colapsável com as filhas indentadas; o
+  // que não pertence a nenhum épico vai em "Avulsas". Buscando (q) OU sem épico nenhum → lista PLANA.
+  const groups = useMemo(() => buildGroups(filtered), [filtered])
+  const grouped = !q && groups.epics.length > 0
 
   return (
     // aberto: ocupa o espaço disponível (flex-1) p/ a lista ROLAR dentro, sem empurrar Inbox/Mapa/
@@ -127,13 +132,29 @@ export function FleetNav({
             <ConvSkeleton />
           ) : filtered.length === 0 ? (
             <p className="px-2 py-2 text-xs text-muted">{q ? `nada p/ "${q}"` : 'nenhuma conversa'}</p>
+          ) : grouped ? (
+            <>
+              {groups.epics.map((e) => (
+                <EpicGroup
+                  key={e.issueId}
+                  epic={e}
+                  kids={groups.kidsByEpic.get(e.issueId) ?? []}
+                  isActive={isActive}
+                  openConv={openConv}
+                  onOpenEpic={onOpenEpic}
+                />
+              ))}
+              {groups.avulsas.length > 0 && (
+                <AvulsasGroup convs={groups.avulsas} isActive={isActive} openConv={openConv} />
+              )}
+            </>
           ) : (
             <>
               {needAttention.map((c) => (
-                <ConvItem key={c.issueId} c={c} active={selectedRun === c.latestRunId && execsActive} onOpen={() => openConv(c)} />
+                <ConvItem key={c.issueId} c={c} active={isActive(c)} onOpen={() => openConv(c)} />
               ))}
               {rest.map((c) => (
-                <ConvItem key={c.issueId} c={c} active={selectedRun === c.latestRunId && execsActive} onOpen={() => openConv(c)} />
+                <ConvItem key={c.issueId} c={c} active={isActive(c)} onOpen={() => openConv(c)} />
               ))}
             </>
           )}
@@ -156,6 +177,136 @@ function ConvSkeleton() {
           </span>
         </div>
       ))}
+    </div>
+  )
+}
+
+// agrupa as conversas sob o épico-pai (Fatia 2). Filha com `epicNumber` cujo épico está na lista vai
+// pro grupo dele; o resto é "Avulsas". Épicos ordenados por ATENÇÃO (needsYou/live, próprio ou de
+// alguma filha) e depois por última atividade — o que pede você sobe.
+type Groups = { epics: Conversation[]; kidsByEpic: Map<string, Conversation[]>; avulsas: Conversation[] }
+function buildGroups(convs: Conversation[]): Groups {
+  const epics = convs.filter((c) => c.isEpic)
+  const epicIds = new Set(epics.map((e) => e.issueId))
+  const kidsByEpic = new Map<string, Conversation[]>()
+  const avulsas: Conversation[] = []
+  for (const c of convs) {
+    if (c.isEpic) continue
+    const ep = c.epicNumber != null ? String(c.epicNumber) : null
+    if (ep && epicIds.has(ep)) kidsByEpic.set(ep, [...(kidsByEpic.get(ep) ?? []), c])
+    else avulsas.push(c)
+  }
+  const attn = (e: Conversation) =>
+    e.needsYou || e.live || (kidsByEpic.get(e.issueId) ?? []).some((k) => k.needsYou || k.live) ? 0 : 1
+  epics.sort((a, b) => attn(a) - attn(b) || b.updatedAt.localeCompare(a.updatedAt))
+  return { epics, kidsByEpic, avulsas }
+}
+
+const ACTIVE_PHASES = new Set(['running', 'verifying', 'waiting', 'queued'])
+
+function EpicGroup({
+  epic, kids, isActive, openConv, onOpenEpic,
+}: {
+  epic: Conversation
+  kids: Conversation[]
+  isActive: (c: Conversation) => boolean
+  openConv: (c: Conversation) => void
+  onOpenEpic: (n: number) => void
+}) {
+  const storeKey = `frota.epic.${epic.issueId}`
+  // default: épico COM trabalho ativo nasce ABERTO; os demais colapsados (não deixa o rail quilométrico).
+  const hasActive =
+    epic.live || epic.needsYou || kids.some((k) => k.live || k.needsYou || ACTIVE_PHASES.has(k.phaseState))
+  const [open, setOpen] = useState<boolean>(() => {
+    const v = localStorage.getItem(storeKey)
+    return v === null ? hasActive : v === '1'
+  })
+  const toggle = () =>
+    setOpen((o) => {
+      localStorage.setItem(storeKey, o ? '0' : '1')
+      return !o
+    })
+  const total = epic.childrenTotal ?? kids.length
+  const closed = epic.childrenClosed ?? 0
+  const liveBadge = epic.live || kids.some((k) => k.live)
+  const needBadge = epic.needsYou || kids.some((k) => k.needsYou)
+  const kidsId = `epic-${epic.issueId}-kids`
+  return (
+    <div className="mt-1 first:mt-0">
+      <div className="flex items-center gap-0.5">
+        <button
+          onClick={toggle}
+          aria-expanded={open}
+          aria-controls={kidsId}
+          aria-label={`${open ? 'recolher' : 'expandir'} épico ${epic.title}`}
+          className="shrink-0 rounded p-1 text-muted hover:bg-background/50 hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent"
+        >
+          <Icon name="chevron" className={cn('h-3.5 w-3.5 transition-transform', open ? 'rotate-90' : '')} />
+        </button>
+        <button
+          onClick={() => onOpenEpic(Number(epic.issueId))}
+          data-testid={`frota-epic-${epic.issueId}`}
+          className="flex min-w-0 flex-1 items-center gap-2 rounded-lg px-1.5 py-1.5 text-left transition-colors hover:bg-background/50"
+        >
+          <Icon name="execs" className="h-4 w-4 shrink-0 text-accent" aria-hidden />
+          <span className="min-w-0 flex-1 truncate text-[13px] font-semibold leading-tight">{epic.title}</span>
+          {needBadge ? (
+            <span className="size-2 shrink-0 rounded-full bg-destructive" role="img" aria-label="precisa de você" title="precisa de você" />
+          ) : liveBadge ? (
+            <span className="size-2 shrink-0 animate-pulse rounded-full bg-success" role="img" aria-label="ao vivo" title="ao vivo" />
+          ) : null}
+          <span className="shrink-0 text-[11px] tabular-nums text-muted" title={`${closed} de ${total} filhas fechadas`}>
+            {closed}/{total}
+          </span>
+        </button>
+      </div>
+      <ul
+        id={kidsId}
+        role="group"
+        aria-label={`filhas do épico ${epic.title}`}
+        hidden={!open}
+        className="ml-3 mt-0.5 flex flex-col gap-0.5 border-l border-border pl-2"
+      >
+        {kids.length === 0 ? (
+          <li className="px-2 py-1 text-[11px] text-muted">sem filhas abertas</li>
+        ) : (
+          kids.map((k) => <ConvItem key={k.issueId} c={k} active={isActive(k)} onOpen={() => openConv(k)} />)
+        )}
+      </ul>
+    </div>
+  )
+}
+
+function AvulsasGroup({
+  convs, isActive, openConv,
+}: {
+  convs: Conversation[]
+  isActive: (c: Conversation) => boolean
+  openConv: (c: Conversation) => void
+}) {
+  const [open, setOpen] = useState<boolean>(() => localStorage.getItem('frota.avulsas') === '1')
+  const toggle = () =>
+    setOpen((o) => {
+      localStorage.setItem('frota.avulsas', o ? '0' : '1')
+      return !o
+    })
+  return (
+    <div className="mt-1">
+      <button
+        onClick={toggle}
+        aria-expanded={open}
+        aria-controls="frota-avulsas-kids"
+        className="flex w-full items-center gap-1 rounded-lg px-1.5 py-1.5 text-left text-[11px] uppercase tracking-wide text-muted transition-colors hover:bg-background/50 hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent"
+      >
+        <Icon name="chevron" className={cn('h-3.5 w-3.5 transition-transform', open ? 'rotate-90' : '')} />
+        <span className="flex-1">Avulsas</span>
+        <span className="tabular-nums">{convs.length}</span>
+      </button>
+      <ul id="frota-avulsas-kids" role="group" aria-label="conversas sem épico" hidden={!open} className="flex flex-col gap-0.5">
+        {convs.map((c) => (
+          <ConvItem key={c.issueId} c={c} active={isActive(c)} onOpen={() => openConv(c)} />
+        ))}
+      </ul>
     </div>
   )
 }

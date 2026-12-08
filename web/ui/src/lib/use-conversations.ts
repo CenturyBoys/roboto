@@ -13,9 +13,47 @@ import { groupConversations, type Conversation } from '@/lib/fleet'
 // `auto` liga o poll de revalidação (4s).
 
 const LS_KEY = 'frota.convs.v1'
+const LS_TITLES = 'frota.titles.v1'
 
 // cache de MÓDULO (singleton): sobrevive a troca de view/remount do componente dentro da sessão.
 let _memCache: Conversation[] | null = null
+
+// Cache ACUMULADO de títulos por issueId (issueId→título). O /issues/tree só traz issues ABERTAS,
+// então quando um run é de issue FECHADA/PR o título sumia e a lista mostrava "#N" cru. Aqui guardamos
+// o último título conhecido de CADA nó que já passou pelo tree → a conversa mantém o nome depois de
+// fechar. Persiste em localStorage p/ sobreviver a reload. (Fatia 1 da reforma da Frota.)
+let _titleCache: Record<string, string> | null = null
+
+function loadTitles(): Record<string, string> {
+  if (_titleCache !== null) return _titleCache
+  try {
+    const raw = localStorage.getItem(LS_TITLES)
+    _titleCache = raw ? (JSON.parse(raw) as Record<string, string>) : {}
+  } catch {
+    _titleCache = {}
+  }
+  return _titleCache
+}
+
+function rememberTitles(tree: IssueGraph | null): Map<string, string> {
+  const cache = loadTitles()
+  let changed = false
+  for (const n of tree?.nodes ?? []) {
+    const t = (n.title ?? '').replace(/^\[needs-human\]\s*/, '').trim()
+    if (t && cache[String(n.number)] !== t) {
+      cache[String(n.number)] = t
+      changed = true
+    }
+  }
+  if (changed) {
+    try {
+      localStorage.setItem(LS_TITLES, JSON.stringify(cache))
+    } catch {
+      /* quota/indisponível: o cache de módulo ainda serve a sessão */
+    }
+  }
+  return new Map(Object.entries(cache))
+}
 
 function loadPersisted(): Conversation[] | null {
   if (_memCache !== null) return _memCache
@@ -40,6 +78,7 @@ function persist(convs: Conversation[]): void {
 // só p/ testes: zera o cache de módulo entre casos (o singleton sobreviveria e vazaria o snapshot).
 export function _resetConversationsCache(): void {
   _memCache = null
+  _titleCache = null
 }
 
 export function useConversations(auto: boolean): {
@@ -64,7 +103,8 @@ export function useConversations(auto: boolean): {
       const pending = new Set(
         (inter.interactions ?? []).filter((i) => i.status === 'pending').map((i) => i.execution_id),
       )
-      const next = groupConversations(ex.executions as Execution[], tree, costByRun, pending)
+      const titles = rememberTitles(tree) // acumula/relê o cache de títulos (Fatia 1)
+      const next = groupConversations(ex.executions as Execution[], tree, costByRun, pending, titles)
       setConvs(next)
       persist(next) // atualiza o snapshot p/ o próximo mount/reload pintar na hora
       setError(null)
