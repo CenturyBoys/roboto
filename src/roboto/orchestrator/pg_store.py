@@ -30,6 +30,7 @@ from roboto.orchestrator.model import (
     Session,
     SessionEvent,
 )
+from roboto.orchestrator.store import interaction_qa_events
 
 _RUN_COLS = (
     "id, tenant, repo, issue_id, agent, state, attempt, "
@@ -510,11 +511,20 @@ class PostgresStore:
                 UPDATE interaction
                 SET status = 'answered', answer = $2, answered_by = $3, answered_at = $4
                 WHERE id = $1 AND status = 'pending'
-                RETURNING id
+                RETURNING tenant, execution_id, prompt, session_id
                 """,
                 interaction_id, answer, answered_by, now,
             )
-            return row is not None
+        if row is None:
+            return False
+        # salva a interação na timeline como balões (pergunta + resposta) — fora do `async with`
+        # (append_session_event pega conexão própria). Só na 1ª resposta aceita (guard do UPDATE).
+        for kind, text, author in interaction_qa_events(row["prompt"], answer):
+            await self.append_session_event(
+                row["tenant"], row["execution_id"], kind, now,
+                text=text, session_id=row["session_id"], author=author,
+            )
+        return True
 
     async def pending_interactions(self, tenant: str, limit: int) -> list[Interaction]:
         async with self._pool.acquire() as conn:
