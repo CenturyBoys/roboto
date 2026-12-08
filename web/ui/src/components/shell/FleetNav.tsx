@@ -1,6 +1,7 @@
 import { useMemo, useState } from 'react'
 import { cn } from '@/lib/utils'
 import { Icon } from '@/components/ui/icon'
+import { StatusAvatar } from '@/components/ui/status-avatar'
 import type { Conversation } from '@/lib/fleet'
 
 // FROTA no RAIL (conversa-frota, #388): "Frota" vira um disclosure expansível no menu — lista de
@@ -11,14 +12,6 @@ import type { Conversation } from '@/lib/fleet'
 
 const PHASE_LABEL: Record<string, string> = {
   refine: 'refino', impl: 'impl', review: 'review', correct: 'correção', resolve: 'resolução',
-}
-function phaseDot(state: string, live: boolean): string {
-  if (live) return 'bg-success'
-  if (state === 'done') return 'bg-success'
-  if (state === 'failed' || state === 'abandoned') return 'bg-destructive'
-  if (state === 'running' || state === 'verifying') return 'bg-info'
-  if (state === 'waiting' || state === 'queued') return 'bg-warning'
-  return 'bg-muted'
 }
 const stateWord = (s: string): string =>
   ({ done: 'concluído', failed: 'falhou', abandoned: 'abandonado', running: 'rodando',
@@ -326,10 +319,14 @@ function ConvItem({ c, active, onOpen }: { c: Conversation; active: boolean; onO
           active ? 'bg-accent/20 font-medium text-foreground' : 'hover:bg-background/50',
         )}
       >
-        {/* dot de fase (cor) + a fase em texto na linha 2: status NUNCA só por cor */}
-        <span
-          className={cn('mt-[3px] size-2 shrink-0 rounded-full', c.isEpic ? 'bg-accent' : phaseDot(c.phaseState, c.live))}
-          aria-hidden
+        {/* AVATAR pixel-art do Potter TINGIDO pelo status (ex-pontinho) — cara de app de mensagem; a
+            fase por extenso vive na linha 2, então o status nunca é só por cor */}
+        <StatusAvatar
+          state={c.phaseState}
+          live={c.live}
+          epic={c.isEpic}
+          label={c.isEpic ? 'épico' : stateWord(c.phaseState)}
+          className="mt-[1px] size-5"
         />
         <span className="min-w-0 flex-1">
           <span className="block truncate text-[13px] leading-tight">{c.title || `issue #${c.issueId}`}</span>
