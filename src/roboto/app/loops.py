@@ -18,6 +18,7 @@ from roboto.agents.breakdown import is_epic
 from roboto.agents.refiner import IssueDraft
 from roboto.agents.review import check_issue_readiness
 from roboto.app.code_intel_brief import code_intel_brief
+from roboto.app.deps import preserve_links
 from roboto.app.engine_loop import TurnOutcome, drive_turn
 from roboto.app.epic_closing import extract_children
 from roboto.app.epic_driver import drive_epic
@@ -149,10 +150,12 @@ async def process_refine_tick(
         return
     title = f"#{run.issue_id}"
     contexto = ""
+    corpo_original = ""  # preservar vínculos (épico/deps) que o refino possa soltar ao reescrever
     if run.issue_id.isdigit():
         got = await github.get_issue(run.repo, int(run.issue_id))
         if isinstance(got, Ok):
             title, corpo = got.value
+            corpo_original = corpo
             contexto = f"\n\nIssue atual — título: {title}\nCorpo atual:\n{corpo}"
             # pesquisa web HARNESS-DRIVEN (determinismo): gate em 2 degraus (keyword + Jev) decide a
             # CRITICIDADE; se crítica, o harness roda o Tavily e INJETA as fontes (modelo lê e cita,
@@ -249,6 +252,9 @@ async def process_refine_tick(
     # Alto risco (merge/delete) NUNCA entra aqui. Se o update falhar, cai no caminho manual.
     aplicado = False
     if auto_apply_dor and verdict is not None and verdict.ready and body and run.issue_id.isdigit():
+        # GUARD determinístico: o refino não pode SOLTAR o vínculo com o épico/deps ao reescrever o
+        # corpo (senão a filha desliga do pai — bug #567/#568 × #77). Reinjeta o que sumiu.
+        body = preserve_links(corpo_original, body)
         upd = await github.update_issue(run.repo, int(run.issue_id), title=title, body=body)
         aplicado = isinstance(upd, Ok)
     if aplicado:

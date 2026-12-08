@@ -46,3 +46,24 @@ def blocking_labels(
     captura o que o gate de dependência por `#N` não vê (run #1046: a #286 `status:blocked`)."""
     low = {s.strip().lower() for s in blocked}
     return [lab for lab in labels if lab.strip().lower() in low]
+
+
+def preserve_links(original_body: str, refined_body: str) -> str:
+    """Reinjeta no corpo REFINADO os vínculos (``Parte do épico #N`` e ``Depende de #N``)
+    que existiam no ORIGINAL e sumiram. O refino reescreve o corpo inteiro e às vezes solta o
+    marcador do épico/deps — e esse marcador É a fonte de verdade do vínculo pai-filha/dependência
+    (driver, epic-closing, mapa, Frota leem dele). Sem isto, uma filha refinada DESLIGA do épico
+    (bug real: #567/#568 detacharam do #77 após o refino). Guard determinístico no boundary de
+    escrita: não confia no modelo lembrar. Idempotente — só acrescenta o que falta."""
+    from roboto.app.issue_graph import epic_parents
+
+    faltam_epicos = [n for n in epic_parents(original_body) if n not in epic_parents(refined_body)]
+    faltam_deps = [n for n in blocked_by(original_body) if n not in blocked_by(refined_body)]
+    if not faltam_epicos and not faltam_deps:
+        return refined_body
+    linhas = [refined_body.rstrip()]
+    for n in faltam_deps:  # deps primeiro (mesma ordem de leitura do gate)
+        linhas.append(f"Depende de #{n}.")
+    for n in faltam_epicos:
+        linhas.append(f"Parte do épico #{n}.")
+    return "\n\n".join(linhas) + "\n"

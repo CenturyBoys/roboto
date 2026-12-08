@@ -79,6 +79,14 @@ folha do épico #80). E "filha é ela mesma um épico?" (→ subdividir, não co
 (label `epic` ou "épico"/"epic" no TÍTULO), não a heurística de corpo — senão uma folha com prosa +
 muitos checkboxes vira "épico" e some do despacho.
 
+**O refino PRESERVA o vínculo.** O marcador `Parte do épico #N` (e `Depende de #N`) vive no corpo, e o
+refino **reescreve o corpo inteiro** — podia soltar o marcador e a filha **desligava do épico** (bug
+real: `#567/#568` detacharam do `#77` após refinadas → caíam em "Avulsas" na Frota, e o épico ficava
+"sem filhas abertas"). Guard determinístico no boundary de escrita (`app/deps.preserve_links`): antes
+do `update_issue` do auto-apply do DoR, reinjeta os `Parte do épico #N`/`Depende de #N` do corpo
+ORIGINAL que sumiram no refinado (idempotente — não duplica, não inventa). Determinismo primeiro: não
+se confia no modelo lembrar de repetir o marcador.
+
 > **Follow-up de fechamento conta como filha.** Quando as filhas do índice fecham e o review de
 > fechamento acha lacunas, o `epic_closing` abre uma issue de **follow-up** com `Parte do épico #N` no
 > corpo — mas ela NÃO entra no índice comentado. Como o guard de "filha aberta" agora lê as **duas
