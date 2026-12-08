@@ -6,6 +6,28 @@ import { collapseEvents, type DisplayItem } from '@/lib/collapse'
 import { useEventStream } from '@/lib/use-event-stream'
 import type { FeedEvent, Interaction, Money, Risk } from '@/types'
 
+// Fundo tileável "torre de controle" (parecer do UX): motivo RADAR/CONSTELAÇÃO — dominante são PONTOS
+// (ponto não tem direção → nunca lê como "grade", o erro do tile anterior), poeira de LUZ clara em
+// opacidade baixíssima (claro+sutil no tema escuro, não linha escura visível). Poucas linhas curtas,
+// diagonais e INTERIORES (não tocam a borda → emenda imperceptível) + 1 "ping" de radar + 1 crosshair.
+// Tile 220×220 (período longo). Texto SEMPRE sobre bolha opaca — o tile nunca toca a letra.
+const THREAD_TILE = (() => {
+  const svg =
+    "<svg xmlns='http://www.w3.org/2000/svg' width='220' height='220' viewBox='0 0 220 220'>" +
+    "<g fill='#93a3c4' fill-opacity='0.07'>" +
+    "<circle cx='18' cy='30' r='1.5'/><circle cx='52' cy='14' r='2'/><circle cx='96' cy='40' r='1.2'/>" +
+    "<circle cx='140' cy='22' r='2.2'/><circle cx='186' cy='36' r='1.5'/><circle cx='210' cy='70' r='1.8'/>" +
+    "<circle cx='30' cy='78' r='2.4'/><circle cx='72' cy='96' r='1.3'/><circle cx='120' cy='84' r='1.8'/>" +
+    "<circle cx='164' cy='104' r='1.4'/><circle cx='200' cy='120' r='2'/><circle cx='44' cy='140' r='1.6'/>" +
+    "<circle cx='88' cy='160' r='2.2'/><circle cx='132' cy='148' r='1.3'/><circle cx='176' cy='172' r='1.9'/>" +
+    "<circle cx='108' cy='206' r='2'/></g>" +
+    "<g stroke='#93a3c4' stroke-width='1' fill='none' stroke-opacity='0.05'>" +
+    "<path d='M52 14 L96 40 M120 84 L164 104 M88 160 L132 148'/>" +
+    "<circle cx='30' cy='78' r='11'/><circle cx='30' cy='78' r='5'/>" +
+    "<path d='M184 36 h4 M186 34 v4'/></g></svg>"
+  return `url("data:image/svg+xml,${encodeURIComponent(svg)}")`
+})()
+
 // rótulo humano da fase (agente do run) p/ o separador da thread contínua da issue (fatia 7)
 const PHASE_LABEL: Record<string, string> = {
   refine: 'Refino',
@@ -16,7 +38,6 @@ const PHASE_LABEL: Record<string, string> = {
 }
 import { ApprovalCard } from './ApprovalCard'
 import { Button } from './ui/button'
-import { Card, CardLabel } from './ui/card'
 import { StatusAvatar } from './ui/status-avatar'
 import { ToolActivity } from './ui/tool-activity'
 
@@ -99,9 +120,10 @@ export function Timeline({
   phases?: Record<string, { agent: string; state: string; tokens: number; cost_usd: number }>
 }) {
   const runEvents = useEventStream(id)
-  const [detailed, setDetailed] = useState(false) // resumido (default) × detalhado (toda ação/msg)
   const issueMode = issueEvents !== undefined
-  const items = collapseEvents(issueMode ? [] : runEvents, !detailed)
+  // modo 1-run (não-issue): sempre resumido (o toggle do topo saiu no redesign full-bleed; o modo
+  // issue tem toggle POR-CARD). ExecDetail sempre usa modo issue, então isto só rege o fallback.
+  const items = collapseEvents(issueMode ? [] : runEvents, true)
 
   // modo issue: agrupa os eventos por run (execution_id) → cada grupo é uma FASE (card próprio).
   // Numera as tentativas de impl ("Implementação · tentativa N") quando há mais de uma. Guarda os
@@ -230,7 +252,7 @@ export function Timeline({
       it.tools.length ? <ToolBurst key={key} tools={it.tools} /> : null
     ) : it.kind === 'user' ? (
       // bolha do humano OPACA (bg-surface + borda accent): o tile não vaza sob o texto
-      <div key={key} className="self-end rounded-2xl rounded-tr-sm border border-accent/40 bg-surface px-3 py-1.5 text-sm">
+      <div key={key} className="self-end rounded-2xl rounded-tr-sm border border-accent/60 bg-surface px-3 py-1.5 text-sm ring-1 ring-accent/20">
         <span className="text-accent">você:</span> {it.text}
       </div>
     ) : (
@@ -254,65 +276,36 @@ export function Timeline({
       </div>
     )
 
-  return (
-    <Card data-testid="timeline" className={fill ? 'flex h-full flex-col' : undefined}>
-      <div className="flex items-center gap-2">
-        <CardLabel className="!m-0 flex-1">
-          Thread{' '}
-          {issueMode ? (
-            <span className="text-muted">· issue inteira</span>
-          ) : live ? (
-            <span className="text-success">· ao vivo</span>
-          ) : (
-            <span className="text-muted">· sessão parada</span>
-          )}
-        </CardLabel>
-        {/* topo: total da ISSUE (soma das fases) no modo issue; custo do run no modo 1-run */}
-        {issueMode
-          ? issueTotal.tokens > 0 && (
-              <span className="font-mono text-[11px] text-muted" data-testid="timeline-cost">
-                total: {issueTotal.tokens.toLocaleString()} tok
-                {issueTotal.cost > 0 && ` · $${issueTotal.cost.toFixed(3)}`}
-              </span>
-            )
-          : cost && (
-              <span className="font-mono text-[11px] text-muted" data-testid="timeline-cost">
-                {cost.tokens.toLocaleString()} tok
-                {cost.cost_usd > 0 && ` · $${cost.cost_usd.toFixed(3)}`}
-              </span>
-            )}
-        {/* no modo issue o toggle é por-card (cada fase tem o seu); aqui só no feed de 1 run */}
-        {!issueMode && (
-          <SummaryToggle detailed={detailed} onToggle={() => setDetailed((d) => !d)} />
-        )}
-        {live && (
-          <Button variant="outline" size="sm" data-testid="timeline-interrupt" onClick={() => void stop()}>
-            ⛔ interromper
-          </Button>
-        )}
-        {live && (
-          <Button variant="outline" size="sm" data-testid="timeline-end" onClick={() => void end()}>
-            encerrar
-          </Button>
-        )}
-      </div>
+  // custo a mostrar no rodapé (chip): total da issue (modo issue) ou do run (modo 1-run)
+  const footCost = issueMode
+    ? issueTotal.tokens > 0 ? { tokens: issueTotal.tokens, usd: issueTotal.cost } : null
+    : cost && cost.tokens > 0 ? { tokens: cost.tokens, usd: cost.cost_usd } : null
 
+  return (
+    // thread FULL-BLEED (sem card): superfície de conversa que preenche o main. Sem "Thread · issue
+    // inteira" (parecer do UX) — o header de 1 linha do ExecDetail já diz o que é.
+    <div data-testid="timeline" className={fill ? 'flex h-full min-h-0 flex-col' : undefined}>
       <div
         ref={scrollRef}
+        role="log"
+        aria-live="polite"
+        aria-label={`conversa #${id}`}
         onScroll={(e) => {
           const el = e.currentTarget
           setStuck(el.scrollHeight - el.scrollTop - el.clientHeight < 80)
         }}
+        style={{ backgroundImage: THREAD_TILE, backgroundRepeat: 'repeat' }}
         className={
-          // fundo LIMPO (sem tile) um tom mais escuro que a bolha (bg-surface) → as bolhas saltam
-          'relative mt-2 flex flex-col overflow-y-auto rounded-lg bg-background ' +
+          // tile "radar" preenche a superfície (laterais da coluna 72ch viram textura); texto sempre
+          // sobre bolha OPACA. Fundo do próprio elemento → parado enquanto as mensagens rolam.
+          'relative flex flex-col overflow-y-auto ' +
           (fill ? 'min-h-0 flex-1' : 'max-h-[60vh]')
         }
       >
         {/* coluna de LEITURA (~72ch) centralizada + ancorada embaixo (mt-auto): com pouca mensagem o
             CONTEXTO (card/fases) e as bolhas assentam JUNTOS perto do composer — sem buraco no meio.
             O header entra no FLUXO (não pinado no topo): vira a 1ª "mensagem" da conversa. */}
-        <div className="mx-auto mt-auto flex w-full max-w-[72ch] flex-col gap-3 px-1 py-2">
+        <div className="mx-auto mt-auto flex w-full max-w-[72ch] flex-col gap-3 px-4 py-3">
         {header}
         {feedLen === 0 && interactions.length === 0 && (
           <div
@@ -322,7 +315,8 @@ export function Timeline({
             <span className="grid size-12 place-items-center rounded-2xl border border-border bg-surface text-2xl">
               ⚡
             </span>
-            <p className="text-sm">
+            {/* copy num chip OPACO (não fica sobre o tile) */}
+            <p className="rounded-lg bg-surface px-3 py-2 text-sm">
               Conversa iniciando… o motor vai falar aqui.
               {live && <span className="block text-[11px] text-success">sessão ao vivo</span>}
             </p>
@@ -418,6 +412,26 @@ export function Timeline({
         </div>
       )}
 
+      {/* LIVE BAR: ações da sessão viva (lar lógico sem a barra-título). Só quando ao vivo. */}
+      {live && (
+        <div
+          role="status"
+          className="mx-auto mt-2 flex w-full max-w-[72ch] items-center gap-2 text-[11px] text-muted"
+        >
+          <span className="inline-flex items-center gap-1.5 text-success">
+            <span className="size-2 animate-pulse rounded-full bg-success motion-reduce:animate-none" aria-hidden />
+            ao vivo
+          </span>
+          <span className="flex-1" />
+          <Button variant="outline" size="sm" data-testid="timeline-interrupt" onClick={() => void stop()}>
+            ⛔ interromper
+          </Button>
+          <Button variant="outline" size="sm" data-testid="timeline-end" onClick={() => void end()}>
+            encerrar
+          </Button>
+        </div>
+      )}
+
       <div className="mx-auto mt-2 flex w-full max-w-[72ch] items-end gap-2 border-t border-border pt-2">
         <textarea
           ref={composerRef}
@@ -441,10 +455,18 @@ export function Timeline({
           {sending ? '…' : 'Enviar'}
         </Button>
       </div>
-      <p className="mx-auto mt-1 w-full max-w-[72ch] text-[11px] text-muted">
-        ⓘ fica salvo: suas mensagens, o texto do motor e o nome das ações · não é salvo: o
-        raciocínio e os argumentos/resultado das ações. <span className="opacity-70">Enter envia · Shift+Enter quebra linha</span>
-      </p>
-    </Card>
+      <div className="mx-auto mt-1 flex w-full max-w-[72ch] items-start gap-2 text-[11px] text-muted">
+        <p className="flex-1">
+          ⓘ fica salvo: suas mensagens, o texto do motor e o nome das ações · não é salvo: o
+          raciocínio e os argumentos/resultado das ações. <span className="opacity-70">Enter envia · Shift+Enter quebra linha</span>
+        </p>
+        {/* custo = info de ambiente → chip discreto no rodapé (não rouba o topo) */}
+        {footCost && (
+          <span className="shrink-0 whitespace-nowrap font-mono tabular-nums" data-testid="timeline-cost">
+            {footCost.tokens.toLocaleString()} tok{footCost.usd > 0 && ` · $${footCost.usd.toFixed(3)}`}
+          </span>
+        )}
+      </div>
+    </div>
   )
 }
