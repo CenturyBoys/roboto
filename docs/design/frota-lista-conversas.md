@@ -354,3 +354,35 @@ ao-vivo/precisa-de-você; filhas **indentadas** sob um trilho `border-l`. O que 
   0.04–0.06, texto sempre sobre superfície opaca) na thread.
 - **Fatia 3** — thread com cara de chat (largura de leitura `~72ch`, mensagens ancoradas embaixo,
   auto-scroll só quando no fim + pílula "↓ novas", composer com Shift+Enter/IME, erro inline).
+
+---
+
+## Reforma UI (dez/2026) — Fatias 3 e 4 (thread estilo chat)
+
+Toda a thread vive em `components/Timeline.tsx` (o `ExecDetail` só a envolve). Mudanças:
+
+### Fatia 3 — Thread com cara de chat
+- **Largura de leitura:** coluna central `max-w-[72ch] mx-auto` (header, bolhas e composer herdam) —
+  acaba o texto atravessando a tela e o vazio à direita.
+- **Ancorado embaixo:** a coluna usa `mt-auto` dentro do container rolável → com pouca mensagem elas
+  assentam perto do composer (cara de chat), não no topo com um vazio enorme embaixo.
+- **Auto-scroll só quando no fim:** gruda no fundo enquanto `stuck`; se o usuário rolou pra cima lendo
+  histórico, aparece a pílula "↓ novas mensagens" (não sequestra a leitura).
+- **Bolhas OPACAS** (`bg-surface`, cantos `rounded-2xl rounded-tl-sm`): o tile do fundo nunca vaza sob
+  o texto → contraste AA garantido.
+- **Composer:** `<textarea>` auto-grow (até ~5 linhas); **Enter envia, Shift+Enter quebra linha**, não
+  envia durante composição IME (`isComposing`), ignora `repeat`; botão Enviar sempre visível.
+- **Erro inline PERSISTENTE** (`role="alert"` + "tentar de novo"), não toast efêmero; o texto fica no
+  campo p/ reenviar.
+- **Empty-state:** bloco centrado (⚡ + "Conversa iniciando… o motor vai falar aqui") em vez de área
+  branca.
+
+### Fatia 4 — Fundo tileado "torre de controle"
+SVG data-uri (grafo técnico sutil: nós + arestas + um alvo — NÃO corações do WhatsApp) como
+`background-image` do PRÓPRIO elemento rolável (`backgroundRepeat: repeat`): fica parado enquanto as
+mensagens rolam por cima (sensação infinita). Alpha baixo (~0.45 baked na cor `#3a4760`); texto sempre
+sobre bolha opaca, nunca sobre o tile. Tunável na constante `THREAD_TILE`.
+
+### Validação
+Parecer do sub-agente de UX guiou a espec; a tela final volta pra ele validar a conformidade. tsc
+limpo, vitest 90 passed, build ok.

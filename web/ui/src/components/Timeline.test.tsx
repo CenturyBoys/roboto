@@ -67,6 +67,24 @@ test('sessão parada: sem botão de interromper', () => {
   expect(screen.queryByTestId('timeline-interrupt')).not.toBeInTheDocument()
 })
 
+test('Fatia 3: empty-state da thread (sem eventos) em vez de área branca', () => {
+  render(<Timeline id={2} interactions={[]} live={false} onChange={() => {}} />)
+  expect(screen.getByTestId('thread-empty')).toHaveTextContent('Conversa iniciando')
+})
+
+test('Fatia 3: Enter envia; Shift+Enter NÃO envia (quebra linha)', async () => {
+  render(<Timeline id={2} interactions={[]} live onChange={() => {}} />)
+  const box = screen.getByTestId('timeline-steer')
+  fireEvent.change(box, { target: { value: 'orienta isso' } })
+  // Shift+Enter: não dispara envio
+  fireEvent.keyDown(box, { key: 'Enter', shiftKey: true })
+  // Enter puro: envia (POST /executions/:id/message)
+  fireEvent.keyDown(box, { key: 'Enter' })
+  await vi.waitFor(() => expect(calls.some((u) => u.includes('/message'))).toBe(true))
+  // exatamente 1 chamada (o Shift+Enter não contou)
+  expect(calls.filter((u) => u.includes('/message')).length).toBe(1)
+})
+
 test('evento author=alert aparece no thread como ALERTA (chama atenção)', async () => {
   // #386: a escalada do auto-merge vira um session_event author="alert" → render em destaque.
   const body = 'data: ' + JSON.stringify({

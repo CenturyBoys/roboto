@@ -6,6 +6,22 @@ import { collapseEvents, type DisplayItem } from '@/lib/collapse'
 import { useEventStream } from '@/lib/use-event-stream'
 import type { FeedEvent, Interaction, Money, Risk } from '@/types'
 
+// Fundo tileado "torre de controle" (Fatia 4): grafo técnico sutil (nós + arestas + um alvo) que se
+// repete atrás da conversa — sensação de espaço infinito, como o papel do WhatsApp, mas coerente com
+// o produto (NÃO corações). Alpha BAIXO baked na cor (texto sempre sobre bolha OPACA, nunca sobre o
+// tile). Fica no background do PRÓPRIO elemento rolável → parado enquanto as mensagens rolam por cima.
+const THREAD_TILE = (() => {
+  const svg =
+    "<svg xmlns='http://www.w3.org/2000/svg' width='160' height='160' viewBox='0 0 160 160'>" +
+    "<g stroke='#3a4760' stroke-width='1' fill='none' stroke-opacity='0.45'>" +
+    "<path d='M20 34 L70 62 L120 42 M70 62 L92 120 M120 42 L140 104'/>" +
+    "<circle cx='40' cy='128' r='9'/><circle cx='40' cy='128' r='3.5'/></g>" +
+    "<g fill='#3a4760' fill-opacity='0.45'>" +
+    "<circle cx='20' cy='34' r='2.5'/><circle cx='70' cy='62' r='3'/><circle cx='120' cy='42' r='2.5'/>" +
+    "<circle cx='92' cy='120' r='2.5'/><circle cx='140' cy='104' r='2'/></g></svg>"
+  return `url("data:image/svg+xml,${encodeURIComponent(svg)}")`
+})()
+
 // rótulo humano da fase (agente do run) p/ o separador da thread contínua da issue (fatia 7)
 const PHASE_LABEL: Record<string, string> = {
   refine: 'Refino',
@@ -151,6 +167,15 @@ export function Timeline({
   const [reason, setReason] = useState<Record<number, string>>({})
   const [busy, setBusy] = useState<number | null>(null)
   const [sending, setSending] = useState(false)
+  const [sendErr, setSendErr] = useState<string | null>(null) // erro de envio INLINE (não toast)
+  const composerRef = useRef<HTMLTextAreaElement>(null)
+  // auto-grow do composer até ~5 linhas (depois rola) — cara de app de mensagem
+  const autoGrow = () => {
+    const el = composerRef.current
+    if (!el) return
+    el.style.height = 'auto'
+    el.style.height = `${Math.min(el.scrollHeight, 132)}px`
+  }
 
   // detalhe por-CARD (cada fase/exec tem seu toggle resumido↔detalhado); default = resumido
   const [detailedBy, setDetailedBy] = useState<Record<number, boolean>>({})
@@ -181,11 +206,18 @@ export function Timeline({
     const text = steer.trim()
     if (!text) return
     setSending(true)
+    setSendErr(null)
     try {
       await steerExecution(id, text)
       setSteer('')
+      requestAnimationFrame(autoGrow) // volta à altura de 1 linha
     } catch {
-      /* 409 = sessão não está viva; feedback silencioso */
+      // erro PERSISTE inline (role=alert), não some como toast — o texto fica no campo p/ reenviar.
+      setSendErr(
+        live
+          ? 'não consegui enviar — tente de novo.'
+          : 'a sessão não está viva agora; não dá pra orientar o agente.',
+      )
     } finally {
       setSending(false)
     }
@@ -225,11 +257,12 @@ export function Timeline({
         </span>
         <div
           className={
-            'md rounded-lg border p-3 text-sm ' +
+            // bolha OPACA (bg-surface): o tile do fundo nunca vaza sob o texto → contraste AA garantido
+            'md rounded-2xl rounded-tl-sm border p-3 text-sm shadow-sm ' +
             // alerta (ex.: escalada do auto-merge) chama atenção: borda+fundo vermelhos
             (it.author === 'alert'
               ? 'border-destructive bg-destructive/10'
-              : 'border-border bg-background/40')
+              : 'border-border bg-surface')
           }
         >
           <Markdown remarkPlugins={[remarkGfm]}>{it.text}</Markdown>
@@ -280,7 +313,7 @@ export function Timeline({
         )}
       </div>
 
-      {header}
+      {header && <div className="mx-auto w-full max-w-[72ch]">{header}</div>}
 
       <div
         ref={scrollRef}
@@ -288,13 +321,28 @@ export function Timeline({
           const el = e.currentTarget
           setStuck(el.scrollHeight - el.scrollTop - el.clientHeight < 40)
         }}
+        style={{ backgroundImage: THREAD_TILE, backgroundRepeat: 'repeat' }}
         className={
-          'relative mt-2 flex flex-col gap-2 overflow-y-auto ' +
+          'relative mt-2 flex flex-col overflow-y-auto rounded-lg ' +
           (fill ? 'min-h-0 flex-1' : 'max-h-[60vh]')
         }
       >
+        {/* coluna de LEITURA (~72ch) centralizada + ancorada embaixo (mt-auto): com pouca mensagem elas
+            assentam perto do composer (cara de chat), não no topo com um vazio enorme embaixo. */}
+        <div className="mx-auto mt-auto flex w-full max-w-[72ch] flex-col gap-3 px-1 py-2">
         {feedLen === 0 && interactions.length === 0 && (
-          <p className="text-muted">sem eventos ainda…</p>
+          <div
+            data-testid="thread-empty"
+            className="flex flex-col items-center gap-2 py-10 text-center text-muted"
+          >
+            <span className="grid size-12 place-items-center rounded-2xl border border-border bg-surface text-2xl">
+              ⚡
+            </span>
+            <p className="text-sm">
+              Conversa iniciando… o motor vai falar aqui.
+              {live && <span className="block text-[11px] text-success">sessão ao vivo</span>}
+            </p>
+          </div>
         )}
         {issueMode
           ? // thread CONTÍNUA da issue: cada fase (exec) é um CARD próprio, com cabeçalho estilo
@@ -356,6 +404,7 @@ export function Timeline({
             ))}
           </div>
         )}
+        </div>
       </div>
 
       {!stuck && (
@@ -371,24 +420,45 @@ export function Timeline({
         </button>
       )}
 
-      <div className="mt-2 flex items-center gap-2 border-t border-border pt-2">
-        <input
+      {/* erro de envio INLINE e PERSISTENTE (role=alert) — não some como toast; o texto fica no campo */}
+      {sendErr && (
+        <div
+          role="alert"
+          className="mx-auto mt-2 flex w-full max-w-[72ch] items-center gap-2 rounded-lg border border-destructive/50 bg-destructive/10 px-3 py-1.5 text-xs text-destructive"
+        >
+          <span className="flex-1">{sendErr}</span>
+          <button onClick={() => void sendSteer()} className="font-medium underline hover:no-underline">
+            tentar de novo
+          </button>
+        </div>
+      )}
+
+      <div className="mx-auto mt-2 flex w-full max-w-[72ch] items-end gap-2 border-t border-border pt-2">
+        <textarea
+          ref={composerRef}
           data-testid="timeline-steer"
           value={steer}
-          onChange={(e) => setSteer(e.target.value)}
+          rows={1}
+          onChange={(e) => {
+            setSteer(e.target.value)
+            autoGrow()
+          }}
           onKeyDown={(e) => {
-            if (e.key === 'Enter') void sendSteer()
+            // Enter envia; Shift+Enter quebra linha; não envia durante composição IME; ignora repeat
+            if (e.key !== 'Enter' || e.shiftKey || e.nativeEvent.isComposing || e.repeat) return
+            e.preventDefault()
+            void sendSteer()
           }}
           placeholder={live ? 'orienta o agente (steer)…' : 'envie uma mensagem…'}
-          className="flex-1 rounded-lg border border-border bg-background px-2.5 py-2 text-sm outline-none focus:border-accent"
+          className="max-h-32 flex-1 resize-none rounded-lg border border-border bg-background px-2.5 py-2 text-sm outline-none focus:border-accent"
         />
         <Button variant="default" disabled={sending} onClick={() => void sendSteer()}>
           {sending ? '…' : 'Enviar'}
         </Button>
       </div>
-      <p className="mt-1 text-[11px] text-muted">
+      <p className="mx-auto mt-1 w-full max-w-[72ch] text-[11px] text-muted">
         ⓘ fica salvo: suas mensagens, o texto do motor e o nome das ações · não é salvo: o
-        raciocínio e os argumentos/resultado das ações.
+        raciocínio e os argumentos/resultado das ações. <span className="opacity-70">Enter envia · Shift+Enter quebra linha</span>
       </p>
     </Card>
   )
