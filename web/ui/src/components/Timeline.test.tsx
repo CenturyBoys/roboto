@@ -85,6 +85,17 @@ test('Fatia 3: Enter envia; Shift+Enter NÃO envia (quebra linha)', async () => 
   expect(calls.filter((u) => u.includes('/message')).length).toBe(1)
 })
 
+test('enviar mensagem RECARREGA o feed (onChange) — a msg enviada aparece', async () => {
+  // bug: a msg enviada não aparecia porque o front não recarregava o feed depois do POST /message.
+  const onChange = vi.fn()
+  render(<Timeline id={2} interactions={[]} live onChange={onChange} />)
+  const box = screen.getByTestId('timeline-steer')
+  fireEvent.change(box, { target: { value: 'oi agente' } })
+  fireEvent.keyDown(box, { key: 'Enter' })
+  await vi.waitFor(() => expect(calls.some((u) => u.includes('/message'))).toBe(true))
+  await vi.waitFor(() => expect(onChange).toHaveBeenCalled()) // recarrega → mensagem aparece
+})
+
 test('evento author=alert aparece no thread como ALERTA (chama atenção)', async () => {
   // #386: a escalada do auto-merge vira um session_event author="alert" → render em destaque.
   const body = 'data: ' + JSON.stringify({
