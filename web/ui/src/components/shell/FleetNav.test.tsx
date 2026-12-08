@@ -83,3 +83,29 @@ test('skeleton quando convs=null (1º uso, sem cache)', () => {
   expect(screen.getByTestId('frota-skeleton')).toBeInTheDocument()
   expect(screen.queryByTestId('frota-conv-231')).toBeNull()
 })
+
+// Fatia 2: com épicos, a lista agrupa as filhas sob a caixa do épico (disclosure aninhado).
+const GROUPED: Conversation[] = [
+  conv({ issueId: '77', title: 'Pipeline de imagens', isEpic: true, latestRunId: 0, phaseAgent: '', phaseState: '', childrenTotal: 3, childrenClosed: 1 }),
+  conv({ issueId: '568', title: 'Worker BullMQ', epicNumber: 77, latestRunId: 80, phaseState: 'running', live: true }),
+  conv({ issueId: '900', title: 'Issue solta', latestRunId: 90 }),
+]
+
+test('Fatia 2: agrupa filhas sob o épico + "Avulsas" p/ as sem-pai', () => {
+  const { onOpenEpic } = setup({ convs: GROUPED })
+  // épico vira caixa clicável (abre a épico-thread)
+  const epic = screen.getByTestId('frota-epic-77')
+  expect(epic).toHaveTextContent('Pipeline de imagens')
+  expect(epic).toHaveTextContent('1/3') // progresso fechadas/total
+  fireEvent.click(epic)
+  expect(onOpenEpic).toHaveBeenCalledWith(77)
+  // a filha aparece aninhada (épico com filha ATIVA nasce aberto); a solta vai p/ "Avulsas"
+  expect(screen.getByTestId('frota-conv-568')).toHaveTextContent('Worker BullMQ')
+  expect(screen.getByText('Avulsas')).toBeInTheDocument()
+})
+
+test('Fatia 2: épico com filha ativa nasce ABERTO (filha visível)', () => {
+  setup({ convs: GROUPED })
+  const kids = document.getElementById('epic-77-kids')!
+  expect(kids).not.toHaveAttribute('hidden') // live → aberto por default
+})

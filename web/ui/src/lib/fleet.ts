@@ -20,6 +20,23 @@ export type Conversation = {
   updatedAt: string // última atividade (max updated_at dos runs)
   childrenTotal?: number // épico: nº de filhos
   childrenClosed?: number // épico: filhos fechados
+  epicNumber?: number // filha: número do épico-pai (p/ agrupar a lista sob o épico)
+}
+
+// limpa prefixos de rótulo do título cru da issue (ex.: "[needs-human] ...").
+function cleanTitle(t: string | undefined | null): string {
+  return (t ?? '').replace(/^\[needs-human\]\s*/, '').trim()
+}
+
+// Resolve o título da conversa SEM nunca cair em "#N" cru (incômodo real: run de issue fechada/PR
+// não está no /issues/tree — só as ABERTAS — então sumia o nome). Cadeia: título do tree → último
+// título conhecido (cache acumulado de todo tree.nodes, ver use-conversations) → "Conversa #N".
+function resolveTitle(issueId: string, treeTitle: string | undefined, titleCache?: Map<string, string>): string {
+  const fromTree = cleanTitle(treeTitle)
+  if (fromTree) return fromTree
+  const cached = titleCache?.get(issueId)
+  if (cached) return cached
+  return `Conversa #${issueId}`
 }
 
 const PHASE_ORDER = ['queued', 'running', 'verifying', 'waiting', 'failed', 'abandoned', 'done']
@@ -36,14 +53,17 @@ export function groupConversations(
   tree: IssueGraph | null,
   costByRun: Record<number, { tokens: number; cost_usd: number }>,
   pendingExecIds: Set<number>,
+  titleCache?: Map<string, string>,
 ): Conversation[] {
   const nodes = new Map((tree?.nodes ?? []).map((n) => [String(n.number), n]))
-  // filhos de cada épico (arestas de hierarquia)
+  // filhos de cada épico (arestas de hierarquia) + o mapa inverso filha→épico (p/ agrupar a lista).
   const kidsOf = new Map<string, number[]>()
+  const epicOf = new Map<string, number>()
   for (const e of tree?.edges ?? []) {
     if (e.kind === 'epic-child' || e.kind === 'subissue-native') {
       const k = String(e.from)
       kidsOf.set(k, [...(kidsOf.get(k) ?? []), e.to])
+      epicOf.set(String(e.to), e.from) // última aresta vence (dedup já garante 1 pai estrutural)
     }
   }
 
@@ -63,8 +83,9 @@ export function groupConversations(
     const kids = kidsOf.get(issueId)
     convs.push({
       issueId,
-      title: node?.title?.replace(/^\[needs-human\]\s*/, '') ?? `#${issueId}`,
+      title: resolveTitle(issueId, node?.title, titleCache),
       isEpic,
+      ...(epicOf.has(issueId) ? { epicNumber: epicOf.get(issueId) } : {}),
       latestRunId: latest.id,
       phaseAgent: latest.agent,
       phaseState: latest.state,
@@ -91,7 +112,7 @@ export function groupConversations(
     if (!node?.is_epic) continue
     convs.push({
       issueId: epicId,
-      title: node.title?.replace(/^\[needs-human\]\s*/, '') ?? `#${epicId}`,
+      title: resolveTitle(epicId, node.title, titleCache),
       isEpic: true,
       latestRunId: 0, // sem run próprio → abre a épico-thread
       phaseAgent: '',
