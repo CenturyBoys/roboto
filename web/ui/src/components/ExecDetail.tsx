@@ -356,7 +356,10 @@ export function ExecDetail({
           live={data.live}
           cost={data.cost}
           risk={data.risk}
-          onChange={() => void load()}
+          onChange={() => {
+            void load() // recarrega a execução (estado/live/custo)
+            void loadIssueFeed() // E o feed da issue → a mensagem recém-enviada aparece na hora
+          }}
           fill
           header={threadHeader}
           issueEvents={issueFeed?.events}

@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
 import Markdown from 'react-markdown'
 import remarkGfm from 'remark-gfm'
-import { answerInteraction, endExecution, interruptExecution, steerExecution } from '@/lib/api'
+import { answerInteraction, ApiError, endExecution, interruptExecution, steerExecution } from '@/lib/api'
 import { collapseEvents, type DisplayItem } from '@/lib/collapse'
 import { useEventStream } from '@/lib/use-event-stream'
 import type { FeedEvent, Interaction, Money, Risk } from '@/types'
@@ -188,15 +188,20 @@ export function Timeline({
       await steerExecution(id, text)
       setSteer('')
       requestAnimationFrame(autoGrow) // volta à altura de 1 linha
-    } catch {
-      // erro PERSISTE inline (role=alert), não some como toast — o texto fica no campo p/ reenviar.
-      setSendErr(
-        live
-          ? 'não consegui enviar — tente de novo.'
-          : 'a sessão não está viva agora; não dá pra orientar o agente.',
-      )
+    } catch (e) {
+      // O backend SALVA a mensagem (append kind="user") ANTES de checar a sessão — num 409 (sessão
+      // não viva / run ocupado) ela JÁ foi registrada. Então limpa o campo e mostra uma NOTA (não
+      // erro cru); a mensagem aparece no reload abaixo. Outros erros: mantém o texto p/ reenviar.
+      if (e instanceof ApiError && e.status === 409) {
+        setSteer('')
+        requestAnimationFrame(autoGrow)
+        setSendErr('mensagem registrada — a sessão não está ativa, o agente não vai responder agora.')
+      } else {
+        setSendErr('não consegui enviar — tente de novo.')
+      }
     } finally {
       setSending(false)
+      onChange() // RECARREGA o feed → a mensagem enviada aparece na thread (bug: não aparecia)
     }
   }
 
