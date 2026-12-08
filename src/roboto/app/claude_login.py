@@ -29,7 +29,9 @@ from roboto.orchestrator.model import Error
 from roboto.result import Err, Ok, Result
 
 # link que o setup-token imprime (claude.com|claude.ai/.../oauth/authorize?...) — do PoC real.
-AUTH_URL_RE = re.compile(r"https://claude\.(?:com|ai)/\S*oauth/authorize\S*")
+# charset de URL SEM bytes de controle (C0+DEL): ESC/BEL NÃO são \s, então um `\S*` ingênuo engolia
+# o wrapper de hyperlink (OSC 8) e a URL duplicada. [^\s\x00-\x1f\x7f] corta no 1º control byte.
+AUTH_URL_RE = re.compile(r"https://claude\.(?:com|ai)/[^\s\x00-\x1f\x7f]*oauth/authorize[^\s\x00-\x1f\x7f]*")
 # token OAuth da assinatura (sk-ant-oat…); tolerante ao formato exato.
 TOKEN_RE = re.compile(r"sk-ant-[A-Za-z0-9_-]{16,}")
 # prompt que aparece DEPOIS da URL inteira ("Paste code here if prompted >") — sinal de que já deu
@@ -44,10 +46,14 @@ RESULT_RE = re.compile(
 ERROR_RE = re.compile(r"(?i)oauth error|invalid|expired|denied|press\s*enter")
 # CSI (\x1b[...letra) + charset (\x1b(B) + save/restore cursor (\x1b7/\x1b8) + \x1b=/\x1b>.
 _ANSI_RE = re.compile(r"\x1b\[[0-9;?]*[a-zA-Z]|\x1b[()][AB0-2]|\x1b[=>78]")
+# OSC (\x1b]…terminado por BEL ou ST). O Claude CLI embrulha o link num hyperlink OSC 8
+# (\x1b]8;;URL\x07 texto \x1b]8;;\x07): sem remover isto, o BEL e a URL duplicada vazavam p/ dentro
+# do link (viravam %07…%1B]8;; na UI). Remove abre+fecha, sobra só o texto visível (a URL limpa).
+_OSC_RE = re.compile(r"\x1b\][^\x07\x1b]*(?:\x07|\x1b\\)")
 
 
 def _clean(raw: bytes) -> str:
-    return _ANSI_RE.sub("", raw.decode(errors="replace"))
+    return _OSC_RE.sub("", _ANSI_RE.sub("", raw.decode(errors="replace")))
 
 
 def _dewrap(text: str) -> str:

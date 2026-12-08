@@ -123,3 +123,13 @@ um só lugar, em vez de abas separadas.
   (com um motivo opcional, que volta pro agente). É o mesmo canal do Telegram: a 1ª resposta vale.
 - **Orientar (steer):** a caixa embaixo manda uma mensagem pro agente no meio do trabalho.
 - **Interromper:** o botão **⛔ interromper** corta o run quando a sessão está viva.
+
+## 10. Login de assinatura Claude (motor)
+
+Quando o motor usa a **assinatura** (não a API key), o cockpit sobe o `claude setup-token`, mostra um
+**link de autorização** → você abre, autoriza e **cola o código** de volta. O link é extraído da saída
+do CLI: o `claude_login` **remove os escapes de terminal** (CSI e o hyperlink **OSC 8** — o
+`\x1b]8;;…\x07` que deixa o link clicável no terminal) antes de casar a URL, senão o `BEL` e a URL
+duplicada vazavam pro link (viravam `%07…%1B]8;;`) e o navegador recusava. Se mesmo assim o link vier
+estranho, dá pra logar direto no container: `docker compose exec app claude setup-token` e colar o
+código no próprio terminal.
