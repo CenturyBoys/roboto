@@ -14,8 +14,91 @@ from roboto.app.token_sync import (
     read_credentials,
     read_oauth_token,
     refresh_oauth,
+    sync_subscription_token,
     write_credentials,
 )
+
+_MIN = 60 * 1000  # 1 minuto em ms
+
+
+async def _async_append(bucket: list[str], value: str) -> None:
+    bucket.append(value)
+
+
+async def _async_noop() -> None:
+    return None
+
+
+def _host_file(tmp_path, access: str, refresh: str, exp_ms: int) -> str:  # type: ignore[no-untyped-def]
+    p = str(tmp_path / "host-credentials.json")
+    write_credentials(p, Credentials(access, refresh, exp_ms))
+    return p
+
+
+async def test_sync_renova_dentro_da_margem_e_hot_reload(tmp_path) -> None:  # type: ignore[no-untyped-def]
+    # token vence em 5min (dentro da margem de 20min) + tem refreshToken → RENOVA, grava cache,
+    # hot-reload da conta, chama on_refresh.
+    now = 1_000_000
+    host = _host_file(tmp_path, "sk-ant-oat-OLD", "sk-ant-ort-R", now + 5 * _MIN)
+    cache = str(tmp_path / "cache.json")
+    saved: list[str] = []
+    refreshed: list[bool] = []
+
+    async def _post(url, payload):  # type: ignore[no-untyped-def]
+        assert payload["refresh_token"] == "sk-ant-ort-R"
+        return 200, {"access_token": "sk-ant-oat-NEW", "refresh_token": "sk-ant-ort-R2",
+                     "expires_in": 28800}
+
+    cur = await sync_subscription_token(
+        seed_token="sk-ant-oat-OLD", save_token=lambda t: _async_append(saved, t),
+        post=_post, now_ms=now, host_path=host, cache_path=cache, margin_ms=20 * _MIN,
+        on_refresh=lambda: refreshed.append(True),
+    )
+    assert cur is not None and cur.access_token == "sk-ant-oat-NEW"
+    assert saved == ["sk-ant-oat-NEW"]  # hot-reload da conta
+    assert refreshed == [True]
+    assert read_credentials(cache).access_token == "sk-ant-oat-NEW"  # cache persistido (rotação)
+
+
+async def test_sync_margem_pequena_nao_renova_mas_propaga_host(tmp_path) -> None:  # type: ignore[no-untyped-def]
+    # token do host com 60min de TTL + margem padrão (20min) → NÃO renova (post proibido), mas
+    # PROPAGA o token do host p/ a conta (seed diferente) via hot-reload.
+    now = 1_000_000
+    host = _host_file(tmp_path, "sk-ant-oat-HOST", "sk-ant-ort-R", now + 60 * _MIN)
+    saved: list[str] = []
+
+    async def _post_proibido(url, payload):  # type: ignore[no-untyped-def]
+        raise AssertionError("não deveria renovar com margem pequena e TTL folgado")
+
+    cur = await sync_subscription_token(
+        seed_token="sk-ant-oat-STALE", save_token=lambda t: _async_append(saved, t),
+        post=_post_proibido, now_ms=now, host_path=host,
+        cache_path=str(tmp_path / "c.json"), margin_ms=20 * _MIN,
+    )
+    assert cur is not None and cur.access_token == "sk-ant-oat-HOST"
+    assert saved == ["sk-ant-oat-HOST"]  # propagou host → conta
+
+
+async def test_sync_margem_grande_de_prespawn_forca_refresh(tmp_path) -> None:  # type: ignore[no-untyped-def]
+    # O CORAÇÃO DO FIX: mesmo token (40min de TTL). Com a margem do TICK (20min) NÃO renovaria;
+    # com a margem PRÉ-SPAWN (60min) RENOVA — garante TTL cheio no spawn (anti-401-mid-run).
+    now = 1_000_000
+    host = _host_file(tmp_path, "sk-ant-oat-HOST", "sk-ant-ort-R", now + 40 * _MIN)
+
+    async def _post(url, payload):  # type: ignore[no-untyped-def]
+        return 200, {"access_token": "sk-ant-oat-FRESH", "expires_in": 28800}
+
+    tick = await sync_subscription_token(  # margem do tick (20min): 40 > 20 → não renova
+        seed_token="x", save_token=lambda t: _async_noop(), post=_post, now_ms=now,
+        host_path=host, cache_path=str(tmp_path / "a.json"), margin_ms=20 * _MIN,
+    )
+    assert tick is not None and tick.access_token == "sk-ant-oat-HOST"  # NÃO renovou
+
+    pre = await sync_subscription_token(  # margem pré-spawn (60min): 40 < 60 → renova
+        seed_token="x", save_token=lambda t: _async_noop(), post=_post, now_ms=now,
+        host_path=host, cache_path=str(tmp_path / "b.json"), margin_ms=60 * _MIN,
+    )
+    assert pre is not None and pre.access_token == "sk-ant-oat-FRESH"  # RENOVOU no pré-spawn
 
 
 def _write(p: Path, obj: object) -> str:
