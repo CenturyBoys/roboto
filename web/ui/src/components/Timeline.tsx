@@ -356,17 +356,21 @@ export function Timeline({
             })
           : items.map((it, idx) => renderItem(it, idx))}
 
-        {interactions.map((i) => (
-          <ApprovalCard
-            key={i.id}
-            interaction={i}
-            risk={risk}
-            busy={busy === i.id}
-            reason={reason[i.id] ?? ''}
-            onReason={(v) => setReason((r) => ({ ...r, [i.id]: v }))}
-            onDecide={(ans) => void decide(i, ans)}
-          />
-        ))}
+        {/* só PENDENTES viram card (decisão ao vivo); a interação respondida já virou balões no
+            feed (pergunta + resposta), salvos no session_event — some a duplicata do `✓`. */}
+        {interactions
+          .filter((i) => i.status === 'pending')
+          .map((i) => (
+            <ApprovalCard
+              key={i.id}
+              interaction={i}
+              risk={risk}
+              busy={busy === i.id}
+              reason={reason[i.id] ?? ''}
+              onReason={(v) => setReason((r) => ({ ...r, [i.id]: v }))}
+              onDecide={(ans) => void decide(i, ans)}
+            />
+          ))}
 
         {live && feedLen > 0 && (
           <div className="flex gap-1 self-start px-3 py-2" data-testid="typing">

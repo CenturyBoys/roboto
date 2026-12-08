@@ -32,6 +32,17 @@ from roboto.orchestrator.model import (
 _ACTIVE_STATES = frozenset({RunState.RUNNING, RunState.WAITING, RunState.VERIFYING})
 
 
+def interaction_qa_events(prompt: str, answer: str) -> list[tuple[str, str, str]]:
+    """Par ``(kind, text, author)`` p/ salvar uma interação RESPONDIDA na timeline como balões: a
+    PERGUNTA (balão do agente) + a RESPOSTA (balão humano). Assim a aprovação que o humano fez fica
+    no feed contínuo (session_event) e aparece no thread-por-issue, não só no card da execução. Puro
+    — os dois stores (InMemory/Postgres) reusam no `answer_interaction`."""
+    return [
+        ("message", f"🤝 {prompt}", "worker"),
+        ("user", answer, "human"),
+    ]
+
+
 class Store(Protocol):
     async def insert_run_if_absent(self, ev: GithubEvent, now: datetime) -> tuple[Run, bool]: ...
 
@@ -534,6 +545,11 @@ class InMemoryStore:
             answered_by=answered_by,
             answered_at=now,
         )
+        for kind, text, author in interaction_qa_events(interaction.prompt, answer):
+            await self.append_session_event(
+                interaction.tenant, interaction.execution_id, kind, now,
+                text=text, session_id=interaction.session_id, author=author,
+            )
         return True
 
     async def pending_interactions(self, tenant: str, limit: int) -> list[Interaction]:

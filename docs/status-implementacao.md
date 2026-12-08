@@ -74,7 +74,7 @@ O que do plano (trilhas + decisões D1–D32) **está no sistema** hoje. Legenda
 |---|---|---|
 | 1 — PWA shell + terminal + config no banco/setup | ✅ | `web/ui/` (React/TS/Tailwind), `app_config` (mig. 0006), modo setup |
 | 2 — Feed legível ao vivo (SSE) | ✅ | `session_event` (mig. 0007) + `GET /executions/{id}/events` |
-| 3 — HITL no front | ✅ | inbox + `POST /interactions/{id}/answer` (mesmo `answer_interaction`) |
+| 3 — HITL no front | ✅ | inbox + `POST /interactions/{id}/answer` (mesmo `answer_interaction`); a interação RESPONDIDA vira **balões no feed** (pergunta + resposta, via `interaction_qa_events`) → fica salva no thread-por-issue, não só no card efêmero da execução |
 | 4 — Custo agregado + diff | ✅ | `/costs` por execução; `execution_pr` (mig. 0008) + `/diff` |
 | 5 — Co-piloto (chat vivo) | ✅ | `SessionHub` + `ClaudeSDKClient`; chat mensageiro; interromper/encerrar imediatos; validado ao vivo |
 | 6 — Refino no cockpit + aplicar na issue | ✅ | listar/filtrar issues, refino **engine-scoped** (lê o repo), **📝 aplicar** (corpo limpo → `update_issue`) |
