@@ -354,3 +354,43 @@ ao-vivo/precisa-de-você; filhas **indentadas** sob um trilho `border-l`. O que 
   0.04–0.06, texto sempre sobre superfície opaca) na thread.
 - **Fatia 3** — thread com cara de chat (largura de leitura `~72ch`, mensagens ancoradas embaixo,
   auto-scroll só quando no fim + pílula "↓ novas", composer com Shift+Enter/IME, erro inline).
+
+---
+
+## Reforma UI (dez/2026) — Fatias 3 e 4 (thread estilo chat)
+
+Toda a thread vive em `components/Timeline.tsx` (o `ExecDetail` só a envolve). Mudanças:
+
+### Fatia 3 — Thread com cara de chat
+- **Largura de leitura:** coluna central `max-w-[72ch] mx-auto` (header, bolhas e composer herdam) —
+  acaba o texto atravessando a tela e o vazio à direita.
+- **Ancorado embaixo:** a coluna usa `mt-auto` dentro do container rolável → com pouca mensagem elas
+  assentam perto do composer (cara de chat), não no topo com um vazio enorme embaixo.
+- **Auto-scroll só quando no fim:** gruda no fundo enquanto `stuck`; se o usuário rolou pra cima lendo
+  histórico, aparece a pílula "↓ novas mensagens" (não sequestra a leitura).
+- **Bolhas OPACAS** (`bg-surface`, cantos `rounded-2xl rounded-tl-sm`): o tile do fundo nunca vaza sob
+  o texto → contraste AA garantido.
+- **Composer:** `<textarea>` auto-grow (até ~5 linhas); **Enter envia, Shift+Enter quebra linha**, não
+  envia durante composição IME (`isComposing`), ignora `repeat`; botão Enviar sempre visível.
+- **Erro inline PERSISTENTE** (`role="alert"` + "tentar de novo"), não toast efêmero; o texto fica no
+  campo p/ reenviar.
+- **Empty-state:** bloco centrado (⚡ + "Conversa iniciando… o motor vai falar aqui") em vez de área
+  branca.
+
+### Fatia 4 — Fundo tileado "torre de controle"
+SVG data-uri (grafo técnico sutil: nós + arestas + um alvo — NÃO corações do WhatsApp) como
+`background-image` do PRÓPRIO elemento rolável (`backgroundRepeat: repeat`): fica parado enquanto as
+mensagens rolam por cima (sensação infinita). Alpha baixo (stroke `0.14` / fill `0.22` na cor `#3a4760`,
+afinado no 2º parecer de UX — o 0.45 inicial lia como "grade azul"); texto sempre sobre bolha opaca,
+nunca sobre o tile. Tunável na constante `THREAD_TILE`.
+
+### Validação (2 passadas do sub-agente de UX)
+A espec guiou a 1ª implementação; a tela final voltou pro sub-agente, que validou contra o código real e
+apontou ajustes — **todos aplicados**: tile mais sutil; **superfícies de texto opacas** (bolha humana/
+alerta, card e header de fase — antes translúcidas, o tile vazava sob o texto); **foco visível** em todo
+controle operável (composer, toggles, "↓ novas", "tentar de novo"; os `<Button>` já têm `ring-ring`);
+**reduced-motion** nos pontos de "digitando"; histerese do auto-scroll `40→80px`; classe morta `md `
+removida. tsc limpo, vitest 90 passed, build ok.
+
+**Dívida registrada (nice-to-have):** hora por mensagem (o `DisplayItem` do feed não carrega timestamp
+barato) e agrupamento visual por autor (space-y variável) — hoje `gap-3` uniforme.
