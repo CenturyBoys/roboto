@@ -293,30 +293,29 @@ export function ExecDetail({
         >
           ← voltar
         </button>
-        <div className="flex min-w-0 items-center gap-2">
-          <span className="font-semibold">#{e.id}</span>
-          <span className="truncate text-sm text-muted">· issue {e.issue_id} · {e.agent}</span>
+        {/* header minimalista (parecer do UX): #id · TÍTULO da issue truncado · agente. Terminal/
+            Diff/Detalhes mudaram-se pro menu ⋯. */}
+        <div className="flex min-w-0 flex-1 items-center gap-2">
+          <span className="shrink-0 font-semibold">#{e.id}</span>
+          {isIssue && issue?.title && (
+            <span className="min-w-0 truncate text-sm">{issue.title}</span>
+          )}
+          <span className="shrink-0 truncate text-sm text-muted">· issue {e.issue_id} · {e.agent}</span>
         </div>
         <StatePill state={e.state} live={data.live} />
         <RiskPill risk={data.risk} />
-        <span className="flex-1" />
-        <Button variant="outline" size="sm" onClick={() => void showTerminal()}>
-          Terminal
-        </Button>
-        <Button variant="outline" size="sm" onClick={() => void showDiff()}>
-          Diff
-        </Button>
-        <Button variant="ghost" size="sm" onClick={() => setDrawerOpen(true)}>
-          Detalhes
-        </Button>
         <DropdownMenu>
           <DropdownMenuTrigger
             aria-label="mais ações"
-            className="flex h-8 w-8 items-center justify-center rounded text-lg leading-none text-muted hover:text-foreground"
+            aria-haspopup="menu"
+            className="flex h-8 w-8 items-center justify-center rounded text-lg leading-none text-muted hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent"
           >
             ⋯
           </DropdownMenuTrigger>
           <DropdownMenuContent align="end">
+            <DropdownMenuItem onSelect={() => void showTerminal()}>Terminal</DropdownMenuItem>
+            <DropdownMenuItem onSelect={() => void showDiff()}>Diff</DropdownMenuItem>
+            <DropdownMenuItem onSelect={() => setDrawerOpen(true)}>Detalhes</DropdownMenuItem>
             <DropdownMenuItem onSelect={() => void act(retryExecution)}>Retentar</DropdownMenuItem>
             <DropdownMenuItem
               destructive

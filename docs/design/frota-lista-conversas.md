@@ -411,3 +411,22 @@ callers — só o arquivo do componente.
 A descrição refinada é grande e inchava a thread quando expandia inline. Agora o preview no card de topo
 é **sempre curto** (`line-clamp-3`) e **"ver descrição completa ↗"** abre um **overlay** (`role="dialog"`)
 com título + corpo roláveis — mesmo padrão dos overlays de Terminal/Diff/Aplicar do `ExecDetail`.
+
+---
+
+## Thread full-bleed (dez/2026) — redesenho
+
+A thread deixou de ser um `<Card>` (border + bg-surface + p-4) e virou **superfície full-bleed** que
+preenche o `#main-content`. Mudanças (parecer do sub-agente de UX):
+- **Sem card, sem título** "Thread · issue inteira". O header de 1 linha do `ExecDetail` (#id · TÍTULO
+  da issue truncado · agente · status · risco · ⋯) já diz o que é.
+- **Terminal / Diff / Detalhes** mudaram-se pro menu **⋯** (header minimalista).
+- **Fundo tileável "radar/constelação"** (`THREAD_TILE`): dominante são PONTOS (poeira de luz clara
+  `#93a3c4` @0.07; linhas/anel/crosshair @0.05) — pontos não têm direção (não lê como "grade", o erro
+  do tile anterior); linhas curtas/diagonais/interiores (não tocam a borda → emenda imperceptível).
+  Tile 220×220, `background-repeat` no elemento rolável (fica parado, mensagens rolam por cima). Texto
+  SEMPRE sobre bolha opaca (`bg-surface`) → o tile nunca toca a letra (AA).
+- **Custo** = chip muted no rodapé do composer (`timeline-cost`). **Interromper/encerrar** = **live bar**
+  (`role="status"`) só quando ao vivo, acima do composer.
+- A11y: superfície `role="log" aria-live="polite"`; foco visível (ring) nos controles; reduced-motion
+  nos pulsos; ⋯ com `aria-haspopup="menu"`.
