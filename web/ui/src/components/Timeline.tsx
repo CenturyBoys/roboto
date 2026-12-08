@@ -13,10 +13,10 @@ import type { FeedEvent, Interaction, Money, Risk } from '@/types'
 const THREAD_TILE = (() => {
   const svg =
     "<svg xmlns='http://www.w3.org/2000/svg' width='160' height='160' viewBox='0 0 160 160'>" +
-    "<g stroke='#3a4760' stroke-width='1' fill='none' stroke-opacity='0.45'>" +
+    "<g stroke='#3a4760' stroke-width='1' fill='none' stroke-opacity='0.14'>" +
     "<path d='M20 34 L70 62 L120 42 M70 62 L92 120 M120 42 L140 104'/>" +
     "<circle cx='40' cy='128' r='9'/><circle cx='40' cy='128' r='3.5'/></g>" +
-    "<g fill='#3a4760' fill-opacity='0.45'>" +
+    "<g fill='#3a4760' fill-opacity='0.22'>" +
     "<circle cx='20' cy='34' r='2.5'/><circle cx='70' cy='62' r='3'/><circle cx='120' cy='42' r='2.5'/>" +
     "<circle cx='92' cy='120' r='2.5'/><circle cx='140' cy='104' r='2'/></g></svg>"
   return `url("data:image/svg+xml,${encodeURIComponent(svg)}")`
@@ -53,7 +53,7 @@ function SummaryToggle({ detailed, onToggle }: { detailed: boolean; onToggle: ()
       type="button"
       onClick={onToggle}
       title="alterna resumido × detalhado (toda ação + mensagem)"
-      className="inline-flex items-center gap-1 rounded-md border border-border bg-background px-2 py-0.5 text-[11px] font-medium text-muted transition-colors hover:border-accent hover:text-foreground"
+      className="inline-flex items-center gap-1 rounded-md border border-border bg-background px-2 py-0.5 text-[11px] font-medium text-muted transition-colors hover:border-accent hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent motion-reduce:transition-none"
     >
       {detailed ? '▾ detalhado' : '▸ resumido'}
     </button>
@@ -246,7 +246,8 @@ export function Timeline({
     it.type === 'tools' ? (
       <ToolBurst key={key} tools={it.tools} />
     ) : it.kind === 'user' ? (
-      <div key={key} className="self-end rounded-lg bg-accent/15 px-3 py-1.5 text-sm">
+      // bolha do humano OPACA (bg-surface + borda accent): o tile não vaza sob o texto
+      <div key={key} className="self-end rounded-2xl rounded-tr-sm border border-accent/40 bg-surface px-3 py-1.5 text-sm">
         <span className="text-accent">você:</span> {it.text}
       </div>
     ) : (
@@ -258,10 +259,10 @@ export function Timeline({
         <div
           className={
             // bolha OPACA (bg-surface): o tile do fundo nunca vaza sob o texto → contraste AA garantido
-            'md rounded-2xl rounded-tl-sm border p-3 text-sm shadow-sm ' +
-            // alerta (ex.: escalada do auto-merge) chama atenção: borda+fundo vermelhos
+            'rounded-2xl rounded-tl-sm border p-3 text-sm shadow-sm ' +
+            // alerta (ex.: escalada do auto-merge) chama atenção: cor na BORDA, fundo opaco
             (it.author === 'alert'
-              ? 'border-destructive bg-destructive/10'
+              ? 'border-destructive bg-surface'
               : 'border-border bg-surface')
           }
         >
@@ -319,7 +320,7 @@ export function Timeline({
         ref={scrollRef}
         onScroll={(e) => {
           const el = e.currentTarget
-          setStuck(el.scrollHeight - el.scrollTop - el.clientHeight < 40)
+          setStuck(el.scrollHeight - el.scrollTop - el.clientHeight < 80)
         }}
         style={{ backgroundImage: THREAD_TILE, backgroundRepeat: 'repeat' }}
         className={
@@ -354,9 +355,9 @@ export function Timeline({
                 <div
                   key={g.runId}
                   id={`phase-${g.runId}`}
-                  className="scroll-mt-2 rounded-xl border border-border bg-background/20"
+                  className="scroll-mt-2 rounded-xl border border-border bg-background"
                 >
-                  <div className="flex flex-wrap items-center gap-2 rounded-t-xl border-b border-border bg-surface/60 px-3 py-2">
+                  <div className="flex flex-wrap items-center gap-2 rounded-t-xl border-b border-border bg-surface px-3 py-2">
                     <span className={'inline-block size-2 shrink-0 rounded-full ' + phaseDot(g.state)} />
                     <span className="text-sm font-semibold">{g.label}</span>
                     <span className="font-mono text-[10px] text-muted">#{g.runId}</span>
@@ -398,7 +399,7 @@ export function Timeline({
             {[0, 1, 2].map((k) => (
               <span
                 key={k}
-                className="h-1.5 w-1.5 animate-pulse rounded-full bg-muted"
+                className="h-1.5 w-1.5 animate-pulse rounded-full bg-muted motion-reduce:animate-none"
                 style={{ animationDelay: `${k * 150}ms` }}
               />
             ))}
@@ -414,7 +415,7 @@ export function Timeline({
             const el = scrollRef.current
             if (el) el.scrollTop = el.scrollHeight
           }}
-          className="mx-auto mt-2 rounded-full border border-border bg-surface px-3 py-1 text-xs shadow-xl"
+          className="mx-auto mt-2 rounded-full border border-border bg-surface px-3 py-1 text-xs shadow-xl focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent"
         >
           ↓ novas mensagens
         </button>
@@ -427,7 +428,7 @@ export function Timeline({
           className="mx-auto mt-2 flex w-full max-w-[72ch] items-center gap-2 rounded-lg border border-destructive/50 bg-destructive/10 px-3 py-1.5 text-xs text-destructive"
         >
           <span className="flex-1">{sendErr}</span>
-          <button onClick={() => void sendSteer()} className="font-medium underline hover:no-underline">
+          <button onClick={() => void sendSteer()} className="rounded font-medium underline hover:no-underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-destructive">
             tentar de novo
           </button>
         </div>
@@ -450,7 +451,7 @@ export function Timeline({
             void sendSteer()
           }}
           placeholder={live ? 'orienta o agente (steer)…' : 'envie uma mensagem…'}
-          className="max-h-32 flex-1 resize-none rounded-lg border border-border bg-background px-2.5 py-2 text-sm outline-none focus:border-accent"
+          className="max-h-32 flex-1 resize-none rounded-lg border border-border bg-background px-2.5 py-2 text-sm outline-none focus-visible:border-accent focus-visible:ring-2 focus-visible:ring-accent/60"
         />
         <Button variant="default" disabled={sending} onClick={() => void sendSteer()}>
           {sending ? '…' : 'Enviar'}

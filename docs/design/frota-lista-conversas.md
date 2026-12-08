@@ -380,9 +380,17 @@ Toda a thread vive em `components/Timeline.tsx` (o `ExecDetail` só a envolve). 
 ### Fatia 4 — Fundo tileado "torre de controle"
 SVG data-uri (grafo técnico sutil: nós + arestas + um alvo — NÃO corações do WhatsApp) como
 `background-image` do PRÓPRIO elemento rolável (`backgroundRepeat: repeat`): fica parado enquanto as
-mensagens rolam por cima (sensação infinita). Alpha baixo (~0.45 baked na cor `#3a4760`); texto sempre
-sobre bolha opaca, nunca sobre o tile. Tunável na constante `THREAD_TILE`.
+mensagens rolam por cima (sensação infinita). Alpha baixo (stroke `0.14` / fill `0.22` na cor `#3a4760`,
+afinado no 2º parecer de UX — o 0.45 inicial lia como "grade azul"); texto sempre sobre bolha opaca,
+nunca sobre o tile. Tunável na constante `THREAD_TILE`.
 
-### Validação
-Parecer do sub-agente de UX guiou a espec; a tela final volta pra ele validar a conformidade. tsc
-limpo, vitest 90 passed, build ok.
+### Validação (2 passadas do sub-agente de UX)
+A espec guiou a 1ª implementação; a tela final voltou pro sub-agente, que validou contra o código real e
+apontou ajustes — **todos aplicados**: tile mais sutil; **superfícies de texto opacas** (bolha humana/
+alerta, card e header de fase — antes translúcidas, o tile vazava sob o texto); **foco visível** em todo
+controle operável (composer, toggles, "↓ novas", "tentar de novo"; os `<Button>` já têm `ring-ring`);
+**reduced-motion** nos pontos de "digitando"; histerese do auto-scroll `40→80px`; classe morta `md `
+removida. tsc limpo, vitest 90 passed, build ok.
+
+**Dívida registrada (nice-to-have):** hora por mensagem (o `DisplayItem` do feed não carrega timestamp
+barato) e agrupamento visual por autor (space-y variável) — hoje `gap-3` uniforme.
