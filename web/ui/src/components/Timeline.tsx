@@ -28,14 +28,14 @@ const THREAD_TILE = (() => {
   return `url("data:image/svg+xml,${encodeURIComponent(svg)}")`
 })()
 
-// tint sutil do cabeçalho do card de fase pela cor do STATUS (as 5 cores de estado) — dá um respiro
-// de cor sem brigar com o texto (opacidade baixa sobre o card escuro).
-function phaseTint(state: string): string {
-  if (state === 'done') return 'bg-success/15'
-  if (state === 'failed' || state === 'abandoned') return 'bg-destructive/15'
-  if (state === 'running' || state === 'verifying') return 'bg-info/15'
-  if (state === 'waiting') return 'bg-warning/15'
-  return 'bg-surface'
+// UMA cor só no card de fase inteiro (fundo sutil em opacidade baixa pela cor do STATUS) — menos cor,
+// sem o header destacado em outro tom. Classes literais (Tailwind não faz JIT de string dinâmica).
+function phaseCard(state: string): string {
+  if (state === 'done') return 'border-success/20 bg-success/10'
+  if (state === 'failed' || state === 'abandoned') return 'border-destructive/20 bg-destructive/10'
+  if (state === 'running' || state === 'verifying') return 'border-info/20 bg-info/10'
+  if (state === 'waiting') return 'border-warning/20 bg-warning/10'
+  return 'border-border bg-surface'
 }
 
 // rótulo humano da fase (agente do run) p/ o separador da thread contínua da issue (fatia 7)
@@ -325,16 +325,10 @@ export function Timeline({
                 <div
                   key={g.runId}
                   id={`phase-${g.runId}`}
-                  className="scroll-mt-2 rounded-xl border border-border bg-background"
+                  className={'scroll-mt-2 rounded-xl border ' + phaseCard(g.state)}
                 >
-                  <div
-                    className={
-                      // cabeçalho do card tingido pela cor do STATUS (sutil, ~/15) + avatar e #run no
-                      // canto esquerdo. Texto fica legível (tint baixo sobre o card bg-background).
-                      'flex flex-wrap items-center gap-2 rounded-t-xl border-b border-border px-3 py-2 ' +
-                      phaseTint(g.state)
-                    }
-                  >
+                  {/* header NÃO tem cor própria (uma cor só no card inteiro): só divisor + avatar/#run */}
+                  <div className="flex flex-wrap items-center gap-2 border-b border-white/5 px-3 py-2">
                     {/* avatar do Potter tingido pelo status da FASE + #run juntos à ESQUERDA */}
                     <StatusAvatar state={g.state} label={g.state || 'fase'} className="size-5" />
                     <span className="font-mono text-[10px] text-muted">#{g.runId}</span>
