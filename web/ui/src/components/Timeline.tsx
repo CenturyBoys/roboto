@@ -6,22 +6,6 @@ import { collapseEvents, type DisplayItem } from '@/lib/collapse'
 import { useEventStream } from '@/lib/use-event-stream'
 import type { FeedEvent, Interaction, Money, Risk } from '@/types'
 
-// Fundo tileado "torre de controle" (Fatia 4): grafo técnico sutil (nós + arestas + um alvo) que se
-// repete atrás da conversa — sensação de espaço infinito, como o papel do WhatsApp, mas coerente com
-// o produto (NÃO corações). Alpha BAIXO baked na cor (texto sempre sobre bolha OPACA, nunca sobre o
-// tile). Fica no background do PRÓPRIO elemento rolável → parado enquanto as mensagens rolam por cima.
-const THREAD_TILE = (() => {
-  const svg =
-    "<svg xmlns='http://www.w3.org/2000/svg' width='160' height='160' viewBox='0 0 160 160'>" +
-    "<g stroke='#3a4760' stroke-width='1' fill='none' stroke-opacity='0.14'>" +
-    "<path d='M20 34 L70 62 L120 42 M70 62 L92 120 M120 42 L140 104'/>" +
-    "<circle cx='40' cy='128' r='9'/><circle cx='40' cy='128' r='3.5'/></g>" +
-    "<g fill='#3a4760' fill-opacity='0.22'>" +
-    "<circle cx='20' cy='34' r='2.5'/><circle cx='70' cy='62' r='3'/><circle cx='120' cy='42' r='2.5'/>" +
-    "<circle cx='92' cy='120' r='2.5'/><circle cx='140' cy='104' r='2'/></g></svg>"
-  return `url("data:image/svg+xml,${encodeURIComponent(svg)}")`
-})()
-
 // rótulo humano da fase (agente do run) p/ o separador da thread contínua da issue (fatia 7)
 const PHASE_LABEL: Record<string, string> = {
   refine: 'Refino',
@@ -314,9 +298,9 @@ export function Timeline({
           const el = e.currentTarget
           setStuck(el.scrollHeight - el.scrollTop - el.clientHeight < 80)
         }}
-        style={{ backgroundImage: THREAD_TILE, backgroundRepeat: 'repeat' }}
         className={
-          'relative mt-2 flex flex-col overflow-y-auto rounded-lg ' +
+          // fundo LIMPO (sem tile) um tom mais escuro que a bolha (bg-surface) → as bolhas saltam
+          'relative mt-2 flex flex-col overflow-y-auto rounded-lg bg-background ' +
           (fill ? 'min-h-0 flex-1' : 'max-h-[60vh]')
         }
       >

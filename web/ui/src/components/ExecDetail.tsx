@@ -283,7 +283,7 @@ export function ExecDetail({
   )
 
   return (
-    <div className="flex h-[calc(100dvh-8rem)] min-h-[32rem] flex-col gap-2">
+    <div className="flex min-h-0 flex-1 flex-col gap-2">
       {/* header fino de 1 linha: o essencial pra decidir num golpe (o que é, vivo?, perigoso?) */}
       <header className="flex flex-wrap items-center gap-2 border-b border-border pb-2">
         <button
