@@ -15,7 +15,6 @@ import {
   revertExecution,
 } from '@/lib/api'
 import type { ExecutionDetail, FeedEvent, IssueDetail, PrDiff, Risk, Terminal, ToolUsage } from '@/types'
-import { cn } from '@/lib/utils'
 import { Button } from './ui/button'
 import { CardLabel } from './ui/card'
 import { MarkdownView } from './MarkdownView'
@@ -218,19 +217,16 @@ export function ExecDetail({
           </div>
           {issue.body?.trim() && (
             <>
-              <div
-                className={cn(
-                  'markdown-body mt-1.5 text-xs text-muted',
-                  descOpen ? '' : 'line-clamp-3',
-                )}
-              >
+              {/* preview SEMPRE curto (3 linhas): a descrição refinada é grande e não deve inchar a
+                  thread — "ver mais" abre numa TELA própria (overlay), não expande inline. */}
+              <div className="markdown-body mt-1.5 line-clamp-3 text-xs text-muted">
                 <MarkdownView>{issue.body}</MarkdownView>
               </div>
               <button
-                onClick={() => setDescOpen((o) => !o)}
-                className="mt-1 text-[11px] font-medium text-accent hover:underline"
+                onClick={() => setDescOpen(true)}
+                className="mt-1 rounded text-[11px] font-medium text-accent hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent"
               >
-                {descOpen ? 'ver menos' : 'ver mais'}
+                ver descrição completa ↗
               </button>
             </>
           )}
@@ -488,6 +484,41 @@ export function ExecDetail({
             ) : (
               <p className="text-muted">sem PR/diff ainda para esta execução</p>
             )}
+          </div>
+        </div>
+      )}
+
+      {/* descrição completa da issue em TELA PRÓPRIA (overlay): o "ver mais" não incha a thread */}
+      {descOpen && issue && (
+        <div
+          className="fixed inset-0 z-20 flex flex-col bg-background p-4"
+          role="dialog"
+          aria-label={`descrição da issue #${issue.number}`}
+          onClick={() => setDescOpen(false)}
+        >
+          <div
+            className="mx-auto flex min-h-0 w-full max-w-3xl flex-1 flex-col gap-2"
+            onClick={(ev) => ev.stopPropagation()}
+          >
+            <div className="flex shrink-0 items-center gap-2">
+              <h2 className="min-w-0 flex-1 truncate text-sm font-bold">
+                {issue.title || `issue #${issue.number}`}
+              </h2>
+              <a
+                href={`https://github.com/${e.repo}/issues/${issue.number}`}
+                target="_blank"
+                rel="noopener"
+                className="shrink-0 font-mono text-xs text-accent hover:underline"
+              >
+                #{issue.number} ↗
+              </a>
+              <Button variant="ghost" size="sm" onClick={() => setDescOpen(false)}>
+                fechar
+              </Button>
+            </div>
+            <div className="markdown-body min-h-0 flex-1 overflow-auto rounded-lg border border-border bg-surface p-4 text-sm">
+              <MarkdownView>{issue.body || '(sem descrição)'}</MarkdownView>
+            </div>
           </div>
         </div>
       )}
