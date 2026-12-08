@@ -251,8 +251,10 @@ export function AppShell() {
             />
             <main id="main-content" className="flex min-h-0 flex-1 flex-col overflow-y-auto px-4 py-5 pb-20 sm:px-6 lg:pb-5">
               {/* wrapper estica em altura (flex-1) p/ telas "cheias" (ex.: a Thread) preencherem o
-                  main; telas de lista crescem naturalmente e o main rola. */}
-              <div className="mx-auto flex w-full min-h-0 max-w-5xl flex-1 flex-col">
+                  main; telas de lista crescem naturalmente e o main rola. LARGURA TOTAL (torre de
+                  controle): sem cap central — a Thread ocupa a largura do main (as mensagens têm seu
+                  próprio miolo de leitura 72ch por dentro). */}
+              <div className="flex w-full min-h-0 flex-1 flex-col">
                 {/* h1 acessível da página (a11y: toda página precisa de um <h1>); as telas usam h2+ */}
                 <h1 className="sr-only">Cockpit da frota</h1>
                 {engine === '' && (
