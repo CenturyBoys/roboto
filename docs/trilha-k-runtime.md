@@ -120,14 +120,22 @@ O **reaper** (`app/workspace.reconcile_worktrees`) recolhe o worktree de todo ru
 
 | Peça | O que faz | Onde |
 |---|---|---|
-| `list_run_worktrees` | lê `git worktree list --porcelain` → ids dos `run-<id>` existentes | `app/workspace` |
+| `list_run_worktrees` | `git worktree list --porcelain` **∪ varredura de disco** dos dirs `run-<id>` | `app/workspace` |
 | `worktrees_to_reap` | DECISÃO pura: worktree de run terminal/ausente (não em `active`) → recolher | `app/workspace` |
 | `process_worktree_reaper` | `active` = runs não-terminal no DB; recolhe o resto, por repo | `app/loops` |
 | gancho | roda no **boot** (limpa zumbis do rebuild) + **laço periódico** (300s) | `runtime` |
 
 Determinístico e idempotente; `active` = `{queued, running, verifying, waiting}` (o resto —
-`done/failed/abandoned` ou ausente — é órfão). Follow-up: dar worktree isolado ao `correct` (hoje usa
-o clone compartilhado).
+`done/failed/abandoned` ou ausente — é órfão).
+
+**Dois reforços (caso real run-315/pr-580, #567 arenavalendo).** (1) **Reap na hora pelo watchdog:**
+quando o `process_stall_watchdog` mata um run zumbi (processo mudo > timeout), ele **remove o worktree
+imediatamente** — não espera os 300s do reaper, senão o `correct` colide no checkout antes. (2) **Modo
+B (dir desregistrado):** se o git tira o worktree do registro mas o **diretório sobra** (ex.: branch
+deletada no merge), ele fica invisível ao `worktree list` e ainda prende o checkout; agora
+`list_run_worktrees` **varre o disco** (acha o órfão → o reaper recolhe) e `remove_run_worktree`
+**apaga o diretório na marra** (`rmtree`) quando o `git worktree remove` não dá conta. Follow-up:
+dar worktree isolado ao `correct` (hoje usa o clone compartilhado).
 
 ## 4e. Auto-merge resiliente — fecha o laço, nunca encalha mudo (#370)
 

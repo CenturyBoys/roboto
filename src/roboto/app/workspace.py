@@ -15,6 +15,7 @@ from __future__ import annotations
 import asyncio
 import os
 import re
+import shutil
 
 from roboto.orchestrator.model import Error
 from roboto.result import Err, Ok, Result
@@ -125,14 +126,18 @@ async def _git_rc(cwd: str, *args: str) -> tuple[int, str]:
 
 
 async def remove_run_worktree(repo: str, run_id: int, *, workdir_root: str = "/work") -> None:
-    """Remove o worktree do run (best-effort) + prune dos metadados. Chamar no fim do tick p/ não
-    acumular worktrees em disco. Idempotente: worktree inexistente é no-op."""
+    """Remove o worktree do run (best-effort) + prune dos metadados. Chamar no fim do tick E ao
+    reapar um zumbi p/ não acumular worktrees nem prender a branch `roboto/run-<id>`. Idempotente:
+    worktree inexistente é no-op. Se o git já DESREGISTROU o worktree mas o DIRETÓRIO sobrou (vaza
+    invisível ao `worktree list` — ex.: branch deletada no merge), apaga o dir na marra — senão
+    prende o checkout da branch pra sempre e o reaper por-registro nunca o vê."""
     main = f"{workdir_root.rstrip('/')}/{repo}"
     wt = run_worktree_path(repo, run_id, workdir_root)
-    if not await asyncio.to_thread(os.path.isdir, main):
-        return
-    await _git_rc(main, "worktree", "remove", "--force", wt)
-    await _git_rc(main, "worktree", "prune")
+    if await asyncio.to_thread(os.path.isdir, main):
+        await _git_rc(main, "worktree", "remove", "--force", wt)
+        await _git_rc(main, "worktree", "prune")
+    if await asyncio.to_thread(os.path.isdir, wt):  # dir sobreviveu (desregistrado) → apaga
+        await asyncio.to_thread(shutil.rmtree, wt, True)  # ignore_errors=True
 
 
 # --- reaper de worktrees órfãos (anti-contenção, #368) ----------------------------------------
@@ -151,15 +156,27 @@ async def list_run_worktrees(repo: str, *, workdir_root: str = "/work") -> list[
     if not await asyncio.to_thread(_is_cloned, main):
         return []
     rc, out = await _git_rc(main, "worktree", "list", "--porcelain")
-    if rc != 0:
-        return []
     ids: list[int] = []
-    for line in out.splitlines():
-        if line.startswith("worktree "):
-            m = _WT_RUN.search(line[len("worktree "):].strip())
-            if m:
+    if rc == 0:
+        for line in out.splitlines():
+            if line.startswith("worktree "):
+                m = _WT_RUN.search(line[len("worktree "):].strip())
+                if m:
+                    ids.append(int(m.group(1)))
+    # UNE os diretórios run-* FISICAMENTE presentes: um worktree desregistrado do git (branch
+    # deletada no merge) some do `worktree list` mas o dir fica — invisível ao reaper e prende o
+    # checkout. Varrer o disco garante que o reaper recolha esses órfãos também (modo B).
+    base = f"{workdir_root.rstrip('/')}/.worktrees/{repo}"
+    try:
+        for name in await asyncio.to_thread(os.listdir, base):
+            m = re.fullmatch(r"run-(\d+)", name)
+            if m is None:
+                continue
+            if await asyncio.to_thread(os.path.isdir, os.path.join(base, name)):
                 ids.append(int(m.group(1)))
-    return ids
+    except OSError:
+        pass  # base ausente / ilegível → só as registradas
+    return sorted(set(ids))
 
 
 def worktrees_to_reap(existing: list[int], active: set[int]) -> list[int]:
