@@ -19,15 +19,16 @@ function statusColor(state: string, live: boolean): string {
   return 'text-muted'
 }
 
-// token "dado" com o raio ⚡ VAZADO (fill-rule evenodd: o retângulo arredondado é a massa, o raio é o
-// buraco por onde aparece o fundo). Tudo em currentColor → o pai decide a cor (o status).
+// token "dado" (quadrado arredondado) com o raio ⚡ VAZADO (fill-rule evenodd: o quadrado é a massa, o
+// raio é o buraco por onde aparece o fundo). viewBox 24 + raio bem-proporcionado (estilo do ícone de
+// zap) → lê limpo a 20–24px. Tudo em currentColor: o pai decide a cor (o status).
 function PotterGlyph() {
   return (
-    <svg viewBox="0 0 16 16" fill="currentColor" className="size-full" aria-hidden>
+    <svg viewBox="0 0 24 24" fill="currentColor" className="size-full" aria-hidden>
       <path
         fillRule="evenodd"
         clipRule="evenodd"
-        d="M3 1h10a2 2 0 0 1 2 2v10a2 2 0 0 1-2 2H3a2 2 0 0 1-2-2V3a2 2 0 0 1 2-2Zm6.1 2.2L4.9 9h2.5l-.7 3.9L11.2 7H8.6l.5-3.8Z"
+        d="M5 2h14a3 3 0 0 1 3 3v14a3 3 0 0 1-3 3H5a3 3 0 0 1-3-3V5a3 3 0 0 1 3-3Zm8.4 3.1a.5.5 0 0 0-.9-.3L7.2 11.5a.6.6 0 0 0 .47.98h3.11l-.78 5.42a.5.5 0 0 0 .9.36l5.3-6.74a.6.6 0 0 0-.47-.97h-3.14l.8-5.45Z"
       />
     </svg>
   )
