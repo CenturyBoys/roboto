@@ -54,6 +54,11 @@ RUN if [ "$WITH_ENGINE" = "1" ]; then \
 # /work: onde o motor clona os repos-alvo e edita (dono roboto — o daemon roda como roboto e precisa
 # gravar aqui; o clone em si é feito no boot, ver app/workspace.py). Layer barato e cacheável.
 RUN mkdir -p /work && chown roboto:roboto /work
+# ~/.claude/projects: onde o Claude Code grava as CONVERSAS (os .jsonl que o `resume` da sessão
+# interativa precisa). Criamos DONO roboto no build p/ o volume nomeado herdar o dono (igual /work) —
+# sem isto o volume nasce root e o motor (roboto) não grava. Persistir isto faz o contexto da sessão
+# (conversar direto com quem trabalha) SOBREVIVER a rebuild; sem o volume, todo rebuild zerava.
+RUN mkdir -p /home/roboto/.claude/projects && chown -R roboto:roboto /home/roboto/.claude
 
 COPY --chown=roboto:roboto pyproject.toml ./
 COPY --chown=roboto:roboto src ./src

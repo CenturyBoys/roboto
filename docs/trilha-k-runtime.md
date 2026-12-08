@@ -85,6 +85,18 @@ watchdog (15 min). Falha de base. A correção é em camadas (falhar ALTO, nunca
    ANTES de ir a `FAILED`; e um **heartbeat** ("motor iniciado") marca o começo. Nenhum run some em
    silêncio. Timeout de inatividade segue **folgado** (não corta refine legítimo — ver #363).
 
+## 4f. Contexto da sessão interativa sobrevive a rebuild (volume `engine_conv`)
+
+Conversar na thread com um run **ressuscita a sessão do motor** (`steer_message` → `start_session`),
+retomando a **conversa nativa do Claude Code** (`resume=native_session_id`) — o motor volta COM o
+contexto já lido, responde direto (não revarre o repo). Mas essa conversa vive em **arquivo no disco**
+(`~/.claude/projects/**/*.jsonl` do usuário `roboto`), que **todo rebuild do container apagava** → o id
+de resume ficava órfão e caía numa sessão NOVA relendo tudo. O **transcript** (o que a thread mostra)
+vive no banco (`session_event`) e já persistia; o que faltava era a **memória viva** da conversa do
+motor. Fix: volume nomeado **`engine_conv`** montado em `/home/roboto/.claude/projects` (o Dockerfile
+cria o dir **dono roboto** no build p/ o volume herdar o dono, igual `/work`). Agora o contexto
+sobrevive a restart/rebuild. (Portabilidade de backup — guardar a conversa no DB — fica como follow-up.)
+
 ## 4d. Reaper de worktree órfão (#368)
 
 Cada run roda num **worktree git isolado** (`/work/.worktrees/{repo}/run-{id}`, branch

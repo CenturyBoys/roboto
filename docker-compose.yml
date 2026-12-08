@@ -49,6 +49,11 @@ services:
       # SEM isto, recriar o container (todo rebuild) APAGAVA trabalho em andamento — branch local não
       # pushada some, run vira zumbi. Com o volume, trabalho sobrevive a restart/rebuild.
       - work:/work
+      # conversas do motor (Claude Code) p/ o `resume` da sessão interativa SOBREVIVER a rebuild: sem
+      # isto, recriar o container zerava o contexto e "conversar direto com quem trabalha" perdia a
+      # memória viva (o id de resume ficava órfão → sessão nova relendo tudo). O transcript no banco
+      # persiste; isto preserva a conversa nativa do motor.
+      - engine_conv:/home/roboto/.claude/projects
       # socket do docker do HOST: o service_provision sobe os serviços efêmeros do CI do alvo
       # (postgres/redis) como containers IRMÃOS → o CI local roda COMPLETO (o teste de integração
       # tem banco). Sem isto, os testes com `services:` falhavam por falta de DB (bug do #289/test).
@@ -79,3 +84,4 @@ services:
 volumes:
   pgdata:
   work:   # /work persistente (clone + worktrees) — sobrevive a restart/rebuild (ver app.volumes)
+  engine_conv:   # conversas do Claude Code (~/.claude/projects) — resume da sessão sobrevive a rebuild
