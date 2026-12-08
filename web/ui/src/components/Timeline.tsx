@@ -28,15 +28,17 @@ const THREAD_TILE = (() => {
   return `url("data:image/svg+xml,${encodeURIComponent(svg)}")`
 })()
 
-// UMA cor só no card de fase inteiro (fundo sutil em opacidade baixa pela cor do STATUS) — menos cor,
-// sem o header destacado em outro tom. Classes literais (Tailwind não faz JIT de string dinâmica).
-function phaseCard(state: string): string {
-  if (state === 'done') return 'border-success/20 bg-success/10'
-  if (state === 'failed' || state === 'abandoned') return 'border-destructive/20 bg-destructive/10'
-  if (state === 'running' || state === 'verifying') return 'border-info/20 bg-info/10'
-  if (state === 'waiting') return 'border-warning/20 bg-warning/10'
-  return 'border-border bg-surface'
-}
+// PALETA variada p/ os cards de fase: cada card ganha uma cor (ciclando por índice) p/ ficarem VIVOS
+// e distintos entre si — sutil (transparente), nunca gritante. O STATUS continua no avatar; aqui a
+// cor é só identidade visual da fase. Valores arbitrários (hex + opacidade) → Tailwind JIT aceita.
+const CARD_TINTS = [
+  'border-[#6366f1]/25 bg-[#6366f1]/[0.06]', // indigo
+  'border-[#a855f7]/25 bg-[#a855f7]/[0.06]', // roxo
+  'border-[#ec4899]/25 bg-[#ec4899]/[0.06]', // rosa
+  'border-[#f59e0b]/25 bg-[#f59e0b]/[0.06]', // laranja
+  'border-[#14b8a6]/25 bg-[#14b8a6]/[0.06]', // teal
+  'border-[#38bdf8]/25 bg-[#38bdf8]/[0.06]', // azul-céu
+]
 
 // rótulo humano da fase (agente do run) p/ o separador da thread contínua da issue (fatia 7)
 const PHASE_LABEL: Record<string, string> = {
@@ -318,14 +320,14 @@ export function Timeline({
         {issueMode
           ? // thread CONTÍNUA da issue: cada fase (exec) é um CARD próprio, com cabeçalho estilo
             // chip (status + título) + seu toggle resumido↔detalhado. Divisor visual claro entre fases.
-            phaseGroups.map((g) => {
+            phaseGroups.map((g, gi) => {
               const cardDetailed = detailedBy[g.runId] ?? false
               const cardItems = collapseEvents(g.evs, !cardDetailed)
               return (
                 <div
                   key={g.runId}
                   id={`phase-${g.runId}`}
-                  className={'scroll-mt-2 rounded-xl border ' + phaseCard(g.state)}
+                  className={'scroll-mt-2 rounded-xl border ' + CARD_TINTS[gi % CARD_TINTS.length]}
                 >
                   {/* header NÃO tem cor própria (uma cor só no card inteiro): só divisor + avatar/#run */}
                   <div className="flex flex-wrap items-center gap-2 border-b border-white/5 px-3 py-2">
