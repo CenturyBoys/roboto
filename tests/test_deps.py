@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from roboto.app.deps import blocked_by
+from roboto.app.deps import blocked_by, preserve_links
 
 
 def test_detects_blocking_phrases() -> None:
@@ -41,3 +41,22 @@ def test_nao_inventa_dep_de_prosa() -> None:
     assert blocked_by("depende de fazer isso antes de mexer no #9") == []
     # "independe de" (oposto) não pode casar o "depende de" interno
     assert blocked_by("Este trabalho independe de #9") == []
+
+
+def test_preserve_links_reinjeta_vinculos_que_o_refino_soltou() -> None:
+    # bug real (#567/#568 × #77): o refino reescreve o corpo e SOLTA "Parte do épico #N"/"Depende de
+    # #N" → a filha desliga do pai. O guard reinjeta o que sumiu, idempotente.
+    original = "## Contexto\nx\n\nParte do épico #77.\nDepende de #567."
+    refinado = "## Contexto\nnovo corpo\n## Critérios\n- [ ] faz X"  # perdeu os vínculos
+    out = preserve_links(original, refinado)
+    assert "Parte do épico #77" in out and "Depende de #567" in out
+    assert out.startswith(refinado.rstrip())  # preserva o corpo refinado, só acrescenta no fim
+
+
+def test_preserve_links_nao_duplica_quando_ja_tem() -> None:
+    # idempotente: se o refinado JÁ mantém os vínculos, não acrescenta nada (não duplica).
+    original = "Parte do épico #77.\nDepende de #567."
+    refinado = "corpo\n\nParte do épico #77.\nDepende de #567."
+    assert preserve_links(original, refinado) == refinado
+    # e sem vínculo no original → não inventa
+    assert preserve_links("corpo sem vínculo", "refinado") == "refinado"
