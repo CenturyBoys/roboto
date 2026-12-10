@@ -776,6 +776,24 @@ def console_routes(
             }
         )
 
+    async def issue_titles(request: Request) -> JSONResponse:
+        # Títulos por número (p/ a Frota): o /issues/tree só traz issues ABERTAS, então a conversa
+        # de um run de issue FECHADA mostrava "#N" cru. Best-effort via get_issue (serve fechadas).
+        # Cap de 40/chamada (cada nº é 1 round-trip ao GitHub); a UI cacheia e só pede os faltantes.
+        if _unauthorized(request):
+            return JSONResponse({"error": "unauthorized"}, status_code=401)
+        repo = request.query_params.get("repo") or default_repo
+        nums = [
+            int(p) for p in request.query_params.get("nums", "").split(",") if p.strip().isdigit()
+        ][:40]
+        titles: dict[int, str] = {}
+        if issues is not None and repo:
+            for n in nums:
+                got = await issues.get_issue(repo, n)
+                if isinstance(got, Ok):
+                    titles[n] = got.value[0]
+        return JSONResponse({"titles": titles})
+
     async def issues_tree(request: Request) -> JSONResponse:
         # Mapa de issues (árvore/DAG): cruza as NOSSAS deps (corpo: "Parte do épico #N" / "Depende
         # de #N") com as NATIVAS do GitHub (sub-issues/tracked/xref via GraphQL). Determinístico;
@@ -1584,6 +1602,7 @@ def console_routes(
         Route("/executions/{run_id:int}/end", end_session, methods=["POST"]),
         Route("/issues", list_issues),
         Route("/issues/tree", issues_tree),
+        Route("/issues/titles", issue_titles),
         Route("/issues/{number:int}", issue_detail),
         Route("/issues/{number:int}/events", issue_events),
         Route("/issues/{number:int}/refine", issue_refine, methods=["POST"]),

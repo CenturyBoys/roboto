@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useState } from 'react'
-import { getCosts, getIssueTree, listExecutions, listInteractions } from '@/lib/api'
+import { getCosts, getIssueTitles, getIssueTree, listExecutions, listInteractions } from '@/lib/api'
 import type { Execution, IssueGraph } from '@/types'
 import { groupConversations, type Conversation } from '@/lib/fleet'
 
@@ -75,10 +75,35 @@ function persist(convs: Conversation[]): void {
   }
 }
 
+// issueIds cujo título já tentamos buscar nesta sessão (acharam ou não) — não re-busca em loop.
+const _titleTried = new Set<string>()
+
+// grava no cache (localStorage) os títulos buscados das issues FECHADAS (fora do tree).
+function addTitles(fetched: Record<string, string>): boolean {
+  const cache = loadTitles()
+  let changed = false
+  for (const [id, t] of Object.entries(fetched)) {
+    const clean = (t ?? '').replace(/^\[needs-human\]\s*/, '').trim()
+    if (clean && cache[id] !== clean) {
+      cache[id] = clean
+      changed = true
+    }
+  }
+  if (changed) {
+    try {
+      localStorage.setItem(LS_TITLES, JSON.stringify(cache))
+    } catch {
+      /* quota/indisponível: o cache de módulo ainda serve a sessão */
+    }
+  }
+  return changed
+}
+
 // só p/ testes: zera o cache de módulo entre casos (o singleton sobreviveria e vazaria o snapshot).
 export function _resetConversationsCache(): void {
   _memCache = null
   _titleCache = null
+  _titleTried.clear()
 }
 
 export function useConversations(auto: boolean): {
@@ -108,6 +133,21 @@ export function useConversations(auto: boolean): {
       setConvs(next)
       persist(next) // atualiza o snapshot p/ o próximo mount/reload pintar na hora
       setError(null)
+
+      // títulos de issues FECHADAS (fora do tree): busca os que faltam (1x por id/sessão) e re-agrupa.
+      const missing = [
+        ...new Set(next.filter((c) => !titles.has(c.issueId)).map((c) => c.issueId)),
+      ].filter((id) => /^\d+$/.test(id) && !_titleTried.has(id))
+      if (missing.length) {
+        missing.forEach((id) => _titleTried.add(id))
+        const fetched = await getIssueTitles(missing.slice(0, 40).map(Number)).catch(() => null)
+        if (fetched && addTitles(fetched.titles)) {
+          const titles2 = new Map(Object.entries(loadTitles()))
+          const next2 = groupConversations(ex.executions as Execution[], tree, costByRun, pending, titles2)
+          setConvs(next2)
+          persist(next2)
+        }
+      }
     } catch {
       setError('Não consegui carregar a frota. Verifique o token do console.')
     }

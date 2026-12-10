@@ -76,6 +76,10 @@ export const listIssues = () => api<IssueList>('/issues')
 export const getIssue = (n: number) => api<IssueDetail>(`/issues/${n}`)
 // Mapa de issues (árvore/DAG): grafo que cruza as NOSSAS deps com as NATIVAS do GitHub.
 export const getIssueTree = () => api<IssueGraph>('/issues/tree')
+// Títulos por número (p/ a Frota): o tree só traz issues ABERTAS; isto resolve o título das FECHADAS
+// (run de issue já encerrada) que senão viravam "#N" cru. Best-effort, cap de 40 por chamada.
+export const getIssueTitles = (nums: number[]) =>
+  api<{ titles: Record<string, string> }>(`/issues/titles?nums=${nums.join(',')}`)
 // Thread-por-issue (fatia 7): feed CONTÍNUO de todos os runs de uma issue (refino→impl→review),
 // em ordem; cada evento traz execution_id (fronteira de fase) + phases (run_id → agente).
 export type IssuePhase = { agent: string; state: string; tokens: number; cost_usd: number }

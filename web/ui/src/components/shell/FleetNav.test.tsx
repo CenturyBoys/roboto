@@ -30,6 +30,7 @@ function setup(over: Partial<Parameters<typeof FleetNav>[0]> = {}) {
     onOpenOverview: vi.fn(),
     onOpenConversation: vi.fn(),
     onOpenEpic: vi.fn(),
+    onOpenIssue: vi.fn(),
     ...over,
   }
   render(<FleetNav {...props} />)

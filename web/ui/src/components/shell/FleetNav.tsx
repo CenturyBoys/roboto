@@ -24,6 +24,7 @@ export function FleetNav({
   onOpenOverview,
   onOpenConversation,
   onOpenEpic,
+  onOpenIssue,
 }: {
   execsActive: boolean // view === 'execs' (a Frota é a view ativa)
   selectedRun: number | null // run aberto na thread (null = painel "Visão geral")
@@ -31,6 +32,7 @@ export function FleetNav({
   onOpenOverview: () => void
   onOpenConversation: (runId: number) => void
   onOpenEpic: (n: number) => void
+  onOpenIssue: (n: number) => void // filha de épico sem run → abre o refino da issue
 }) {
   const [open, setOpen] = useState<boolean>(() => localStorage.getItem('frota.open') !== '0')
   const [q, setQ] = useState('')
@@ -52,7 +54,11 @@ export function FleetNav({
   const needAttention = filtered.filter((c) => c.needsYou || c.live)
   const rest = filtered.filter((c) => !c.needsYou && !c.live)
   const openConv = (c: Conversation) =>
-    c.isEpic && c.latestRunId === 0 ? onOpenEpic(Number(c.issueId)) : onOpenConversation(c.latestRunId)
+    c.latestRunId > 0
+      ? onOpenConversation(c.latestRunId) // tem run → abre a thread
+      : c.isEpic
+        ? onOpenEpic(Number(c.issueId)) // épico sem run → épico-thread
+        : onOpenIssue(Number(c.issueId)) // filha sem run → refino da issue
   const isActive = (c: Conversation) => execsActive && selectedRun === c.latestRunId
   // agrupa sob o épico (Fatia 2): cada épico vira uma caixa colapsável com as filhas indentadas; o
   // que não pertence a nenhum épico vai em "Avulsas". Buscando (q) OU sem épico nenhum → lista PLANA.
@@ -331,7 +337,12 @@ function ConvItem({ c, active, onOpen }: { c: Conversation; active: boolean; onO
         <span className="min-w-0 flex-1">
           <span className="block truncate text-[13px] leading-tight">{c.title || `issue #${c.issueId}`}</span>
           <span className="block truncate text-[11px] leading-tight text-muted">
-            #{c.issueId} · {c.isEpic ? 'épico' : `${phase} · ${stateWord(c.phaseState)}`}
+            #{c.issueId} ·{' '}
+            {c.isEpic
+              ? 'épico'
+              : c.latestRunId === 0
+                ? 'sem atividade ainda'
+                : `${phase} · ${stateWord(c.phaseState)}`}
           </span>
         </span>
         {/* indicador compacto de atenção: texto no aria-label (não só cor) */}

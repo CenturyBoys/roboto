@@ -151,6 +151,13 @@ export function AppShell() {
     setView('epic')
     setDrawerOpen(false)
   }
+  // filha de épico ainda SEM run (sem thread): clicar abre o refino da issue p/ você despachar.
+  const openIssue = (n: number) => {
+    setSelected(null)
+    setSelectedIssue(n)
+    setView('issues')
+    setDrawerOpen(false)
+  }
 
   const sidebar = (closeOnNav: boolean) => (
     <Sidebar
@@ -174,6 +181,7 @@ export function AppShell() {
       onOpenOverview={openOverview}
       onOpenConversation={openConversation}
       onOpenEpic={openEpic}
+      onOpenIssue={openIssue}
       onSaveToken={onSaveToken}
       onInstall={install}
     />

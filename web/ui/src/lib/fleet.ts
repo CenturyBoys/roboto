@@ -105,6 +105,32 @@ export function groupConversations(
     })
   }
 
+  // filhas de épico ABERTAS no tree mas ainda SEM run → entram como conversa "sem atividade", p/
+  // aparecerem aninhadas sob o épico (senão o contador diz "0/4" e só a filha com run aparece).
+  // Clicar abre o refino da issue (latestRunId=0 + !isEpic → onOpenIssue no rail).
+  for (const [childId, epicNum] of epicOf) {
+    if (byIssue.has(childId)) continue // já tem run → já virou conversa acima
+    const node = nodes.get(childId)
+    if (!node || node.is_epic) continue // fora do tree (fechada) ou é épico → pula
+    if (!nodes.get(String(epicNum))?.is_epic) continue // pai não é épico conhecido
+    convs.push({
+      issueId: childId,
+      title: resolveTitle(childId, node.title, titleCache),
+      isEpic: false,
+      epicNumber: epicNum,
+      latestRunId: 0, // sem run → clicar abre o refino da issue
+      phaseAgent: '',
+      phaseState: '',
+      attempts: 0,
+      phaseCount: 0,
+      tokens: 0,
+      costUsd: 0,
+      live: false,
+      needsYou: false,
+      updatedAt: '',
+    })
+  }
+
   // épicos do tree COM filhos mas SEM run próprio ainda entram como conversa (card de épico)
   for (const [epicId, kids] of kidsOf) {
     if (byIssue.has(epicId)) continue

@@ -159,6 +159,7 @@ export function Sidebar({
   onOpenOverview,
   onOpenConversation,
   onOpenEpic,
+  onOpenIssue,
   onSaveToken,
   onInstall,
   className,
@@ -180,6 +181,7 @@ export function Sidebar({
   onOpenOverview: () => void
   onOpenConversation: (runId: number) => void
   onOpenEpic: (n: number) => void
+  onOpenIssue: (n: number) => void
   onSaveToken: (t: string) => void
   onInstall: () => void
   className?: string
@@ -190,7 +192,7 @@ export function Sidebar({
   const [saved, setSaved] = useState(false)
 
   return (
-    <aside className={cn('flex h-full w-[260px] shrink-0 flex-col bg-surface', className)}>
+    <aside className={cn('flex h-full w-[310px] shrink-0 flex-col bg-surface', className)}>
       {/* marca */}
       <div className="flex h-14 items-center gap-2 px-4">
         <span className="text-2xl" style={{ filter: 'drop-shadow(0 0 6px rgba(255,210,30,.5))' }}>
@@ -235,6 +237,7 @@ export function Sidebar({
           onOpenOverview={onOpenOverview}
           onOpenConversation={onOpenConversation}
           onOpenEpic={onOpenEpic}
+          onOpenIssue={onOpenIssue}
         />
         {NAV.map((def) => (
           <NavItem
