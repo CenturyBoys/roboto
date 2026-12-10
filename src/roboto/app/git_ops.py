@@ -73,6 +73,13 @@ class SubprocessGit:
         novo (em `develop`) + force-push SOBRESCREVERIA o PR. CHECKED: falha aqui é perigosa
         (force-push no alvo errado), então levanta em vez de seguir no estado errado."""
         await self._git_checked("fetch", "origin", name)
+        # /work é COMPARTILHADO entre runs: o anterior pode ter deixado untracked (ex.: o
+        # `.claude/settings.json` que o motor/CLI cria) ou tracked local que BLOQUEIAM o checkout
+        # ("would be overwritten by checkout… Aborting") — causa real do conflict/correct travado.
+        # Limpa só a ÁRVORE LOCAL (não a branch remota do PR) antes de trocar. Best-effort: a
+        # limpeza não pode mascarar a falha do checkout em si (esse segue checked).
+        await self._git("reset", "--hard", "HEAD")  # descarta tracked local do run anterior
+        await self._git("clean", "-fd")  # remove untracked (o lixo que bloqueia o checkout)
         await self._git_checked("checkout", "-B", name, f"origin/{name}")
 
     async def merge_base_into_head(self, base: str) -> list[str]:
