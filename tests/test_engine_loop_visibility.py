@@ -123,6 +123,45 @@ async def test_excecao_inesperada_no_motor_nao_deixa_mudo() -> None:
     assert (await store.get_run(rid)).state is RunState.FAILED
 
 
+async def test_start_pendurado_vira_failed_sem_travar() -> None:
+    # bug do conflict órfão: engine.start() PENDURA (spawn/handshake travado) ANTES do 1º evento →
+    # o guarded_events (que cobre só eventos) nunca pega. O watchdog de START tem que falhar o run
+    # (em vez de pendurar e congelar o laço). idle NÃO basta: tem que ser o start-timeout.
+    import asyncio
+
+    class _HangStart:
+        _engine = Engine.CLAUDE_CODE
+
+        @property
+        def engine(self) -> Engine:
+            return self._engine
+
+        async def start(self, spec: RunSpec) -> Result[str, Error]:
+            await asyncio.Event().wait()  # pendura no spawn pra sempre
+            return Ok("sess")  # inalcançável
+
+        async def events(self) -> AsyncIterator[EngineEvent]:
+            yield EngineEvent(EngineEventKind.MESSAGE)  # nunca chega aqui
+
+    store = InMemoryStore()
+    rid = await _mk_run(store)
+    run = await store.get_run(rid)
+    assert run is not None
+    old = os.environ.get("ROBOTO_ENGINE_START_TIMEOUT")
+    os.environ["ROBOTO_ENGINE_START_TIMEOUT"] = "0.05"
+    try:
+        res = await drive_turn(_HangStart(), store, run=run, chat_id="1", now=_T)
+    finally:
+        if old is None:
+            del os.environ["ROBOTO_ENGINE_START_TIMEOUT"]
+        else:
+            os.environ["ROBOTO_ENGINE_START_TIMEOUT"] = old
+    assert isinstance(res, Err)
+    txts = await _texts(store, rid)
+    assert any("não iniciou no tempo" in t for t in txts)  # travou no start, mas DISSE + destravou
+    assert (await store.get_run(rid)).state is RunState.FAILED
+
+
 async def test_start_falhou_grava_motivo() -> None:
     class _NoStart:
         _engine = Engine.CLAUDE_CODE

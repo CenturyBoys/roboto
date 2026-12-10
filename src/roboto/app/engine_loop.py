@@ -28,6 +28,12 @@ from roboto.result import Err, Ok, Result
 # visto no PoC (o motor morria no "let's commit" e o `async for` pendurava pra sempre).
 ENGINE_IDLE_TIMEOUT = float(os.environ.get("ROBOTO_ENGINE_IDLE_TIMEOUT", "300"))
 
+# watchdog de START (bug do conflict órfão): segundos p/ o motor INICIAR (spawn/handshake) antes do
+# 1º evento. `guarded_events` só cobre a fase de EVENTOS; se `engine.start()` pendura (stall do
+# provedor/ccr no spawn), o turno travava ANTES do heartbeat e pendurava o laço inteiro (run órfão
+# em RUNNING, nenhum outro processado). Com o timeout, o start pendurado vira FAILED → retry.
+ENGINE_START_TIMEOUT = float(os.environ.get("ROBOTO_ENGINE_START_TIMEOUT", "180"))
+
 _COST_PER_MTOK = 0.4  # custo aprox. Qwen/OpenRouter ($/milhão de tokens) — medir/afinar (L)
 
 
@@ -37,6 +43,13 @@ def _default_idle_timeout() -> float:
     pesado) com fallback na constante do módulo (monkeypatchada em teste)."""
     raw = os.environ.get("ROBOTO_ENGINE_IDLE_TIMEOUT")
     return float(raw) if raw else ENGINE_IDLE_TIMEOUT
+
+
+def _default_start_timeout() -> float:
+    """Timeout de START efetivo (call-time, monkeypatchável): ROBOTO_ENGINE_START_TIMEOUT com
+    fallback na constante. Teto p/ o motor iniciar — spawn pendurado além disso vira FAILED."""
+    raw = os.environ.get("ROBOTO_ENGINE_START_TIMEOUT")
+    return float(raw) if raw else ENGINE_START_TIMEOUT
 
 
 async def guarded_events(
@@ -106,7 +119,15 @@ async def drive_turn(
         prompt=prompt or f"Trabalhe a issue {run.issue_id} do repo {run.repo}.",
         resume_session_id=None,
     )
-    started = await engine.start(spec)
+    # watchdog de START: o spawn/handshake do motor pode pendurar (stall do provedor/ccr) ANTES do
+    # 1º evento — fora do alcance do `guarded_events`. Sem timeout aqui, o turno pendurava e travava
+    # o laço (run órfão em RUNNING). Estourou → FAILED + Err (destrava + retry).
+    try:
+        started = await asyncio.wait_for(engine.start(spec), _default_start_timeout())
+    except TimeoutError:
+        reason = "motor não iniciou no tempo (spawn/handshake pendurado — stall do provedor/ccr?)"
+        await _fail_logged(store, run, now, reason)
+        return Err(Error("engine", reason))
     if isinstance(started, Err):
         await _fail_logged(store, run, now, f"motor não iniciou: {started.error.message}")
         return Err(started.error)
