@@ -48,6 +48,7 @@ function renderSidebar(over: Partial<Parameters<typeof Sidebar>[0]> = {}) {
     onOpenOverview: vi.fn(),
     onOpenConversation: vi.fn(),
     onOpenEpic: vi.fn(),
+    onOpenIssue: vi.fn(),
     onSaveToken: vi.fn(),
     onInstall: vi.fn(),
     ...over,
