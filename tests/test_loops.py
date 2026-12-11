@@ -24,18 +24,36 @@ async def _running_run(store: InMemoryStore, when: datetime, issue: str = "7") -
     return run.id
 
 
-async def test_watchdog_mata_run_zumbi_e_grava_motivo() -> None:
+async def test_watchdog_re_enfileira_zumbi_na_primeira_vez() -> None:
+    # SELF-HEAL: 1º zombie (attempt=0) → re-enfileira (QUEUED, attempt=1), NÃO dead-letter — crash
+    # transitório do motor se auto-cura sem humano.
     store = InMemoryStore()
-    rid = await _running_run(store, _T0)  # RUNNING, "última atividade" = _T0
+    rid = await _running_run(store, _T0)  # RUNNING attempt=0, "última atividade" = _T0
     agora = _T0 + timedelta(seconds=1200)  # 20min de silêncio > limite 900s
     mortos = await process_stall_watchdog(
         store, tenant="acme", now=agora, zombie_timeout_s=900.0, is_live=lambda _rid: False,
     )
     assert mortos == [rid]
     run = next(r for r in await store.list_runs("acme", 10) if r.id == rid)
-    assert run.state is RunState.FAILED  # reclamado
+    assert run.state is RunState.QUEUED and run.attempt == 1  # re-enfileirado (self-heal)
     evs = await store.session_events(rid, 0, 50)
     assert any("watchdog" in e.text for e in evs)  # motivo GRAVADO (observável)
+    assert any("re-enfileirando" in e.text for e in evs)
+
+
+async def test_watchdog_dead_letter_se_morre_de_novo() -> None:
+    # morreu DE NOVO (attempt >= max_retries) → dead-letter (FAILED), não loopa.
+    store = InMemoryStore()
+    rid = await _running_run(store, _T0)
+    await store.set_state(rid, RunState.RUNNING, _T0, attempt=1)  # já re-tentou 1x
+    agora = _T0 + timedelta(seconds=1200)
+    mortos = await process_stall_watchdog(
+        store, tenant="acme", now=agora, zombie_timeout_s=900.0,
+        is_live=lambda _rid: False, max_retries=1,
+    )
+    assert mortos == [rid]
+    run = next(r for r in await store.list_runs("acme", 10) if r.id == rid)
+    assert run.state is RunState.FAILED  # dead-letter após o retry (não loopa)
 
 
 async def test_watchdog_poupa_run_vivo_e_sessao_viva() -> None:

@@ -401,14 +401,20 @@ async def process_driver_tick(
 async def process_stall_watchdog(
     store: Store, *, tenant: str, now: datetime, zombie_timeout_s: float,
     is_live: Callable[[int], bool], verbose: bool = False, workdir_root: str = "/work",
+    max_retries: int = 1,
 ) -> list[int]:
     """Watchdog de RUN ZUMBI (fora do motor). O idle-timeout do motor vive DENTRO do processo; se
-    ele morre calado (crash, OOM, saída sem atualizar estado), ninguém marca o run → fica RUNNING
-    pra sempre. Aqui, do lado do daemon: run RUNNING mudo há > zombie_timeout (e SEM sessão viva no
-    hub, que tem ciclo próprio) = processo morto → dead_letter (marca FAILED + GRAVA o motivo, que
-    vira observável). Devolve os ids reclamados. O silêncio é o heartbeat: motor vivo emite evento,
-    ou o próprio idle-timeout dele mata antes — silêncio longo só acontece com processo morto."""
+    ele morre calado (crash, OOM, saída sem FINISHED — ex.: motor abriu o PR mas não sinalizou),
+    ninguém marca o run → fica RUNNING pra sempre. Aqui, do lado do daemon: run RUNNING mudo há >
+    zombie_timeout (e SEM sessão viva no hub) = processo morto.
+
+    SELF-HEAL (crash costuma ser transitório): re-enfileira o run 1x (`attempt++`) antes de desistir
+    — recupera sozinho sem humano. Morreu DE NOVO (attempt >= max_retries) → dead_letter (FAILED +
+    motivo observável), aí é humano. Sempre libera a branch na hora (o worktree vazaria senão).
+    Devolve os ids RECLAMADOS (re-enfileirados + dead-letter)."""
     log = logging.getLogger(__name__)
+    from roboto.app.workspace import remove_run_worktree
+
     mortos: list[int] = []
     for r in await store.list_runs(tenant, 200):
         if r.state is not RunState.RUNNING or is_live(r.id):
@@ -420,18 +426,29 @@ async def process_stall_watchdog(
                 f"watchdog: run RUNNING sem evento há {int(silencio)}s "
                 f"(> {int(zombie_timeout_s)}s) — processo do motor morto/sumido"
             )
-            await store.dead_letter_run(r.id, motivo, now)
             await store.append_session_event(r.tenant, r.id, "message", now, text="⚠️ " + motivo)
             # libera a branch NA HORA: o run morreu fora do `finally` do tick (que removeria o
-            # worktree), então o worktree isolado vaza e o `correct` colide no checkout de
-            # `roboto/run-<id>` (foi o run 316/pr 580). Não espera os 300s do reaper. Best-effort.
-            from roboto.app.workspace import remove_run_worktree
-
+            # worktree), senão o worktree isolado vaza e o `correct` colide no checkout (run 316).
             await remove_run_worktree(r.repo, r.id, workdir_root=workdir_root)
-            log.warning(
-                "watchdog: run %s (issue %s) zumbi → FAILED [%ds mudo]",
-                r.id, r.issue_id, int(silencio),
-            )
+            if r.attempt < max_retries:
+                # SELF-HEAL: re-enfileira (attempt++) — crash transitório se auto-cura sem humano.
+                await store.set_state(r.id, RunState.QUEUED, now, attempt=r.attempt + 1)
+                await store.append_session_event(
+                    r.tenant, r.id, "message", now,
+                    text=f"🔄 watchdog: re-enfileirando (tentativa {r.attempt + 1}) — "
+                    "crash transitório do motor?",
+                )
+                log.warning(
+                    "watchdog: run %s (issue %s) zumbi → RETRY %d [%ds mudo]",
+                    r.id, r.issue_id, r.attempt + 1, int(silencio),
+                )
+            else:
+                # já re-tentou e morreu de novo → dead-letter (não loopa); humano decide.
+                await store.dead_letter_run(r.id, f"{motivo} (após {r.attempt} retry)", now)
+                log.warning(
+                    "watchdog: run %s (issue %s) zumbi DE NOVO → dead-letter [%ds mudo]",
+                    r.id, r.issue_id, int(silencio),
+                )
             mortos.append(r.id)
         elif verbose:
             log.debug(
