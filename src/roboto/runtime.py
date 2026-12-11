@@ -720,23 +720,35 @@ async def _run_daemon(config: Config, store: Store) -> None:
             if curados:
                 logger.info("graph-doctor: destravei %s", curados)
 
+        # autoclose: completo+0 lacunas → fecha o épico; lacuna → abre follow-up. DEFAULT OFF
+        # (opt-in): criar issue nova = ação de escopo. Mesmo ligado, o circuit-breaker (max_fu)
+        # para após N e escala pro humano. O veredito agora vem do MOTOR LENDO O CÓDIGO (não do
+        # juiz cego que só lia títulos e loopava #77).
+        _epic_autoclose = os.environ.get("ROBOTO_EPIC_AUTOCLOSE", "0") in ("1", "true", "yes")
+        _epic_max_fu = int(os.environ.get("ROBOTO_EPIC_MAX_FOLLOWUPS", "2") or "2")
+
         async def _run_epic_closing() -> None:
-            # review de FECHAMENTO de épico: épico cujas filhas TODAS fecharam → valida a meta
-            # ponta a ponta e posta comentário de conclusão (NÃO fecha; gate humano). Idempotente.
+            # TRIGGER (determinístico): épico cujas filhas TODAS fecharam → ENFILEIRA um run
+            # `epic-review` (o motor lê o código e dá o veredito). Circuit-breaker escala no teto.
             from roboto.app.epic_closing import process_epic_closing_tick
 
-            # autoclose: completo+0 lacunas → fecha o épico; lacuna → abre follow-up. DEFAULT OFF
-            # (opt-in): criar issue nova = ação de escopo e o LLM-juiz quase sempre acha "alguma"
-            # lacuna → loop (#77: 14 follow-ups em 11h). Off = só posta parecer (gate humano fecha).
-            # Mesmo ligado, o circuit-breaker (max_followups) para após N e escala pro humano.
-            _autoclose = os.environ.get("ROBOTO_EPIC_AUTOCLOSE", "0") in ("1", "true", "yes")
-            _max_fu = int(os.environ.get("ROBOTO_EPIC_MAX_FOLLOWUPS", "2") or "2")
             acoes = await process_epic_closing_tick(
-                adapters.github, adapters.gateway, repos=poll_repos,
-                autoclose=_autoclose, max_followups=_max_fu,
+                adapters.github, store, tenant=config.tenant, repos=poll_repos, now=_now(),
+                autoclose=_epic_autoclose, max_followups=_epic_max_fu,
             )
             if acoes:
-                logger.info("epic-closing: %s", acoes)
+                logger.info("epic-closing (trigger): %s", acoes)
+
+        async def _run_epic_review() -> None:
+            # PROCESSOR engine-scoped: claima um `epic-review` e roda o motor LENDO O CÓDIGO do repo
+            # p/ dar o veredito de fechamento (fim do juiz cego). Usa o motor de refino (read-only).
+            from roboto.app.loops import process_epic_review_tick
+
+            await process_epic_review_tick(
+                refiner_engine, store, adapters.github,
+                tenant=config.tenant, chat_id=config.chat_id, now=_now,
+                autoclose=_epic_autoclose, max_followups=_epic_max_fu,
+            )
 
         async def _run_retention() -> None:
             # RETENÇÃO (decisão do dono): poda o TEXTO dos session_event antigos de issues FECHADAS
@@ -779,6 +791,7 @@ async def _run_daemon(config: Config, store: Store) -> None:
             tasks.append(run_periodic(_run_correct, 5.0, stop))
             tasks.append(run_periodic(_run_revert, 5.0, stop))
             tasks.append(run_periodic(_run_driver, 60.0, stop))  # auto-advance do épico
+            tasks.append(run_periodic(_run_epic_review, 10.0, stop))  # review lê o CÓDIGO
         tasks.append(run_periodic(_run_pr_poll, 60.0, stop))
         if _auto_merge_on:
             tasks.append(run_periodic(_run_automerge, 90.0, stop))  # merge resiliente (#370)
