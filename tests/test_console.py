@@ -256,6 +256,24 @@ async def test_execution_detail_includes_cost() -> None:
         assert detail["cost"] == {"tokens": 500, "cost_usd": 0.5}
 
 
+async def test_issue_events_phases_sao_objeto_com_custo() -> None:
+    # CONTRATO (289479d): o front espera phases = run_id → {agent, state, tokens, cost_usd}, NÃO a
+    # string crua do agente. Mandar string deixava o card SEM label/estado/custo (ph.agent de "impl"
+    # = undefined). Fixa o shape p/ não regredir.
+    store = InMemoryStore()
+    run_id = await _seed(store)  # run impl da issue "7"
+    await store.record_llm_call(
+        tenant="acme", run_id=run_id, provider="o", model="m", tier="t",
+        tokens_in=300, tokens_out=200, cost_usd=0.5, now=_T0,
+    )
+    async with _client(store) as c:
+        data = (await c.get("/issues/7/events", headers=_AUTH)).json()
+        ph = data["phases"][str(run_id)]
+        assert isinstance(ph, dict)  # OBJETO, não string
+        assert ph["agent"] == "impl" and ph["state"] == "queued"
+        assert ph["tokens"] == 500 and ph["cost_usd"] == 0.5  # custo por fase preenchido
+
+
 async def test_overview_counts_runs_by_state() -> None:
     from roboto.orchestrator.model import RunState
 

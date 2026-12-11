@@ -46,9 +46,11 @@ async def test_issue_events_concatena_runs_e_mapeia_fases() -> None:
     # feed cronológico só da issue 470 (não vaza a 999), com a fronteira de fase (execution_id)
     assert [e["text"] for e in body["events"]] == ["refinando", "codando"]
     assert {e["execution_id"] for e in body["events"]} == {r_refine, r_impl}
-    # mapa run_id -> agente (a UI rotula o card de cada fase)
-    assert body["phases"][str(r_refine)] == "refine"
-    assert body["phases"][str(r_impl)] == "impl"
+    # mapa run_id -> {agent, state, tokens, cost_usd} (OBJETO; a UI rotula o card, tinge o avatar e
+    # mostra custo por fase). Era só a string do agente → card sem label/estado/custo.
+    assert body["phases"][str(r_refine)]["agent"] == "refine"
+    assert body["phases"][str(r_impl)]["agent"] == "impl"
+    assert body["phases"][str(r_refine)]["state"] == "queued"  # estado do run entra no objeto
 
 
 async def test_issue_events_exige_auth() -> None:
