@@ -10,7 +10,7 @@ from __future__ import annotations
 import asyncio
 import logging
 import os
-from collections.abc import Awaitable, Callable
+from collections.abc import Awaitable, Callable, Mapping
 from datetime import datetime
 from typing import Any, Protocol
 
@@ -544,6 +544,7 @@ async def process_epic_review_tick(
     engine: CodingEngine, store: Store, github: _EpicReviewGithub, *,
     tenant: str, chat_id: str, now: Callable[[], datetime],
     lease_seconds: int = 1800, autoclose: bool = False, max_followups: int = 2,
+    base: str = "main", repo_bases: Mapping[str, str] | None = None,
 ) -> None:
     """Review de fechamento de épico ENGINE-SCOPED: o motor LÊ O CÓDIGO do repo e dá o veredito —
     fim do juiz cego que avaliava só pelos títulos e inventava lacunas, loopando o #77. Claima um
@@ -551,6 +552,7 @@ async def process_epic_review_tick(
     com um prompt de verificação read-only, parseia VEREDITO/LACUNAS e age via `act_on_verdict`
     (parecer / follow-up com circuit-breaker / fecha / escala)."""
     from roboto.app.epic_closing import act_on_verdict, extract_children, parse_conclusion
+    from roboto.app.git_ops import GitError, SubprocessGit
 
     moment = now()
     run = await store.claim_next_queued(tenant, moment, lease_seconds, agent="epic-review")
@@ -568,6 +570,20 @@ async def process_epic_review_tick(
     gc = await github.get_pr_comments(run.repo, epic)
     comments = gc.value if isinstance(gc, Ok) else []
     children = extract_children(comments)
+    # RESETA o workdir p/ a BASE (ex.: develop) ANTES do motor LER — o /work é compartilhado e pode
+    # estar numa branch stale de outro run; sem isto o motor leria o código ERRADO e daria veredito
+    # falso (mataria o propósito de "ler o código"). reset_to_base = fetch + reset --hard + clean.
+    eff_base = (repo_bases or {}).get(run.repo, base)
+    try:
+        await SubprocessGit(f"/work/{run.repo}").reset_to_base(eff_base)
+    except GitError:
+        await store.append_session_event(
+            run.tenant, run.id, "message", now(),
+            text=f"⚠️ review de épico: não preparei o workdir na base `{eff_base}` — não rodo "
+            "lendo código errado.",
+        )
+        await store.set_state(run.id, RunState.FAILED, now())
+        return
     prompt = _epic_review_prompt(run.repo, epic, title, body, children)
     res = await drive_turn(engine, store, run=run, chat_id=chat_id, now=now(), prompt=prompt)
     if isinstance(res, Err):

@@ -748,6 +748,7 @@ async def _run_daemon(config: Config, store: Store) -> None:
                 refiner_engine, store, adapters.github,
                 tenant=config.tenant, chat_id=config.chat_id, now=_now,
                 autoclose=_epic_autoclose, max_followups=_epic_max_fu,
+                base=config.base_branch, repo_bases=config.repo_bases,
             )
 
         async def _run_retention() -> None:
