@@ -72,15 +72,21 @@ def test_ci_flip_apos_review_redispara() -> None:
 
 
 class _FakeGH:
-    def __init__(self, prs: list[tuple[int, str]], ci_failed: bool = False) -> None:
+    def __init__(
+        self, prs: list[tuple[int, str]], ci_failed: bool = False, mergeable_state: str = "clean"
+    ) -> None:
         self._prs = prs
         self._ci_failed = ci_failed
+        self._mergeable_state = mergeable_state
 
     async def list_open_prs(self, repo: str):  # type: ignore[no-untyped-def]
         return Ok(self._prs)
 
     async def checks_failed(self, repo: str, sha: str):  # type: ignore[no-untyped-def]
         return Ok(self._ci_failed)
+
+    async def pr_mergeable_state(self, repo: str, number: int):  # type: ignore[no-untyped-def]
+        return Ok(self._mergeable_state)
 
 
 async def test_tick_dispatches_correct_after_debounce() -> None:
@@ -127,6 +133,31 @@ async def test_cap_para_de_enfileirar_correct_apos_N_tentativas() -> None:
     # continua com 3 (NÃO enfileirou o 4º) — cap respeitado
     correct_runs = [r for r in await store.list_runs("acme", 20) if r.agent == "correct"]
     assert len(correct_runs) == 3
+
+
+async def test_pr_dirty_enfileira_conflict_resolve() -> None:
+    # DEADLOCK do #582: PR 'dirty' (conflito) → o review bloqueia (não aprova) e o auto-merge só
+    # resolve em APROVADO → encalha. Agora o poll enfileira um `conflict` no dirty (independente de
+    # aprovação), com resolve_conflicts ligado. E NÃO dispara correct/review neste tick.
+    store = InMemoryStore()
+    gh = _FakeGH([(582, "shaDirty", "alice")], mergeable_state="dirty")
+    await process_pr_poll_tick(
+        gh, store, tenant="acme", repos=["acme/app"], now=lambda: _T0,
+        debounce_seconds=1800, resolve_conflicts=True,
+    )
+    runs = await store.list_runs("acme", 10)
+    assert len(runs) == 1 and runs[0].agent == "conflict" and runs[0].issue_id == "582"
+
+
+async def test_pr_dirty_sem_resolve_conflicts_nao_enfileira() -> None:
+    # auto-merge OFF (resolve_conflicts=False) → não enfileira conflict (deixa pro humano).
+    store = InMemoryStore()
+    gh = _FakeGH([(582, "shaDirty", "alice")], mergeable_state="dirty")
+    await process_pr_poll_tick(
+        gh, store, tenant="acme", repos=["acme/app"], now=lambda: _T0,
+        debounce_seconds=1800, resolve_conflicts=False,
+    )
+    assert [r for r in await store.list_runs("acme", 10) if r.agent == "conflict"] == []
 
 
 def test_is_bot_author() -> None:
