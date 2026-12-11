@@ -742,9 +742,19 @@ def console_routes(
             return JSONResponse({"error": "unauthorized"}, status_code=401)
         issue_id = str(request.path_params["number"])
         events = await store.issue_events(tenant, issue_id, 0, 2000)
-        phases: dict[int, str] = {}
+        # phases: run_id → {agent, state, tokens, cost_usd} (OBJETO — o front usa p/ rotular a fase,
+        # tingir o avatar e mostrar custo por fase). Era só `r.agent` (string): o front passou a
+        # esperar o objeto no 289479d e o card ficava SEM label/estado/custo (ph.agent de uma string
+        # = undefined). Issue tem poucos runs → cost_for_execution por run é barato.
+        phases: dict[int, dict[str, object]] = {}
         for r in await store.list_runs(tenant, 200, q=issue_id):
-            phases[r.id] = r.agent
+            tokens, cost = await store.cost_for_execution(r.id)
+            phases[r.id] = {
+                "agent": r.agent,
+                "state": str(r.state),
+                "tokens": tokens,
+                "cost_usd": round(cost, 6),
+            }
         items = [{**_event_dict(e), "execution_id": e.execution_id} for e in events]
         return JSONResponse({"events": items, "phases": phases})
 
