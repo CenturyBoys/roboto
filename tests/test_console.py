@@ -440,6 +440,21 @@ async def test_issues_endpoint_lists_open() -> None:
         assert data["issues"][0]["labels"] == ["feat", "roboto"]
 
 
+async def test_correct_action_marca_override_manual_na_chave() -> None:
+    # OVERRIDE HUMANO: o `correct` pedido pelo console usa a chave `manual-correct:` — o worker PULA
+    # o bound de auto-correção (que barra só o re-disparo AUTOMÁTICO do pr_poll). Sem o prefixo,
+    # pedir "corrigir" num PR que já esgotou o cap morria mudo no worker (#392).
+    store = InMemoryStore()
+    async with _console(store, default_repo="acme/app") as c:
+        assert (await c.post("/prs/221/correct")).status_code == 401  # exige token
+        r = (await c.post("/prs/221/correct", headers=_AUTH)).json()
+    assert "run_id" in r
+    runs = await store.list_runs("acme", 10)
+    corr = [x for x in runs if x.agent == "correct" and x.issue_id == "221"]
+    assert len(corr) == 1
+    assert corr[0].idempotency_key.startswith("manual-correct:")  # marca o override
+
+
 async def test_review_action_creates_visible_execution() -> None:
     # visibilidade (M/O): revisar um PR vira uma EXECUÇÃO (aparece em Execuções/Monitor), não só
     # um retorno efêmero — sobrevive a refresh.

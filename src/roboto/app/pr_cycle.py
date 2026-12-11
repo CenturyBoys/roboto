@@ -1842,7 +1842,16 @@ async def process_correct_tick(
         # achava bloqueador novo a cada rodada (sem CI) re-disparava pra sempre (#254). O ganho da
         # auto-correção zera por falta de CONTEXTO, não de tentativas.
         prior = await store.count_runs(run.tenant, run.repo, str(pr_number), "correct")
-        if prior > _CORRECT_MAX_ATTEMPTS and (ci_errs or not verdict.approved):
+        # OVERRIDE HUMANO (`manual-correct:`): o operador pediu a correção À MÃO, ciente do
+        # histórico. O bound existe p/ barrar o re-disparo AUTOMÁTICO (pr_poll), não a ordem humana:
+        # o override NÃO escala: deixa o motor TENTAR o fix (era o buraco do #392, que morria mudo).
+        _override = run.idempotency_key.startswith("manual-correct:")
+        if _override and prior > _CORRECT_MAX_ATTEMPTS:
+            await store.append_session_event(
+                run.tenant, run.id, "message", moment,
+                text=f"🙋 override humano: corrigindo apesar do bound ({_CORRECT_MAX_ATTEMPTS}).",
+            )
+        if not _override and prior > _CORRECT_MAX_ATTEMPTS and (ci_errs or not verdict.approved):
             motivo = "a CI segue vermelha" if ci_errs else "o review ainda aponta bloqueadores"
             await github.comment_pr(
                 run.repo,

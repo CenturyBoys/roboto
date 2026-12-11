@@ -1523,6 +1523,49 @@ async def test_correct_tick_bound_escalates_after_max_attempts() -> None:
     assert any(r.state is RunState.FAILED for r in store._runs.values())
 
 
+async def test_correct_tick_override_manual_ignora_bound() -> None:
+    # OVERRIDE HUMANO: pedir `correct` À MÃO (chave `manual-correct:`) num PR que JÁ bateu o bound
+    # NÃO escala — o motor TENTA o fix. O bound só barra o re-disparo AUTOMÁTICO do pr_poll (#392
+    # morria mudo no worker). 3 correct automáticos (FAILED) + 1 manual (QUEUED) → prior=4 > 3.
+    store = InMemoryStore()
+    for i in range(3):  # automáticos já esgotados (FAILED → não claimáveis, mas contam no prior)
+        r, _ = await store.insert_run_if_absent(
+            GithubEvent(
+                tenant="acme", repo="acme/app", issue_id="221",
+                agent="correct", idempotency_key=f"poll-correct:{i}",
+            ),
+            _T0,
+        )
+        await store.set_state(r.id, RunState.FAILED, _T0)
+    await store.insert_run_if_absent(  # o MANUAL é o único QUEUED → será o claimado
+        GithubEvent(
+            tenant="acme", repo="acme/app", issue_id="221",
+            agent="correct", idempotency_key="manual-correct:acme/app:221:2026-01-01T00:00:00",
+        ),
+        _T0,
+    )
+    engine = StubEngine([EngineEvent(EngineEventKind.FINISHED)])
+    git, github = _FakeGit(), _FakeGithub()
+    github.ci_errs = "✖ verify: ainda vermelha"
+    await process_correct_tick(
+        engine,
+        _SeqGateway(["", _TRIAGE_NOSSO]),  # type: ignore[arg-type]
+        github,
+        store,
+        tenant="acme",
+        workdir_root="/work",
+        reviewer="review",
+        git_factory=lambda ws: git,
+        now=lambda: _T0,
+    )
+    assert engine.started != []  # NÃO escalou: o motor TENTOU corrigir (override)
+    assert not any("🚩" in c and "humano" in c for c in github.comments)  # sem escalada p/ humano
+    evs = [
+        e.text for r in store._runs.values() for e in await store.session_events(r.id, 0, 90)
+    ]
+    assert any("override humano" in t for t in evs)  # registrou o override no feed
+
+
 async def test_correct_tick_ci_nao_nosso_abre_issue_e_nao_corrige() -> None:
     # pedido do dono: vuln de dep PRÉ-EXISTENTE (pnpm audit) não é nosso código → o AGENTE tria e a
     # política NÃO força este PR a consertar; abre issue dedicada (dedup) e segue.
