@@ -96,6 +96,31 @@ test('enviar mensagem RECARREGA o feed (onChange) — a msg enviada aparece', as
   await vi.waitFor(() => expect(onChange).toHaveBeenCalled()) // recarrega → mensagem aparece
 })
 
+test('fase EM VOO sem evento ainda vira card-placeholder (não "some")', () => {
+  // bug: impl recém-claimed rodando CI em silêncio não tinha evento → sem card (parecia sumir). Agora
+  // a fase não-terminal sem evento ganha um card com "motor iniciando…".
+  const refineEv = {
+    id: 1, kind: 'message' as const, text: '✅ DoR aplicado', tool: '', at: '2026-12-11T00:00:00Z',
+    execution_id: 383,
+  }
+  render(
+    <Timeline
+      id={109}
+      interactions={[]}
+      live
+      onChange={() => {}}
+      issueEvents={[refineEv]}
+      phases={{
+        '383': { agent: 'refine', state: 'done', tokens: 0, cost_usd: 0 },
+        '384': { agent: 'impl', state: 'running', tokens: 0, cost_usd: 0 }, // em voo, sem evento
+      }}
+    />,
+  )
+  expect(screen.getByText('✅ DoR aplicado')).toBeInTheDocument() // fase refino (com evento)
+  expect(screen.getByText(/motor iniciando/)).toBeInTheDocument() // fase impl (placeholder)
+  expect(screen.getByText('Implementação')).toBeInTheDocument() // label veio do objeto phases
+})
+
 test('evento author=alert aparece no thread como ALERTA (chama atenção)', async () => {
   // #386: a escalada do auto-merge vira um session_event author="alert" → render em destaque.
   const body = 'data: ' + JSON.stringify({

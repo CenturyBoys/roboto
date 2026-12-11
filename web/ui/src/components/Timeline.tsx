@@ -124,6 +124,16 @@ export function Timeline({
       if (last && last.runId === rid) last.evs.push(e)
       else groups.push({ runId: rid, evs: [e] })
     }
+    // run EM VOO ainda sem evento (ex.: impl recém-claimed rodando CI em silêncio) não teria card e
+    // dava a sensação de "sumiu". Cria um grupo-placeholder (evs vazio) p/ cada run NÃO-terminal que
+    // o feed ainda não cobriu, em ordem de id (a fase nova entra depois das já faladas).
+    const comEvento = new Set(groups.map((g) => g.runId))
+    const terminais = new Set(['done', 'failed', 'abandoned'])
+    Object.keys(phases ?? {})
+      .map(Number)
+      .filter((rid) => !comEvento.has(rid) && !terminais.has(phases?.[String(rid)]?.state ?? ''))
+      .sort((a, b) => a - b)
+      .forEach((rid) => groups.push({ runId: rid, evs: [] }))
     const totalImpl = groups.filter((g) => phases?.[String(g.runId)]?.agent === 'impl').length
     let implN = 0
     return groups.map((g) => {
@@ -349,7 +359,25 @@ export function Timeline({
                     />
                   </div>
                   <div className="flex flex-col gap-2 p-3">
-                    {cardItems.map((it, idx) => renderItem(it, `${g.runId}-${idx}`))}
+                    {cardItems.length > 0 ? (
+                      cardItems.map((it, idx) => renderItem(it, `${g.runId}-${idx}`))
+                    ) : (
+                      // fase em voo que ainda não falou (ex.: impl rodando CI em silêncio)
+                      <p className="text-[13px] text-muted">
+                        motor iniciando… vai falar aqui.
+                        {live && (
+                          <span className="ml-1 inline-flex gap-1 align-middle">
+                            {[0, 1, 2].map((k) => (
+                              <span
+                                key={k}
+                                className="h-1 w-1 animate-pulse rounded-full bg-muted motion-reduce:animate-none"
+                                style={{ animationDelay: `${k * 150}ms` }}
+                              />
+                            ))}
+                          </span>
+                        )}
+                      </p>
+                    )}
                   </div>
                 </div>
               )
