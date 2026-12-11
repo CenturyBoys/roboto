@@ -559,10 +559,12 @@ async def _run_daemon(config: Config, store: Store) -> None:
         poll_repos = sorted(config.repos) or [config.default_repo]
         poll_debounce = int(os.environ.get("ROBOTO_PR_POLL_DEBOUNCE", "1800"))
 
+        _max_correct = int(os.environ.get("ROBOTO_MAX_CORRECT_ATTEMPTS", "3") or "3")
+
         async def _run_pr_poll() -> None:
             await process_pr_poll_tick(
                 adapters.github, store, tenant=config.tenant, repos=poll_repos,
-                now=_now, debounce_seconds=poll_debounce,
+                now=_now, debounce_seconds=poll_debounce, max_correct=_max_correct,
             )
 
         from roboto.app.automerge import process_automerge_tick
@@ -723,11 +725,15 @@ async def _run_daemon(config: Config, store: Store) -> None:
             # ponta a ponta e posta comentário de conclusão (NÃO fecha; gate humano). Idempotente.
             from roboto.app.epic_closing import process_epic_closing_tick
 
-            # autoclose (decisão do dono): completo+0 lacunas → FECHA o épico; lacuna → abre
-            # follow-up e o driver segue. 0/off = só posta o parecer (gate humano fecha). Live.
-            _autoclose = os.environ.get("ROBOTO_EPIC_AUTOCLOSE", "1") not in ("0", "false", "no")
+            # autoclose: completo+0 lacunas → fecha o épico; lacuna → abre follow-up. DEFAULT OFF
+            # (opt-in): criar issue nova = ação de escopo e o LLM-juiz quase sempre acha "alguma"
+            # lacuna → loop (#77: 14 follow-ups em 11h). Off = só posta parecer (gate humano fecha).
+            # Mesmo ligado, o circuit-breaker (max_followups) para após N e escala pro humano.
+            _autoclose = os.environ.get("ROBOTO_EPIC_AUTOCLOSE", "0") in ("1", "true", "yes")
+            _max_fu = int(os.environ.get("ROBOTO_EPIC_MAX_FOLLOWUPS", "2") or "2")
             acoes = await process_epic_closing_tick(
-                adapters.github, adapters.gateway, repos=poll_repos, autoclose=_autoclose
+                adapters.github, adapters.gateway, repos=poll_repos,
+                autoclose=_autoclose, max_followups=_max_fu,
             )
             if acoes:
                 logger.info("epic-closing: %s", acoes)

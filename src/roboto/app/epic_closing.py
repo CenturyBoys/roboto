@@ -24,6 +24,14 @@ from roboto.result import Ok, Result
 
 # marca HTML (invisível no GitHub) no comentário de conclusão → idempotência (não re-posta).
 CONCLUSION_MARKER = "<!-- roboto:epico-conclusao -->"
+# marca no comentário que ACOMPANHA a criação de um follow-up → o tick CONTA quantos já criou
+# (circuit-breaker determinístico: o LLM-juiz quase sempre acha "alguma" lacuna; sem um teto, o
+# épico entra em loop — follow-up → fecha → re-avalia → acha mais → follow-up… ver #77: 14 em 11h).
+FOLLOWUP_MARKER = "<!-- roboto:epico-followup -->"
+# marca da ESCALADA (não-convergência): após o teto, posta UMA vez e para de criar (gate humano).
+ESCALATION_MARKER = "<!-- roboto:epico-nao-converge -->"
+# teto default de follow-ups de fechamento por épico antes de escalar pro humano (configurável).
+MAX_CLOSING_FOLLOWUPS = 2
 
 # linha do índice de filhas que o breakdown posta no épico: "- [ ] #289 — Implementar o avanço…".
 _INDEX_RE = re.compile(r"-\s*\[.?\]\s*#(\d+)\s*[—–-]\s*(.+?)\s*$", re.MULTILINE)
@@ -128,6 +136,23 @@ def format_comment(
     return "\n\n".join(partes)
 
 
+def format_nonconvergence(epic: int, prior_followups: int, lacunas: list[str]) -> str:
+    """Comentário de ESCALADA quando o épico não converge após o teto de follow-ups: o fleet PARA
+    de criar e devolve a decisão ao humano (circuit-breaker). Idempotente via ESCALATION_MARKER."""
+    itens = "\n".join(f"- {x}" for x in lacunas) or "- (ver pareceres anteriores)"
+    return "\n\n".join([
+        ESCALATION_MARKER,
+        "## 🛑 Fechamento do épico não convergiu — decisão humana",
+        f"O review de fechamento já gerou **{prior_followups} follow-ups** e o juiz ainda aponta "
+        "lacunas. Isso costuma ser re-litígio do mesmo trabalho (o LLM quase sempre acha 'algo'). "
+        "Para evitar loop, **parei de criar follow-ups automaticamente**.",
+        "### Lacunas do último parecer",
+        itens,
+        "---\n_Decida você: feche o épico se a meta está cumprida, ou abra manualmente a issue "
+        "da lacuna REAL que faltar. O fleet não cria mais follow-up de fechamento aqui._",
+    ])
+
+
 def followup_body(epic: int, lacunas: list[str]) -> str:
     """Corpo da issue de follow-up (filha do épico → o driver pega). Lista as lacunas do review."""
     itens = "\n".join(f"- {x}" for x in lacunas) or "- (ver parecer de fechamento no épico)"
@@ -154,6 +179,7 @@ class EpicClosingGithub(Protocol):
 async def process_epic_closing_tick(
     github: EpicClosingGithub, gateway: ModelGateway, *,
     repos: Iterable[str], autoclose: bool = False,
+    max_followups: int = MAX_CLOSING_FOLLOWUPS,
 ) -> list[tuple[int, str]]:
     """Para cada épico ABERTO cujas filhas (índice do breakdown) TODAS fecharam: valida a meta via
     gateway e posta o parecer. Com ``autoclose`` (decisão do dono): **completo + 0 lacunas → FECHA o
@@ -194,7 +220,21 @@ async def process_epic_closing_tick(
             if not isinstance(res, Ok):
                 continue
             conc = parse_conclusion(res.value.text)
+            # criaria follow-up? (autoclose ligado E não é "completo + 0 lacunas")
+            cria_followup = autoclose and not (conc.completo and not conc.lacunas)
+            # CIRCUIT-BREAKER (determinístico): conta follow-ups já criados pelo marcador invisível.
+            # Atingiu o teto → PARA de criar e escala pro humano (idempotente). Sem isto o LLM-juiz
+            # loopa: quase sempre acha "alguma" lacuna → follow-up infinito (#77).
+            prior_followups = sum(1 for c in comments if FOLLOWUP_MARKER in c)
+            if cria_followup and prior_followups >= max_followups:
+                if not any(ESCALATION_MARKER in c for c in comments):
+                    esc = format_nonconvergence(en, prior_followups, conc.lacunas)
+                    await github.comment_pr(repo, en, esc)
+                acoes.append((en, "escala-humano"))
+                continue
             body = format_comment(conc, children, autoclose=autoclose, marker=not autoclose)
+            if cria_followup:
+                body = body + "\n\n" + FOLLOWUP_MARKER  # marca p/ o tick contar (circuit-breaker)
             if not isinstance(await github.comment_pr(repo, en, body), Ok):
                 continue
             if autoclose and conc.completo and not conc.lacunas:

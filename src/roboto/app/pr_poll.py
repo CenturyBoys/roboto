@@ -26,6 +26,8 @@ _log = logging.getLogger(__name__)
 # avisa UMA vez por (tenant,repo) que o token não lê os check-runs (sem Checks:read) — senão o 403
 # vira "CI verde" silencioso (achado no #318) e o poll fica cego p/ CI, sem ninguém saber.
 _checks_blind_warned: set[tuple[str, str]] = set()
+# PRs onde o cap de `correct` já estourou (avisa 1x por PR, não a cada tick).
+_correct_cap_warned: set[tuple[str, str, int]] = set()
 
 
 @dataclass(frozen=True)
@@ -102,6 +104,7 @@ async def process_pr_poll_tick(
     repos: list[str],
     now: Callable[[], datetime],
     debounce_seconds: int = 1800,
+    max_correct: int = 3,
 ) -> None:
     """Laço do gatilho por polling (#166): por repo, lista os PRs abertos, aplica o debounce e, para
     cada PR que ESTABILIZOU num sha novo, enfileira um run `agent='correct'` (re-review → corrige/
@@ -137,6 +140,18 @@ async def process_pr_poll_tick(
             decision = decide_pr(number, head_sha, prev, moment, debounce, ci_failed=ci_failed)
             await store.set_pr_state(tenant, repo, number, decision.new_state)
             if decision.dispatch:
+                # CAP de tentativas (circuit-breaker, #614): se o fleet já tentou `correct` N vezes
+                # neste PR e a CI segue vermelha, PARA de re-enfileirar — era spam que travava
+                # (4 correct no mesmo PR). Deixa pro humano; o run fica FAILED e o PR aberto.
+                tentativas = await store.count_runs(tenant, repo, str(number), "correct")
+                if tentativas >= max_correct:
+                    if (tenant, repo, number) not in _correct_cap_warned:
+                        _correct_cap_warned.add((tenant, repo, number))
+                        _log.warning(
+                            "pr_poll: PR %s#%s não corrigiu após %s tentativas de `correct` — "
+                            "paro de re-enfileirar (decisão humana).", repo, number, tentativas,
+                        )
+                    continue
                 # re-check de CI (pós-review) usa namespace PRÓPRIO na chave: senão colidiria com o
                 # `correct` do review (mesmo sha) e o insert_if_absent deduparia com um run antigo.
                 prefixo = "poll-correct-ci" if decision.ci_recheck else "poll-correct"

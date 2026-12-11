@@ -162,6 +162,49 @@ async def test_tick_nao_recria_followup_aberto_fora_do_indice() -> None:
     assert out == [] and gh.created == [] and gw.calls == 0  # não revalida nem cria outro follow-up
 
 
+async def test_followup_criado_carrega_o_marcador() -> None:
+    # o comentário que acompanha a criação do follow-up tem o FOLLOWUP_MARKER (p/ o tick CONTAR).
+    from roboto.app.epic_closing import FOLLOWUP_MARKER
+
+    comp = Completion(text="VEREDITO: incompleto\nRESUMO: x\nLACUNAS:\n- y", model="judge")
+    gh = _FakeGithub([_EPIC_ROW], {73: [_INDEX]})
+    out = await process_epic_closing_tick(
+        gh, _FakeGateway(comp), repos=["acme/app"], autoclose=True
+    )
+    assert out == [(73, "follow-up")]
+    assert FOLLOWUP_MARKER in gh.posted[0][1]  # o comentário marca → o próximo tick conta
+
+
+async def test_circuit_breaker_escala_no_teto_de_followups() -> None:
+    # CIRCUIT-BREAKER: já há 2 follow-ups (2 marcadores nos comentários) e max=2 → PARA de criar e
+    # ESCALA pro humano (posta escalada idempotente), NÃO cria o 3º follow-up. Fim do loop (#77).
+    from roboto.app.epic_closing import ESCALATION_MARKER, FOLLOWUP_MARKER
+
+    comp = Completion(text="VEREDITO: incompleto\nRESUMO: x\nLACUNAS:\n- lacuna", model="judge")
+    comments = [_INDEX, f"c1 {FOLLOWUP_MARKER}", f"c2 {FOLLOWUP_MARKER}"]  # 2 follow-ups já criados
+    gh = _FakeGithub([_EPIC_ROW], {73: comments})
+    out = await process_epic_closing_tick(
+        gh, _FakeGateway(comp), repos=["acme/app"], autoclose=True, max_followups=2
+    )
+    assert out == [(73, "escala-humano")]
+    assert gh.created == []  # NÃO criou o 3º follow-up
+    assert ESCALATION_MARKER in gh.posted[0][1] and "decisão humana" in gh.posted[0][1].lower()
+
+
+async def test_circuit_breaker_escala_idempotente() -> None:
+    # já escalou antes (ESCALATION_MARKER presente) → não re-posta a escalada.
+    from roboto.app.epic_closing import ESCALATION_MARKER, FOLLOWUP_MARKER
+
+    comp = Completion(text="VEREDITO: incompleto\nRESUMO: x\nLACUNAS:\n- y", model="judge")
+    comments = [_INDEX, FOLLOWUP_MARKER, FOLLOWUP_MARKER, f"{ESCALATION_MARKER} escalou"]
+    gh = _FakeGithub([_EPIC_ROW], {73: comments})
+    out = await process_epic_closing_tick(
+        gh, _FakeGateway(comp), repos=["acme/app"], autoclose=True, max_followups=2
+    )
+    assert out == [(73, "escala-humano")]
+    assert gh.posted == [] and gh.created == []  # nem re-posta a escalada nem cria follow-up
+
+
 async def test_tick_idempotente_nao_reposta() -> None:
     # já tem comentário de conclusão (marker) → pula.
     gh = _FakeGithub([_EPIC_ROW], {73: [_INDEX, CONCLUSION_MARKER + "\nparecer anterior"]})

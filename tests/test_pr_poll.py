@@ -102,6 +102,33 @@ async def test_tick_dispatches_correct_after_debounce() -> None:
     assert runs[0].issue_id == "7"
 
 
+async def test_cap_para_de_enfileirar_correct_apos_N_tentativas() -> None:
+    # CIRCUIT-BREAKER (#614): já houve `max_correct` runs de `correct` neste PR e a CI segue
+    # vermelha → o poll PARA de re-enfileirar (era spam que travava: 4 correct no mesmo PR).
+    from roboto.orchestrator.model import GithubEvent
+
+    store = InMemoryStore()
+    # 3 correct já rodados pro PR #77 (issue_id = nº do PR nos runs de correct)
+    for i in range(3):
+        ev = GithubEvent(
+            tenant="acme", repo="acme/app", issue_id="77", agent="correct", idempotency_key=f"c{i}"
+        )
+        await store.insert_run_if_absent(ev, _T0)
+    gh = _FakeGH([(77, "shaNovo", "alice")], ci_failed=True)  # CI vermelha antecipa o disparo
+    # 1ª passada registra o PR; 2ª (CI vermelha) tentaria disparar — mas o cap (3) BARRA o 4º
+    await process_pr_poll_tick(
+        gh, store, tenant="acme", repos=["acme/app"], now=lambda: _T0,
+        debounce_seconds=1800, max_correct=3,
+    )
+    await process_pr_poll_tick(
+        gh, store, tenant="acme", repos=["acme/app"], now=lambda: _T0 + timedelta(minutes=1),
+        debounce_seconds=1800, max_correct=3,
+    )
+    # continua com 3 (NÃO enfileirou o 4º) — cap respeitado
+    correct_runs = [r for r in await store.list_runs("acme", 20) if r.agent == "correct"]
+    assert len(correct_runs) == 3
+
+
 def test_is_bot_author() -> None:
     from roboto.app.pr_poll import is_bot_author
 
