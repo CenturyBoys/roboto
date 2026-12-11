@@ -1368,12 +1368,15 @@ def console_routes(
                     status_code=409,
                 )
         when = datetime.now(UTC)
+        # prefixo `manual-correct:` marca OVERRIDE HUMANO explícito: o worker PULA o bound de
+        # auto-correção (que barra o re-disparo AUTOMÁTICO do pr_poll, não a ordem humana). Sem ele,
+        # pedir "corrigir" num PR que já bateu o cap morria mudo no worker (bound atingido).
         ev = GithubEvent(
             tenant=tenant,
             repo=repo,
             issue_id=str(number),
             agent="correct",
-            idempotency_key=f"correct:{repo}:{number}:{when.isoformat()}",
+            idempotency_key=f"manual-correct:{repo}:{number}:{when.isoformat()}",
         )
         run, _ = await store.insert_run_if_absent(ev, when)
         return JSONResponse({"run_id": run.id})
