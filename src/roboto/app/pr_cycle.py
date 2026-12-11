@@ -25,6 +25,7 @@ from roboto.agents.review import (
     ReviewVerdict,
     check_issue_readiness,
     ci_blocker_finding,
+    conflict_blocker_finding,
     montar_review,
     revisar_pr,
 )
@@ -185,6 +186,9 @@ class GithubPrOps(Protocol):
 
     # resumo dos checks que FALHARAM no head do PR (erro REAL da CI p/ alimentar a correção, #233)
     async def check_failures(self, repo: str, number: int) -> Result[str, Error]: ...
+
+    # mergeable_state do PR ('clean'/'dirty'/…) — 'dirty' = conflito (gate de conflito no review)
+    async def pr_mergeable_state(self, repo: str, number: int) -> Result[str, Error]: ...
 
     # abre/fecha a issue — reverter um PR reabre a issue p/ o fleet refazer (recuperação, H)
     async def set_issue_state(
@@ -1190,6 +1194,11 @@ async def run_pr_cycle(
         ci_now = await github.check_failures(run.repo, pr.number)
         if isinstance(ci_now, Ok) and (bloq_ci := ci_blocker_finding(ci_now.value)) is not None:
             findings = [bloq_ci, *findings]
+        # GATE DE CONFLITO: PR dirty (conflita com a base) → bloqueador (o diff não reflete o merge)
+        ms_now = await github.pr_mergeable_state(run.repo, pr.number)
+        bloq_cf = conflict_blocker_finding(ms_now.value) if isinstance(ms_now, Ok) else None
+        if bloq_cf is not None:
+            findings = [bloq_cf, *findings]
         inline, body, aprovado = montar_review(findings)
         if isinstance(await github.submit_review(run.repo, pr.number, body, inline), Err):
             await github.comment_pr(run.repo, pr.number, body)  # linhas fora do diff → só o resumo
