@@ -25,6 +25,9 @@ from roboto.result import Ok, Result
 class _GithubPr(Protocol):
     async def pr_merged(self, repo: str, number: int) -> Result[bool, Error]: ...
     async def get_issue_state(self, repo: str, number: int) -> Result[str, Error]: ...
+    # resumo dos checks que FALHARAM no head do PR ('' = nenhum/pendente) — p/ destravar o
+    # correct/conflict preso em VERIFYING com CI vermelho (deadlock).
+    async def check_failures(self, repo: str, number: int) -> Result[str, Error]: ...
 
 
 def _pr_number(run: Run, pr_num: int | None) -> int | None:
@@ -65,4 +68,14 @@ async def reconcile_verifying(
         if isinstance(st, Ok) and st.value == "closed":
             await store.set_state(r.id, RunState.ABANDONED, now)
             resolved += 1
+            continue
+        # PR ainda ABERTO: um correct/conflict preso em VERIFYING com CI VERMELHO NUNCA sai (não
+        # merge, não fecha) → segura o lock (tenant, issue) pra sempre = DEADLOCK (#614: #361 preso
+        # 8h bloqueou os retries #362-364). A correção/resolução não funcionou → FAILED (libera o
+        # lock; o cap do pr_poll decide se re-tenta ou escala). Impl segue no gate humano (design).
+        if r.agent in ("correct", "conflict"):
+            cf = await github.check_failures(r.repo, number)
+            if isinstance(cf, Ok) and cf.value.strip():
+                await store.set_state(r.id, RunState.FAILED, now)
+                resolved += 1
     return resolved
