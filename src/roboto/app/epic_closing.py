@@ -14,11 +14,12 @@ from __future__ import annotations
 import re
 from collections.abc import Iterable
 from dataclasses import dataclass, field
+from datetime import datetime
 from typing import Any, Protocol
 
 from roboto.agents.breakdown import is_epic
 from roboto.app.issue_graph import epic_parents
-from roboto.llm.port import ChatMessage, ModelGateway, Tier
+from roboto.llm.port import ChatMessage
 from roboto.orchestrator.model import Error
 from roboto.result import Ok, Result
 
@@ -176,18 +177,51 @@ class EpicClosingGithub(Protocol):
     ) -> Result[Any, Error]: ...
 
 
-async def process_epic_closing_tick(
-    github: EpicClosingGithub, gateway: ModelGateway, *,
-    repos: Iterable[str], autoclose: bool = False,
-    max_followups: int = MAX_CLOSING_FOLLOWUPS,
-) -> list[tuple[int, str]]:
-    """Para cada épico ABERTO cujas filhas (índice do breakdown) TODAS fecharam: valida a meta via
-    gateway e posta o parecer. Com ``autoclose`` (decisão do dono): **completo + 0 lacunas → FECHA o
-    épico**; **senão → abre uma issue de FOLLOW-UP** (filha, p/ o driver continuar) e deixa aberto.
-    Sem autoclose: só posta o parecer (gate humano fecha). Devolve [(épico, ação)] p/ log.
+async def act_on_verdict(
+    github: EpicClosingGithub, repo: str, epic: int, conc: EpicConclusion,
+    children: list[tuple[int, str]], comments: list[str], *,
+    autoclose: bool, max_followups: int = MAX_CLOSING_FOLLOWUPS,
+) -> str:
+    """Age sobre o VEREDITO do review (que agora vem do MOTOR lendo o código): posta o parecer e,
+    com autoclose, fecha (completo+0 lacunas) ou abre follow-up (com marcador p/ o circuit-breaker)
+    ou ESCALA se já estourou o teto. Devolve ('fechado'|'follow-up'|'parecer'|'escala-humano').
+    """
+    cria_followup = autoclose and not (conc.completo and not conc.lacunas)
+    # CIRCUIT-BREAKER (backstop): conta follow-ups já criados pelo marcador invisível.
+    prior = sum(1 for c in comments if FOLLOWUP_MARKER in c)
+    if cria_followup and prior >= max_followups:
+        if not any(ESCALATION_MARKER in c for c in comments):
+            await github.comment_pr(repo, epic, format_nonconvergence(epic, prior, conc.lacunas))
+        return "escala-humano"
+    body = format_comment(conc, children, autoclose=autoclose, marker=not autoclose)
+    if cria_followup:
+        body = body + "\n\n" + FOLLOWUP_MARKER  # marca p/ o próximo trigger contar
+    if not isinstance(await github.comment_pr(repo, epic, body), Ok):
+        return "erro"
+    if autoclose and conc.completo and not conc.lacunas:
+        await github.set_issue_state(repo, epic, "closed")  # meta OK (verificada no código) → FECHA
+        return "fechado"
+    if autoclose:
+        # título SEM "épico"/"epic" (senão o is_epic dispara pelo título e o follow-up vira épico).
+        await github.create_issue(
+            repo, f"Follow-up de fechamento do #{epic}: lacunas", followup_body(epic, conc.lacunas)
+        )
+        return "follow-up"
+    return "parecer"
 
-    Idempotência por ESTADO: completo→fechado (sai da lista); follow-up→filha ABERTA (bloqueia o
-    re-tick até fechar). No modo só-parecer, o ``CONCLUSION_MARKER`` evita re-postar."""
+
+async def process_epic_closing_tick(
+    github: EpicClosingGithub, store: object, *,
+    tenant: str, repos: Iterable[str], now: datetime,
+    autoclose: bool = False, max_followups: int = MAX_CLOSING_FOLLOWUPS,
+) -> list[tuple[int, str]]:
+    """TRIGGER (determinístico) do review de fechamento: para cada épico ABERTO cujas filhas TODAS
+    fecharam, ENFILEIRA um run ``agent='epic-review'`` — que o motor processa LENDO O CÓDIGO do repo
+    (fim do juiz cego que avaliava só pelos títulos e inventava lacunas, loopando #77). Idempotente
+    pelo CONJUNTO de filhas entregues (re-avalia só quando muda). Circuit-breaker: no teto,
+    follow-ups → ESCALA pro humano (não enfileira mais). Devolve [(épico, ação)] p/ log."""
+    from roboto.orchestrator.model import GithubEvent  # local: evita acoplar o import no topo
+
     acoes: list[tuple[int, str]] = []
     for repo in repos:
         listed = await github.list_open_issues_full(repo, limit=100)
@@ -202,51 +236,31 @@ async def process_epic_closing_tick(
             if not isinstance(got, Ok):
                 continue
             comments = got.value
-            if not autoclose and any(CONCLUSION_MARKER in c for c in comments):
-                continue  # só-parecer: já comentou → não re-posta
             children = extract_children(comments)
             if not children:
                 continue  # épico sem índice de filhas → não conclui
-            # Guard de "filha aberta": conta o índice E quem declara "Parte do épico #N" no
-            # CORPO — em especial os follow-ups que este tick cria (NÃO entram no índice
-            # comentado). Sem isto o guard só via o índice (todas fechadas) e re-criava follow-up a
-            # CADA TICK (spam: #538/#539/#540…); um follow-up ABERTO agora segura o re-tick até ser
-            # resolvido. Mesmo conjunto de filhas do driver (ver docs/fluxos/04-breakdown-epico).
+            # Guard de "filha aberta" (inclui os follow-ups, que declaram "Parte do épico #N" no
+            # corpo mas não no índice): ainda há filha aberta → épico não terminou (#538 spam)
             body_children = {n for (n, _t, b, _lb, _st) in opens if en in epic_parents(b)}
             child_nums = {cn for cn, _ in children} | body_children
             if any(cn in open_nums for cn in child_nums):
-                continue  # ainda há filha ABERTA (ou follow-up aberto) → épico não terminou
-            res = await gateway.complete(build_messages(et, eb, children), Tier.JUDGE)
-            if not isinstance(res, Ok):
                 continue
-            conc = parse_conclusion(res.value.text)
-            # criaria follow-up? (autoclose ligado E não é "completo + 0 lacunas")
-            cria_followup = autoclose and not (conc.completo and not conc.lacunas)
-            # CIRCUIT-BREAKER (determinístico): conta follow-ups já criados pelo marcador invisível.
-            # Atingiu o teto → PARA de criar e escala pro humano (idempotente). Sem isto o LLM-juiz
-            # loopa: quase sempre acha "alguma" lacuna → follow-up infinito (#77).
-            prior_followups = sum(1 for c in comments if FOLLOWUP_MARKER in c)
-            if cria_followup and prior_followups >= max_followups:
+            # CIRCUIT-BREAKER: estourou o teto de follow-ups → escala (não enfileira novo review).
+            prior = sum(1 for c in comments if FOLLOWUP_MARKER in c)
+            if autoclose and prior >= max_followups:
                 if not any(ESCALATION_MARKER in c for c in comments):
-                    esc = format_nonconvergence(en, prior_followups, conc.lacunas)
-                    await github.comment_pr(repo, en, esc)
+                    await github.comment_pr(repo, en, format_nonconvergence(en, prior, []))
                 acoes.append((en, "escala-humano"))
                 continue
-            body = format_comment(conc, children, autoclose=autoclose, marker=not autoclose)
-            if cria_followup:
-                body = body + "\n\n" + FOLLOWUP_MARKER  # marca p/ o tick contar (circuit-breaker)
-            if not isinstance(await github.comment_pr(repo, en, body), Ok):
+            # já emitiu parecer p/ ESTE estado? o marker idempotente evita re-enfileirar.
+            if not autoclose and any(CONCLUSION_MARKER in c for c in comments):
                 continue
-            if autoclose and conc.completo and not conc.lacunas:
-                await github.set_issue_state(repo, en, "closed")  # meta OK → FECHA o épico
-                acoes.append((en, "fechado"))
-            elif autoclose:
-                # título SEM a palavra "épico"/"epic": senão o is_epic dispara (sinal de título
-                # curto-circuita o guard "Parte do épico #N") e o follow-up vira "épico" → é
-                # destrinchado em micro-issues ao dirigir o pai (cascata real: #540 → #541-554).
-                titulo = f"Follow-up de fechamento do #{en}: lacunas"
-                await github.create_issue(repo, titulo, followup_body(en, conc.lacunas))
-                acoes.append((en, "follow-up"))
-            else:
-                acoes.append((en, "parecer"))
+            # ENFILEIRA o review ENGINE-SCOPED (idempotente pelo conjunto de filhas entregues).
+            key = f"epic-review:{repo}:{en}:" + "-".join(str(n) for n in sorted(child_nums))
+            ev = GithubEvent(
+                tenant=tenant, repo=repo, issue_id=str(en), agent="epic-review", idempotency_key=key
+            )
+            _run, created = await store.insert_run_if_absent(ev, now)  # type: ignore[attr-defined]
+            if created:
+                acoes.append((en, "review-enfileirado"))
     return acoes

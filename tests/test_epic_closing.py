@@ -1,18 +1,25 @@
-"""Review de fechamento de épico: enumera filhas pelo índice, valida a meta, posta parecer (1x)."""
+"""Review de fechamento de épico: trigger enfileira o review engine-scoped + act_on_verdict age."""
 
 from __future__ import annotations
 
+from datetime import UTC, datetime
+
 from roboto.app.epic_closing import (
     CONCLUSION_MARKER,
+    ESCALATION_MARKER,
+    FOLLOWUP_MARKER,
     EpicConclusion,
+    act_on_verdict,
     extract_children,
     format_comment,
     parse_conclusion,
     process_epic_closing_tick,
 )
-from roboto.llm.port import ChatMessage, Completion, Tier
 from roboto.orchestrator.model import Error
-from roboto.result import Err, Ok, Result
+from roboto.orchestrator.store import InMemoryStore
+from roboto.result import Ok, Result
+
+_T = datetime(2026, 12, 11, tzinfo=UTC)
 
 _INDEX = (
     "Breakdown criado (sub-issues):\n"
@@ -37,39 +44,21 @@ def test_parse_conclusion_completo_e_lacunas() -> None:
     assert c.completo is True and c.resumo == "entregou tudo" and c.lacunas == []
     c2 = parse_conclusion("VEREDITO: incompleto\nRESUMO: faltou doc\nLACUNAS:\n- doc end-to-end")
     assert c2.completo is False and c2.lacunas == ["doc end-to-end"]
-    # sem veredito explícito → conservador (incompleto)
     assert parse_conclusion("qualquer coisa").completo is False
 
 
 def test_format_comment_marker_e_rodape() -> None:
-    # só-parecer (autoclose=False): tem marker + rodapé de gate humano
     b1 = format_comment(EpicConclusion(True, "ok", []), [(280, "x"), (289, "y")], autoclose=False)
     assert CONCLUSION_MARKER in b1 and "✅" in b1 and "#280, #289" in b1
     assert "fechamento do épico é seu" in b1
-    # autoclose + completo → rodapé diz que FECHOU, sem marker
     b2 = format_comment(EpicConclusion(True, "ok", []), [(280, "x")], autoclose=True, marker=False)
     assert CONCLUSION_MARKER not in b2 and "Fechei o épico" in b2
-    # autoclose + lacuna → rodapé diz follow-up
     conc = EpicConclusion(False, "x", ["doc"])
     b3 = format_comment(conc, [(280, "x")], autoclose=True, marker=False)
     assert "follow-up" in b3.lower()
 
 
-# ---- tick --------------------------------------------------------------------------------------
-
-_CONC = Completion(text="VEREDITO: completo\nRESUMO: entregue\nLACUNAS:\n- nenhuma", model="judge")
-
-
-class _FakeGateway:
-    def __init__(self, comp: Completion | None = _CONC) -> None:
-        self.calls = 0
-        self._comp = comp
-
-    async def complete(
-        self, messages: list[ChatMessage], tier: Tier
-    ) -> Result[Completion, Error]:
-        self.calls += 1
-        return Ok(self._comp) if self._comp else Err(Error("llm", "falhou"))
+# ---- github fake (trigger + act) ---------------------------------------------------------------
 
 
 class _FakeGithub:
@@ -103,118 +92,103 @@ class _FakeGithub:
 _EPIC_ROW = (73, "Épico: Torneio", _EPIC_BODY, ["epic"], "open")
 
 
-async def test_tick_so_parecer_quando_todas_filhas_fecharam() -> None:
-    # sem autoclose: posta parecer (com marker), NÃO fecha nem cria issue.
+# ---- TRIGGER (enfileira o review engine-scoped) ------------------------------------------------
+
+
+async def _correct_runs(store: InMemoryStore, repo: str) -> list:
+    return [r for r in await store.list_runs("acme", 50) if r.agent == "epic-review"]
+
+
+async def test_trigger_enfileira_review_quando_filhas_fecharam() -> None:
+    # todas as filhas fechadas → enfileira UM run epic-review (o motor lê o código depois).
+    store = InMemoryStore()
     gh = _FakeGithub([_EPIC_ROW], {73: [_INDEX]})
-    gw = _FakeGateway()
-    out = await process_epic_closing_tick(gh, gw, repos=["acme/app"])
-    assert out == [(73, "parecer")]
-    assert len(gh.posted) == 1 and gh.posted[0][0] == 73
-    assert CONCLUSION_MARKER in gh.posted[0][1]
-    assert gh.closed == [] and gh.created == [] and gw.calls == 1
+    out = await process_epic_closing_tick(gh, store, tenant="acme", repos=["acme/app"], now=_T)
+    assert out == [(73, "review-enfileirado")]
+    runs = await _correct_runs(store, "acme/app")
+    assert len(runs) == 1 and runs[0].issue_id == "73"
 
 
-async def test_tick_autoclose_fecha_quando_completo() -> None:
-    # autoclose + completo + 0 lacunas → FECHA o épico (sem marker, idempotência por estado).
+async def test_trigger_idempotente_mesmo_conjunto_de_filhas() -> None:
+    # 2ª passada com o MESMO conjunto de filhas → NÃO re-enfileira (idempotência pela chave).
+    store = InMemoryStore()
     gh = _FakeGithub([_EPIC_ROW], {73: [_INDEX]})
-    out = await process_epic_closing_tick(gh, _FakeGateway(), repos=["acme/app"], autoclose=True)
-    assert out == [(73, "fechado")]
-    assert gh.closed == [73] and gh.created == []
-    assert CONCLUSION_MARKER not in gh.posted[0][1]  # modo autoclose não usa marker
+    await process_epic_closing_tick(gh, store, tenant="acme", repos=["acme/app"], now=_T)
+    out2 = await process_epic_closing_tick(gh, store, tenant="acme", repos=["acme/app"], now=_T)
+    assert out2 == []  # já enfileirado p/ este estado
+    assert len(await _correct_runs(store, "acme/app")) == 1
 
 
-async def test_tick_autoclose_abre_followup_quando_lacuna() -> None:
-    # autoclose + lacuna → abre issue de follow-up (filha do épico), NÃO fecha.
-    comp = Completion(text="VEREDITO: incompleto\nRESUMO: faltou doc\nLACUNAS:\n- doc end-to-end",
-                      model="judge")
-    gh = _FakeGithub([_EPIC_ROW], {73: [_INDEX]})
-    out = await process_epic_closing_tick(
-        gh, _FakeGateway(comp), repos=["acme/app"], autoclose=True
-    )
-    assert out == [(73, "follow-up")]
-    assert gh.closed == [] and len(gh.created) == 1
-    titulo, corpo = gh.created[0]
-    assert "#73" in titulo and "doc end-to-end" in corpo and "Parte do épico #73" in corpo
-    # o título NÃO pode conter "épico"/"epic": senão o is_epic dispara pelo título e o follow-up
-    # vira "épico" → é destrinchado em micro-issues ao dirigir o pai (cascata #540 → #541-554).
-    from roboto.agents.breakdown import is_epic
-    assert not is_epic(titulo, corpo), f"follow-up não pode ser épico: {titulo!r}"
-
-
-async def test_tick_pula_se_ha_filha_aberta() -> None:
-    # #292 ainda ABERTA (aparece nos opens) → épico não terminou → não posta.
+async def test_trigger_pula_se_ha_filha_aberta() -> None:
+    # #292 ainda ABERTA → épico não terminou → não enfileira.
     opens = [_EPIC_ROW, (292, "Finalização", "Parte do épico #73.", [], "open")]
+    store = InMemoryStore()
     gh = _FakeGithub(opens, {73: [_INDEX]})
-    out = await process_epic_closing_tick(gh, _FakeGateway(), repos=["acme/app"])
-    assert out == [] and gh.posted == []
+    out = await process_epic_closing_tick(gh, store, tenant="acme", repos=["acme/app"], now=_T)
+    assert out == [] and await _correct_runs(store, "acme/app") == []
 
 
-async def test_tick_nao_recria_followup_aberto_fora_do_indice() -> None:
-    # CAUSA do spam (#538/#539/#540): o follow-up que o tick cria declara "Parte do épico #N"
-    # no CORPO, mas NÃO entra no índice. Se o guard só olhasse o índice (todo fechado), ele
-    # revalidaria e criaria um follow-up NOVO a cada tick. Com o follow-up ABERTO contado como filha
-    # (pelo marcador no corpo), o tick PULA — sem revalidar, sem criar outro.
-    comp = Completion(text="VEREDITO: incompleto\nRESUMO: x\nLACUNAS:\n- y", model="judge")
-    opens = [_EPIC_ROW, (538, "Follow-up do épico #73: lacunas", "Parte do épico #73.", [], "open")]
-    gh = _FakeGithub(opens, {73: [_INDEX]})  # índice todo fechado; só o follow-up #538 aberto
-    gw = _FakeGateway(comp)
-    out = await process_epic_closing_tick(gh, gw, repos=["acme/app"], autoclose=True)
-    assert out == [] and gh.created == [] and gw.calls == 0  # não revalida nem cria outro follow-up
-
-
-async def test_followup_criado_carrega_o_marcador() -> None:
-    # o comentário que acompanha a criação do follow-up tem o FOLLOWUP_MARKER (p/ o tick CONTAR).
-    from roboto.app.epic_closing import FOLLOWUP_MARKER
-
-    comp = Completion(text="VEREDITO: incompleto\nRESUMO: x\nLACUNAS:\n- y", model="judge")
-    gh = _FakeGithub([_EPIC_ROW], {73: [_INDEX]})
-    out = await process_epic_closing_tick(
-        gh, _FakeGateway(comp), repos=["acme/app"], autoclose=True
-    )
-    assert out == [(73, "follow-up")]
-    assert FOLLOWUP_MARKER in gh.posted[0][1]  # o comentário marca → o próximo tick conta
-
-
-async def test_circuit_breaker_escala_no_teto_de_followups() -> None:
-    # CIRCUIT-BREAKER: já há 2 follow-ups (2 marcadores nos comentários) e max=2 → PARA de criar e
-    # ESCALA pro humano (posta escalada idempotente), NÃO cria o 3º follow-up. Fim do loop (#77).
-    from roboto.app.epic_closing import ESCALATION_MARKER, FOLLOWUP_MARKER
-
-    comp = Completion(text="VEREDITO: incompleto\nRESUMO: x\nLACUNAS:\n- lacuna", model="judge")
-    comments = [_INDEX, f"c1 {FOLLOWUP_MARKER}", f"c2 {FOLLOWUP_MARKER}"]  # 2 follow-ups já criados
+async def test_trigger_circuit_breaker_escala_no_teto() -> None:
+    # CIRCUIT-BREAKER: 2 follow-ups já criados (2 marcadores) + autoclose + max=2 → ESCALA, não
+    # enfileira novo review. Fim do loop (#77).
+    store = InMemoryStore()
+    comments = [_INDEX, f"c1 {FOLLOWUP_MARKER}", f"c2 {FOLLOWUP_MARKER}"]
     gh = _FakeGithub([_EPIC_ROW], {73: comments})
     out = await process_epic_closing_tick(
-        gh, _FakeGateway(comp), repos=["acme/app"], autoclose=True, max_followups=2
+        gh, store, tenant="acme", repos=["acme/app"], now=_T, autoclose=True, max_followups=2
     )
     assert out == [(73, "escala-humano")]
-    assert gh.created == []  # NÃO criou o 3º follow-up
+    assert await _correct_runs(store, "acme/app") == []  # não enfileirou review
     assert ESCALATION_MARKER in gh.posted[0][1] and "decisão humana" in gh.posted[0][1].lower()
 
 
-async def test_circuit_breaker_escala_idempotente() -> None:
-    # já escalou antes (ESCALATION_MARKER presente) → não re-posta a escalada.
-    from roboto.app.epic_closing import ESCALATION_MARKER, FOLLOWUP_MARKER
-
-    comp = Completion(text="VEREDITO: incompleto\nRESUMO: x\nLACUNAS:\n- y", model="judge")
-    comments = [_INDEX, FOLLOWUP_MARKER, FOLLOWUP_MARKER, f"{ESCALATION_MARKER} escalou"]
-    gh = _FakeGithub([_EPIC_ROW], {73: comments})
-    out = await process_epic_closing_tick(
-        gh, _FakeGateway(comp), repos=["acme/app"], autoclose=True, max_followups=2
-    )
-    assert out == [(73, "escala-humano")]
-    assert gh.posted == [] and gh.created == []  # nem re-posta a escalada nem cria follow-up
-
-
-async def test_tick_idempotente_nao_reposta() -> None:
-    # já tem comentário de conclusão (marker) → pula.
-    gh = _FakeGithub([_EPIC_ROW], {73: [_INDEX, CONCLUSION_MARKER + "\nparecer anterior"]})
-    gw = _FakeGateway()
-    out = await process_epic_closing_tick(gh, gw, repos=["acme/app"])
-    assert out == [] and gh.posted == [] and gw.calls == 0
-
-
-async def test_tick_pula_epico_sem_indice() -> None:
-    # épico sem comentário-índice (nunca destrinchado) → não conclui.
+async def test_trigger_pula_epico_sem_indice() -> None:
+    store = InMemoryStore()
     gh = _FakeGithub([_EPIC_ROW], {73: ["bla bla"]})
-    out = await process_epic_closing_tick(gh, _FakeGateway(), repos=["acme/app"])
-    assert out == [] and gh.posted == []
+    out = await process_epic_closing_tick(gh, store, tenant="acme", repos=["acme/app"], now=_T)
+    assert out == [] and await _correct_runs(store, "acme/app") == []
+
+
+# ---- act_on_verdict (age sobre o veredito que veio do MOTOR lendo o código) --------------------
+
+_CHILDREN = [(280, "x"), (289, "y")]
+
+
+async def test_act_so_parecer_sem_autoclose() -> None:
+    gh = _FakeGithub([], {})
+    conc = EpicConclusion(True, "entregue", [])
+    acao = await act_on_verdict(gh, "acme/app", 73, conc, _CHILDREN, [], autoclose=False)
+    assert acao == "parecer"
+    assert len(gh.posted) == 1 and CONCLUSION_MARKER in gh.posted[0][1]
+    assert gh.closed == [] and gh.created == []
+
+
+async def test_act_autoclose_fecha_quando_completo() -> None:
+    gh = _FakeGithub([], {})
+    conc = EpicConclusion(True, "entregue", [])  # completo + 0 lacunas (verificado no código)
+    acao = await act_on_verdict(gh, "acme/app", 73, conc, _CHILDREN, [], autoclose=True)
+    assert acao == "fechado" and gh.closed == [73] and gh.created == []
+
+
+async def test_act_autoclose_abre_followup_quando_lacuna() -> None:
+    gh = _FakeGithub([], {})
+    conc = EpicConclusion(False, "x", ["doc end-to-end"])
+    acao = await act_on_verdict(gh, "acme/app", 73, conc, _CHILDREN, [], autoclose=True)
+    assert acao == "follow-up" and len(gh.created) == 1
+    titulo, corpo = gh.created[0]
+    assert "#73" in titulo and "doc end-to-end" in corpo and "Parte do épico #73" in corpo
+    assert FOLLOWUP_MARKER in gh.posted[0][1]  # marca p/ o circuit-breaker contar
+    from roboto.agents.breakdown import is_epic
+
+    assert not is_epic(titulo, corpo)  # título sem "épico" (senão vira épico e cascata)
+
+
+async def test_act_circuit_breaker_escala_no_teto() -> None:
+    gh = _FakeGithub([], {})
+    conc = EpicConclusion(False, "x", ["mesma lacuna"])
+    comments = [f"c1 {FOLLOWUP_MARKER}", f"c2 {FOLLOWUP_MARKER}"]  # 2 já criados
+    acao = await act_on_verdict(
+        gh, "acme/app", 73, conc, _CHILDREN, comments, autoclose=True, max_followups=2
+    )
+    assert acao == "escala-humano" and gh.created == []
+    assert ESCALATION_MARKER in gh.posted[0][1]

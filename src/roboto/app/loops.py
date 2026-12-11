@@ -12,7 +12,7 @@ import logging
 import os
 from collections.abc import Awaitable, Callable
 from datetime import datetime
-from typing import Protocol
+from typing import Any, Protocol
 
 from roboto.agents.breakdown import is_epic
 from roboto.agents.refiner import IssueDraft
@@ -495,3 +495,95 @@ async def poll_tick(
             await channel.send(OutboundMessage(chat_id=msg.chat_id, text=result.value.reply))
     if tenant is not None and channel.cursor is not None:
         await store.set_channel_offset(tenant, "telegram", int(channel.cursor), now())
+
+
+class _EpicReviewGithub(Protocol):
+    # superset de EpicClosingGithub (p/ passar a act_on_verdict) + get_issue (ler o corpo do épico).
+    async def get_issue(self, repo: str, number: int) -> Result[tuple[str, str], Error]: ...
+    async def list_open_issues_full(
+        self, repo: str, *, limit: int = 20
+    ) -> Result[list[tuple[int, str, str, list[str], str]], Error]: ...
+    async def get_pr_comments(self, repo: str, number: int) -> Result[list[str], Error]: ...
+    async def comment_pr(self, repo: str, number: int, body: str) -> Result[None, Error]: ...
+    async def set_issue_state(
+        self, repo: str, number: int, state: str
+    ) -> Result[None, Error]: ...
+    async def create_issue(self, repo: str, title: str, body: str) -> Result[Any, Error]: ...
+
+
+def _epic_review_prompt(
+    repo: str, epic: int, title: str, body: str, children: list[tuple[int, str]]
+) -> str:
+    """Prompt do review de fechamento ENGINE-SCOPED: manda o motor LER O CÓDIGO (não adivinhar pelos
+    títulos — era a causa do loop #77) e confirmar cada item do DoD antes de apontar lacuna."""
+    entregues = "\n".join(f"- #{n} — {t}" for n, t in children) or "- (ver índice no épico)"
+    return (
+        f"Você é REVISOR de ÉPICOS. Avalie se o ÉPICO #{epic} foi cumprido PONTA A PONTA — mas NÃO "
+        f"adivinhe pelos títulos: LEIA O CÓDIGO do repositório `{repo}` para CONFIRMAR cada item. "
+        "Use as ferramentas de leitura (grep/read/find) para verificar no código REAL se os "
+        "entregáveis do DoD existem (funções, arquivos, testes). Só aponte lacuna CONFIRMADA "
+        "ausente lendo o código — NÃO invente lacuna por falta de certeza (prefira 'nenhuma').\n\n"
+        f"ÉPICO: {title}\n\nOBJETIVO / DoD (corpo do épico):\n{body}\n\n"
+        f"SUB-ISSUES ENTREGUES (todas fechadas):\n{entregues}\n\n"
+        "Ao TERMINAR a leitura, responda EXATAMENTE neste formato (em português):\n"
+        "VEREDITO: completo|incompleto\n"
+        "RESUMO: <2-4 linhas citando ARQUIVOS/FUNÇÕES que você LEU como evidência>\n"
+        "LACUNAS:\n- <cada lacuna CONFIRMADA ausente no código; se não houver, escreva 'nenhuma'>"
+    )
+
+
+def _verdict_text(msgs: list[str]) -> str:
+    """A última mensagem do motor que contém o VEREDITO (ele fala antes de concluir)."""
+    for m in reversed(msgs):
+        if "VEREDITO" in m.upper():
+            return m
+    return msgs[-1] if msgs else ""
+
+
+async def process_epic_review_tick(
+    engine: CodingEngine, store: Store, github: _EpicReviewGithub, *,
+    tenant: str, chat_id: str, now: Callable[[], datetime],
+    lease_seconds: int = 1800, autoclose: bool = False, max_followups: int = 2,
+) -> None:
+    """Review de fechamento de épico ENGINE-SCOPED: o motor LÊ O CÓDIGO do repo e dá o veredito —
+    fim do juiz cego que avaliava só pelos títulos e inventava lacunas, loopando o #77. Claima um
+    run `agent='epic-review'` (enfileirado pelo trigger `process_epic_closing_tick`), roda o motor
+    com um prompt de verificação read-only, parseia VEREDITO/LACUNAS e age via `act_on_verdict`
+    (parecer / follow-up com circuit-breaker / fecha / escala)."""
+    from roboto.app.epic_closing import act_on_verdict, extract_children, parse_conclusion
+
+    moment = now()
+    run = await store.claim_next_queued(tenant, moment, lease_seconds, agent="epic-review")
+    if run is None:
+        return
+    if not run.issue_id.isdigit():
+        await store.set_state(run.id, RunState.FAILED, now())
+        return
+    epic = int(run.issue_id)
+    got = await github.get_issue(run.repo, epic)
+    if not isinstance(got, Ok):
+        await store.set_state(run.id, RunState.FAILED, now())
+        return
+    title, body = got.value
+    gc = await github.get_pr_comments(run.repo, epic)
+    comments = gc.value if isinstance(gc, Ok) else []
+    children = extract_children(comments)
+    prompt = _epic_review_prompt(run.repo, epic, title, body, children)
+    res = await drive_turn(engine, store, run=run, chat_id=chat_id, now=now(), prompt=prompt)
+    if isinstance(res, Err):
+        return  # drive_turn já marcou FAILED (com motivo no feed)
+    if res.value is TurnOutcome.WAITING:
+        return  # pausou esperando humano
+    events = await store.session_events(run.id, 0, 500)
+    msgs = [e.text for e in events if e.kind == "message" and e.text.strip()]
+    conc = parse_conclusion(_verdict_text(msgs))
+    acao = await act_on_verdict(
+        github, run.repo, epic, conc, children, comments,
+        autoclose=autoclose, max_followups=max_followups,
+    )
+    await store.append_session_event(
+        run.tenant, run.id, "message", now(),
+        text=f"🧮 review de fechamento do épico #{epic}: {acao} "
+        f"(veredito: {'completo' if conc.completo else 'incompleto'}, lido do código).",
+    )
+    await store.set_state(run.id, RunState.DONE, now())
