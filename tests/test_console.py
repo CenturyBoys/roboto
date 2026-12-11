@@ -364,14 +364,18 @@ async def test_pr_diff_endpoint() -> None:
 class _FakeIssues:
     def __init__(
         self, items: list[tuple[int, str, list[str]]], body: str = "corpo da issue",
-        ci_failures: str = "",
+        ci_failures: str = "", mergeable_state: str = "clean",
     ) -> None:
         self._items = items
         self._body = body
         self._ci_failures = ci_failures
+        self._mergeable_state = mergeable_state
 
     async def check_failures(self, repo: str, number: int) -> Result[str, Error]:
         return Ok(self._ci_failures)  # "" = CI verde (default)
+
+    async def pr_mergeable_state(self, repo: str, number: int) -> Result[str, Error]:
+        return Ok(getattr(self, "_mergeable_state", "clean"))  # default sem conflito
 
     async def list_open_issues_rich(
         self, repo: str, *, limit: int = 20
@@ -467,6 +471,19 @@ async def test_review_action_ci_vermelho_bloqueia() -> None:
         r = (await c.post("/prs/333/review", headers=_AUTH)).json()
     assert r["approved"] is False
     assert any("CI vermelho" in i for i in r["issues"])
+
+
+async def test_review_action_conflito_bloqueia() -> None:
+    # GATE DE CONFLITO (caso do #368/#582): o juiz aprovaria (gateway ""), mas o PR CONFLITA com a
+    # base (mergeable_state=dirty) → o review NÃO aprova; injeta o bloqueador de conflito.
+    store = InMemoryStore()
+    src = _FakeIssues([], mergeable_state="dirty")
+    async with _console(
+        store, issues=src, default_repo="acme/app", gateway=_FakeGateway("")
+    ) as c:
+        r = (await c.post("/prs/582/review", headers=_AUTH)).json()
+    assert r["approved"] is False
+    assert any("onflito" in i for i in r["issues"])
 
 
 async def test_issues_endpoint_unconfigured() -> None:

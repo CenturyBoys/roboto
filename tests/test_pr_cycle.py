@@ -208,6 +208,9 @@ class _FakeGithub:
     async def check_failures(self, repo: str, number: int) -> Result[str, Error]:
         return Ok(self.ci_errs)  # #233: "" = CI verde; não-vazio = erro real da CI
 
+    async def pr_mergeable_state(self, repo: str, number: int) -> Result[str, Error]:
+        return Ok(getattr(self, "mergeable_state", "clean"))  # default sem conflito
+
     async def set_issue_state(self, repo: str, number: int, state: str) -> Result[None, Error]:
         self.issue_states.append((number, state))
         return Ok(None)

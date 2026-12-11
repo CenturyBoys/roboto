@@ -423,3 +423,15 @@ def test_ci_blocker_finding_so_quando_vermelho() -> None:
     b = ci_blocker_finding("tsc: error TS2345 em x.ts")
     assert b is not None and b.severidade == "bloqueador"
     assert "tsc" in b.evidencia
+
+
+def test_conflict_blocker_finding_so_quando_dirty() -> None:
+    from roboto.agents.review import conflict_blocker_finding
+
+    # só 'dirty' (conflito) bloqueia; clean/behind/blocked/vazio não (são fila/CI, outro gate)
+    assert conflict_blocker_finding("clean") is None
+    assert conflict_blocker_finding("behind") is None
+    assert conflict_blocker_finding("") is None
+    b = conflict_blocker_finding("dirty")
+    assert b is not None and b.severidade == "bloqueador"
+    assert "conflito" in b.titulo.lower()

@@ -156,6 +156,9 @@ class IssueSource(Protocol):
 
     async def check_failures(self, repo: str, number: int) -> Result[str, Error]: ...
 
+    # mergeable_state do PR ('clean'/'dirty'/'behind'/…) — 'dirty' = conflito (gate de conflito).
+    async def pr_mergeable_state(self, repo: str, number: int) -> Result[str, Error]: ...
+
     async def get_pr_diff(self, repo: str, number: int) -> Result[str, Error]: ...
 
     async def submit_review(
@@ -1114,6 +1117,15 @@ def console_routes(
                 ),
                 *findings,
             ]
+        # GATE DE CONFLITO: PR que conflita com a base (mergeable_state='dirty') não pode ser
+        # aprovado — o diff revisado NÃO reflete o merge (run #368 aprovou o #582 CONFLICTING). O
+        # harness injeta o bloqueador (determinístico); resolve-se o conflito e re-revisa.
+        from roboto.agents.review import conflict_blocker_finding
+
+        ms = await issues.pr_mergeable_state(repo, number)
+        conflito = conflict_blocker_finding(ms.value if isinstance(ms, Ok) else "")
+        if conflito is not None:
+            findings = [conflito, *findings]
         inline, body, aprovado = montar_review(findings)
         body += f"\n{BOT_MARKER}"
         # tenta INLINE (submit_review); se o GitHub recusar as linhas (fora do diff), cai no resumo

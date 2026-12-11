@@ -358,6 +358,21 @@ def ci_blocker_finding(ci_err: str) -> Finding | None:
     )
 
 
+def conflict_blocker_finding(mergeable_state: str) -> Finding | None:
+    """O PR CONFLITA com a base (``mergeable_state='dirty'``) → BLOQUEADOR de review. O juiz lê o
+    DIFF da branch, que NÃO reflete o resultado do merge; aprovar seria enganoso (run #368 aprovou
+    o PR #582 CONFLICTING). O conflito tem de ser resolvido ANTES — aí o review roda de novo sobre
+    o diff resolvido. Determinístico, não LLM. Só 'dirty' bloqueia (behind/blocked são fila/CI)."""
+    if (mergeable_state or "").strip().lower() != "dirty":
+        return None
+    return Finding(
+        titulo="Conflito de merge — não aprovo até resolver (o diff não reflete o merge)",
+        severidade="bloqueador", arquivo="-", linha=0, confianca="alta",
+        evidencia="mergeable_state=dirty (o PR conflita com a base)",
+        recomendacao="Resolva o conflito com a base; o review roda de novo sobre o diff resolvido.",
+    )
+
+
 async def review_pr_findings(
     pr: PullRequest, gateway: ModelGateway, *, reviewer: str,
     verify_findings: list[str] | None = None, contexto_previo: list[str] | None = None,
