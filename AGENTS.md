@@ -71,6 +71,11 @@ npm run build               # gera o SPA em src/roboto/web/static (servido pelo 
 - **Right-sizing de modelo**: check determinístico → Jev → frontier (barato-primeiro).
 - **Quem gera não valida**: review por agente ≠ autor.
 - **Output do modelo = proposta; política determinística decide.**
+- **Agente/juiz decide com a EVIDÊNCIA REAL, nunca cego**: quem avalia (review, fechamento de épico,
+  refino) recebe do HARNESS a evidência determinística — **lê o código** (engine-scoped, não adivinha
+  por título), o **estado da CI** (`check_failures`) e do **conflito** (`pr_mergeable_state`) — e um
+  gate injeta o bloqueador. Não se confia que o modelo cheque sozinho. (Bugs do juiz cego: loop de
+  follow-up do épico #77; review aprovando sobre CI vermelha / PR em conflito.)
 
 ## Limites operacionais (o agente NUNCA faz)
 - Commitar segredo (ver `.gitignore`; senha do ansible-vault em `.ansible.vault_pass`, nunca versionada).
