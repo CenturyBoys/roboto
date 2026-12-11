@@ -95,6 +95,9 @@ class OpenPrLister(Protocol):
     # True se algum check falhou no commit (check_suite failed, #166) — antecipa o disparo
     async def checks_failed(self, repo: str, sha: str) -> Result[bool, Error]: ...
 
+    # mergeable_state do PR ('clean'/'dirty'/…) — 'dirty' = conflito (dispara o conflict-resolve)
+    async def pr_mergeable_state(self, repo: str, number: int) -> Result[str, Error]: ...
+
 
 async def process_pr_poll_tick(
     github: OpenPrLister,
@@ -105,6 +108,7 @@ async def process_pr_poll_tick(
     now: Callable[[], datetime],
     debounce_seconds: int = 1800,
     max_correct: int = 3,
+    resolve_conflicts: bool = False,
 ) -> None:
     """Laço do gatilho por polling (#166): por repo, lista os PRs abertos, aplica o debounce e, para
     cada PR que ESTABILIZOU num sha novo, enfileira um run `agent='correct'` (re-review → corrige/
@@ -118,6 +122,29 @@ async def process_pr_poll_tick(
         for number, head_sha, author in prs.value:
             if is_bot_author(author):
                 continue  # PR de bot de dependência (renovate/dependabot) — fleet não revisa
+            # GATE DE CONFLITO (fecha o deadlock do #582): PR `dirty` (conflita com a base) → o
+            # motor RESOLVE o conflito ANTES, independente de aprovação. Sem isto, o review bloqueia
+            # por conflito (não aprova) e o auto-merge (que resolve) só roda em APROVADO → o PR
+            # encalha pra sempre. Idempotente pelo sha; cap (anti-spam). Só com o motor
+            # de conflito ligado (resolve_conflicts); senão deixa pro humano. `dirty` → resolve e
+            # pula o correct/review DESTE tick (o re-review vem depois, sobre o diff resolvido).
+            if resolve_conflicts:
+                ms = await github.pr_mergeable_state(repo, number)
+                if isinstance(ms, Ok) and ms.value == "dirty":
+                    n_conflict = await store.count_runs(tenant, repo, str(number), "conflict")
+                    if n_conflict < max_correct:
+                        ev = GithubEvent(
+                            tenant=tenant, repo=repo, issue_id=str(number), agent="conflict",
+                            idempotency_key=f"poll-conflict:{repo}:{number}:{head_sha}",
+                        )
+                        await store.insert_run_if_absent(ev, moment)
+                    elif (tenant, repo, number) not in _correct_cap_warned:
+                        _correct_cap_warned.add((tenant, repo, number))
+                        _log.warning(
+                            "pr_poll: PR %s#%s conflito não resolvido após %s tentativas — humano.",
+                            repo, number, n_conflict,
+                        )
+                    continue  # dirty → resolve o conflito primeiro; não roda correct/review agora
             prev = await store.get_pr_state(tenant, repo, number)
             # checa CI de qualquer PR ESTÁVEL (já visto neste sha) — inclusive os já avaliados, p/
             # pegar a CI que VIRA vermelha DEPOIS do review (resiliência). CI falhou -> antecipa o

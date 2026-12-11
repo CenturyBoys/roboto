@@ -565,6 +565,7 @@ async def _run_daemon(config: Config, store: Store) -> None:
             await process_pr_poll_tick(
                 adapters.github, store, tenant=config.tenant, repos=poll_repos,
                 now=_now, debounce_seconds=poll_debounce, max_correct=_max_correct,
+                resolve_conflicts=_auto_merge_on,  # resolver conflito usa o motor (= auto-merge)
             )
 
         from roboto.app.automerge import process_automerge_tick
