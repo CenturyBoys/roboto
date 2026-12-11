@@ -31,6 +31,21 @@ async def test_push_raises_when_remote_missing(tmp_path: Path) -> None:
     assert "push" in str(exc.value)  # mensagem aponta o comando que falhou
 
 
+async def test_git_pendurado_estoura_timeout(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # anti-pendura (#618): um git que trava → GitError por TIMEOUT (não fica preso). Força um
+    # timeout minúsculo e roda um comando que bloqueia (`git -c alias.z='!sleep 5' z`).
+    import roboto.app.git_ops as gops
+
+    _init_repo(tmp_path)
+    monkeypatch.setattr(gops, "_GIT_TIMEOUT", 0.3)
+    git = SubprocessGit(str(tmp_path))
+    with pytest.raises(GitError) as exc:
+        await git._exec("-c", "alias.z=!sleep 5", "z")  # git que trava 5s > timeout 0.3s
+    assert "pendurou" in str(exc.value)
+
+
 def _git(cwd: Path, *args: str) -> str:
     return subprocess.run(
         ["git", "-C", str(cwd), *args], capture_output=True, text=True, check=False,

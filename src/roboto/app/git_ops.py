@@ -6,6 +6,12 @@ Usado no container do runner, com cwd = checkout do repo. Commit/push como ident
 from __future__ import annotations
 
 import asyncio
+import os
+
+# teto por comando git (anti-pendura): um `git` que trava (lock, credencial, rede, merge pela
+# metade) deixava o conflict/correct preso PRA SEMPRE — o `communicate()` não tinha timeout, então
+# dezenas de git ficavam zumbi e o run nunca saía de RUNNING (#618). Estourou → mata + GitError.
+_GIT_TIMEOUT = float(os.environ.get("ROBOTO_GIT_TIMEOUT", "180"))
 
 # filtro de mensagem p/ `filter-branch --msg-filter`: lê a mensagem no stdin e escreve LIMPA no
 # stdout (sem co-autor de IA / rodapé de ferramenta — mesma regra do commit_hygiene). `|| true`
@@ -24,33 +30,41 @@ class SubprocessGit:
     def __init__(self, workdir: str) -> None:
         self._cwd = workdir
 
-    async def _git(self, *args: str) -> int:
+    async def _exec(self, *args: str) -> tuple[int, bytes, bytes]:
+        """Roda `git *args` com TIMEOUT (anti-pendura): estourou → mata o processo + GitError, em
+        vez de deixar o run preso em RUNNING pra sempre. Devolve (returncode, stdout, stderr)."""
         proc = await asyncio.create_subprocess_exec(
             "git", *args, cwd=self._cwd,
             stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.PIPE,
         )
-        await proc.communicate()
-        return proc.returncode or 0
+        try:
+            out, err = await asyncio.wait_for(proc.communicate(), _GIT_TIMEOUT)
+        except TimeoutError:
+            proc.kill()
+            try:
+                await proc.wait()  # reap o processo morto (senão vira zumbi)
+            except ProcessLookupError:
+                pass
+            raise GitError(
+                f"git {args[0]} pendurou (> {int(_GIT_TIMEOUT)}s) — matei o processo"
+            ) from None
+        return proc.returncode or 0, out, err
+
+    async def _git(self, *args: str) -> int:
+        rc, _out, _err = await self._exec(*args)
+        return rc
 
     async def _git_checked(self, *args: str) -> None:
         """Roda o git e LEVANTA GitError se falhar — não mascara a falha. Inclui stdout+stderr no
         motivo (hooks como pre-commit costumam imprimir no stdout)."""
-        proc = await asyncio.create_subprocess_exec(
-            "git", *args, cwd=self._cwd,
-            stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.PIPE,
-        )
-        out, err = await proc.communicate()
-        if (proc.returncode or 0) != 0:
+        rc, out, err = await self._exec(*args)
+        if rc != 0:
             saida = (err.decode(errors="replace") + out.decode(errors="replace")).strip()
-            raise GitError(f"git {args[0]} falhou (code {proc.returncode}): {saida[:400]}")
+            raise GitError(f"git {args[0]} falhou (code {rc}): {saida[:400]}")
 
     async def _git_out(self, *args: str) -> str:
-        proc = await asyncio.create_subprocess_exec(
-            "git", *args, cwd=self._cwd,
-            stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.PIPE,
-        )
-        out, _ = await proc.communicate()
-        return out.decode(errors="replace") if (proc.returncode or 0) == 0 else ""
+        rc, out, _err = await self._exec(*args)
+        return out.decode(errors="replace") if rc == 0 else ""
 
     async def prepare_branch(self, name: str) -> None:
         # checked: se o checkout falhar, commit/push iriam pra branch errada em silêncio
