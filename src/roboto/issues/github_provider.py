@@ -64,6 +64,9 @@ class GithubIssueClient(Protocol):
     ) -> Result[None, Error]: ...
     async def add_label(self, repo: str, number: int, label: str) -> Result[None, Error]: ...
     async def remove_label(self, repo: str, number: int, label: str) -> Result[None, Error]: ...
+    async def add_assignee(
+        self, repo: str, number: int, login: str
+    ) -> Result[None, Error]: ...
     async def comment_pr(self, repo: str, number: int, body: str) -> Result[None, Error]: ...
     async def get_pr_comments(self, repo: str, number: int) -> Result[list[str], Error]: ...
 
@@ -160,6 +163,9 @@ class GithubIssueProvider:
     async def remove_label(self, id: IssueId, label: str) -> Result[None, Error]:
         return await self._client.remove_label(id.workspace, id.number, label)
 
+    async def add_assignee(self, id: IssueId, login: str) -> Result[None, Error]:
+        return await self._client.add_assignee(id.workspace, id.number, login)
+
     async def comment(self, id: IssueId, body: str) -> Result[None, Error]:
         # o endpoint de comentários do GitHub (/issues/{n}/comments) é compartilhado issue↔PR.
         return await self._client.comment_pr(id.workspace, id.number, body)
@@ -231,6 +237,14 @@ class GithubPrProvider:
     ) -> Result[list[tuple[int, str, str]], Error]:
         return await self._client.list_open_prs_titled(workspace)
 
+    async def list_open_prs(
+        self, workspace: str
+    ) -> Result[list[tuple[int, str, str]], Error]:
+        return await self._client.list_open_prs(workspace)
+
+    async def checks_failed(self, workspace: str, sha: str) -> Result[bool, Error]:
+        return await self._client.checks_failed(workspace, sha)
+
     async def check_failures(self, id: PrId) -> Result[str, Error]:
         return await self._client.check_failures(id.workspace, id.number)
 
@@ -300,6 +314,9 @@ class GithubForge:
     async def remove_label(self, id: IssueId, label: str) -> Result[None, Error]:
         return await self._issues.remove_label(id, label)
 
+    async def add_assignee(self, id: IssueId, login: str) -> Result[None, Error]:
+        return await self._issues.add_assignee(id, login)
+
     async def comment(self, id: IssueId, body: str) -> Result[None, Error]:
         return await self._issues.comment(id, body)
 
@@ -350,6 +367,14 @@ class GithubForge:
         self, workspace: str
     ) -> Result[list[tuple[int, str, str]], Error]:
         return await self._prs.list_open_prs_titled(workspace)
+
+    async def list_open_prs(
+        self, workspace: str
+    ) -> Result[list[tuple[int, str, str]], Error]:
+        return await self._prs.list_open_prs(workspace)
+
+    async def checks_failed(self, workspace: str, sha: str) -> Result[bool, Error]:
+        return await self._prs.checks_failed(workspace, sha)
 
     async def check_failures(self, id: PrId) -> Result[str, Error]:
         return await self._prs.check_failures(id)

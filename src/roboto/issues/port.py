@@ -216,6 +216,11 @@ class IssueProvider(Protocol):
 
     async def remove_label(self, id: IssueId, label: str) -> Result[None, Error]: ...
 
+    async def add_assignee(self, id: IssueId, login: str) -> Result[None, Error]:
+        """Atribui ``login`` como assignee (o fleet 'levanta a mão' ao assumir — #150).
+        Best-effort: o chamador loga e segue em erro (não barra o ciclo)."""
+        ...
+
     async def comment(self, id: IssueId, body: str) -> Result[None, Error]:
         """Posta um comentário (trilha/aviso) na issue."""
         ...
@@ -300,6 +305,18 @@ class PullRequestProvider(Protocol):
         """(número, título, autor) dos PRs abertos — alimenta a lista de 'Revisar PR' no cockpit."""
         ...
 
+    async def list_open_prs(
+        self, workspace: str
+    ) -> Result[list[tuple[int, str, str]], Error]:
+        """(número, head_sha, autor) dos PRs abertos — alimenta o POLLING (B) e o auto-merge. O
+        head_sha dirige o debounce do poll; o autor deixa pular PR de bot (renovate/dependabot)."""
+        ...
+
+    async def checks_failed(self, workspace: str, sha: str) -> Result[bool, Error]:
+        """True se algum check-run do commit FALHOU (gatilho check_suite failed) — antecipa o
+        disparo do poll sem esperar o debounce."""
+        ...
+
     async def check_failures(self, id: PrId) -> Result[str, Error]:
         """Resumo das checagens de CI que falharam (vazio = tudo verde/sem CI)."""
         ...
@@ -313,3 +330,8 @@ class PullRequestProvider(Protocol):
     async def update_pr_branch(self, id: PrId) -> Result[str, Error]: ...
 
     async def merge_pr(self, id: PrId) -> Result[bool, Error]: ...
+
+
+class Forge(IssueProvider, PullRequestProvider, Protocol):
+    """Code forge que implementa AMBOS os ports (ex.: GitHub) — pr_cycle/correct/revert
+    precisam de issue E PR no mesmo objeto."""

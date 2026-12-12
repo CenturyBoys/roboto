@@ -496,7 +496,7 @@ async def _run_daemon(config: Config, store: Store) -> None:
             await process_pr_run_tick(
                 impl_engine,
                 adapters.gateway,
-                adapters.github,
+                _forge,
                 store,
                 tenant=config.tenant,
                 workdir_root="/work",
@@ -537,7 +537,7 @@ async def _run_daemon(config: Config, store: Store) -> None:
         async def _run_correct() -> None:
             # B: corrige um PR já aberto conforme o review (no branch do PR). reviewer≠autor.
             await process_correct_tick(
-                impl_engine, adapters.gateway, adapters.github, store,
+                impl_engine, adapters.gateway, _forge, store,
                 tenant=config.tenant, workdir_root="/work", reviewer="review",
                 git_factory=lambda ws: SubprocessGit(ws), now=_now, base=config.base_branch,
                 repo_bases=config.repo_bases,  # base POR-REPO (#331)
@@ -548,7 +548,7 @@ async def _run_daemon(config: Config, store: Store) -> None:
             from roboto.app.revert import process_revert_tick
 
             await process_revert_tick(
-                adapters.github, store,
+                _forge, store,
                 tenant=config.tenant, workdir_root="/work",
                 git_factory=lambda ws: SubprocessGit(ws), now=_now, base=config.base_branch,
                 repo_bases=config.repo_bases,  # base POR-REPO (#331)
@@ -565,7 +565,7 @@ async def _run_daemon(config: Config, store: Store) -> None:
 
         async def _run_pr_poll() -> None:
             await process_pr_poll_tick(
-                adapters.github, store, tenant=config.tenant, repos=poll_repos,
+                _pr_provider, store, tenant=config.tenant, repos=poll_repos,
                 now=_now, debounce_seconds=poll_debounce, max_correct=_max_correct,
                 resolve_conflicts=_auto_merge_on,  # resolver conflito usa o motor (= auto-merge)
             )
@@ -618,7 +618,7 @@ async def _run_daemon(config: Config, store: Store) -> None:
             # auto-merge RESILIENTE (#370): mergeia PR aprovado quando ficar CLEAN, re-tenta e
             # escala após N. Conflito → motor (Nível 2, #376). Escalada → notifica o humano (#384).
             await process_automerge_tick(
-                adapters.github, store, tenant=config.tenant, repos=poll_repos,
+                _pr_provider, store, tenant=config.tenant, repos=poll_repos,
                 enabled=_auto_merge_on, on_conflict=_enqueue_conflict, on_escalate=_notify_escalate,
             )
 
@@ -626,19 +626,26 @@ async def _run_daemon(config: Config, store: Store) -> None:
             # Nível 2 (#376): o motor resolve o conflito de conteúdo na branch do PR; vai pro review
             # (nunca auto-merge cego). Usa o motor de IMPL (edita código).
             await process_conflict_tick(
-                adapters.github, store, impl_engine, tenant=config.tenant, workdir_root="/work",
+                _forge, store, impl_engine, tenant=config.tenant, workdir_root="/work",
                 chat_id=config.chat_id, base=config.base_branch, repo_bases=config.repo_bases,
             )
 
         # projeção do estado da issue -> label `estado:*` no GitHub (#161). Estado canônico = run
         # mais recente da issue; GitHub é adapter. `_label_seen` deduplica por processo.
         from roboto.app.issue_state import project_issue_labels_tick
-        from roboto.issues.github_provider import GithubIssueProvider, GithubPrProvider
+        from roboto.issues.github_provider import (
+            GithubForge,
+            GithubIssueProvider,
+            GithubPrProvider,
+        )
 
         # portas da Trilha P: issue (status/grafo/second brain) e PR/CI (code forge, §8.7). Os ticks
-        # falam com as PORTAS, não com o client GitHub direto; o adapter traduz p/ o GitHub.
+        # falam com as PORTAS, não com o client GitHub direto; o adapter traduz p/ o GitHub. O
+        # `_forge` compõe os dois ports p/ quem precisa de issue E PR no mesmo objeto (pr_cycle/
+        # correct/revert/conflict).
         _issue_provider = GithubIssueProvider(adapters.github)
         _pr_provider = GithubPrProvider(adapters.github)
+        _forge = GithubForge(adapters.github)
         _label_seen: dict[tuple[str, str], str] = {}
 
         async def _run_labels() -> None:
