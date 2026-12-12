@@ -10,21 +10,9 @@ o bloco `driver` (runs ativos, do banco) é montado fresco no handler, pois muda
 
 from __future__ import annotations
 
-from typing import Protocol
-
 from roboto.app.issue_graph import IssueGraph, RawIssue, build_graph
-from roboto.orchestrator.model import Error
-from roboto.result import Err, Ok, Result
-
-
-class TreeIssueSource(Protocol):
-    async def list_open_issues_full(
-        self, repo: str, *, limit: int = 20
-    ) -> Result[list[tuple[int, str, str, list[str], str]], Error]: ...
-
-    async def native_issue_links(
-        self, repo: str, numbers: list[int]
-    ) -> Result[list[tuple[int, int, str]], Error]: ...
+from roboto.issues.port import IssueProvider
+from roboto.result import Err, Ok
 
 
 def graph_payload(repo: str, graph: IssueGraph) -> dict[str, object]:
@@ -47,7 +35,7 @@ def graph_payload(repo: str, graph: IssueGraph) -> dict[str, object]:
 
 
 async def compute_tree_payload(
-    issues: TreeIssueSource, repo: str, *, limit: int = 100
+    issues: IssueProvider, repo: str, *, limit: int = 100
 ) -> dict[str, object]:
     """Monta o payload do grafo cruzando NOSSAS deps (corpo) + NATIVAS do GitHub (GraphQL). É a
     parte CARA (bate no GitHub). Usada pelo tick (fundo) e pelo handler (fallback de boot) — mesma
@@ -59,11 +47,18 @@ async def compute_tree_payload(
             "error": full.error.message,
         }
     raws = [
-        RawIssue(number=n, title=t, body=b, labels=lbls, state=st)
-        for n, t, b, lbls, st in full.value
+        RawIssue(
+            number=issue.id.number, title=issue.title, body=issue.body,
+            labels=issue.labels, state=issue.state,
+        )
+        for issue in full.value
     ]
-    native = await issues.native_issue_links(repo, [r.number for r in raws])
-    native_edges = native.value if isinstance(native, Ok) else []  # Err → só as nossas
+    native = await issues.native_issue_links(repo, [issue.id for issue in full.value])
+    native_edges = (
+        [(s.number, t.number, kind) for s, t, kind in native.value]
+        if isinstance(native, Ok)
+        else []  # Err → só as nossas
+    )
     return graph_payload(repo, build_graph(raws, native_edges))
 
 

@@ -34,7 +34,7 @@ from roboto.app.session_hub import SessionHub
 from roboto.config import BOOTSTRAP_KEYS, Config, load_config, settable_from_env
 from roboto.engines.port import CodingEngine
 from roboto.engines.stub import StubEngine
-from roboto.issues.github_provider import GithubIssueProvider
+from roboto.issues.github_provider import GithubForge, GithubIssueProvider
 from roboto.llm.decide import Decider
 from roboto.orchestrator.core import publish_outbox, sweep
 from roboto.orchestrator.model import GithubEvent, Run, RunState
@@ -111,8 +111,10 @@ async def _run_daemon(config: Config, store: Store) -> None:
     adapters = build_adapters(config, store)  # router inclui telegram_question
     # porta de issue (Trilha P): os ticks (poll/refine/comment/driver/…) falam com a PORTA, não com
     # o client GitHub direto. Criada AQUI (fora do bloco do motor) pois o `_poll` do Telegram a usa
-    # e roda em qualquer engine. O `_pr_provider`/`_forge` (code forge) ficam no bloco do motor.
+    # e roda em qualquer engine. O `_forge` (issue + PR na mesma superfície) também sobe aqui pois o
+    # `build_app`/console o consome fora do bloco do motor; o `_pr_provider` fica no bloco do motor.
     _issue_provider = GithubIssueProvider(adapters.github)
+    _forge = GithubForge(adapters.github)
     hub = SessionHub()  # sessões vivas do co-piloto (Fatia 5); o driver interativo as registra
 
     # switcher de modelo por etapa (trilha I): troca sem restart. Valores iniciais = config/env;
@@ -215,7 +217,7 @@ async def _run_daemon(config: Config, store: Store) -> None:
             api_key=config.models.openrouter_api_key, model=config.jev_model
         )
     app = build_app(
-        store, config=config, hub=hub, issue_source=adapters.github,
+        store, config=config, hub=hub, issue_source=_forge,
         gateway=adapters.gateway, decider=console_decider, start_session=start_live_session,
         live_models=live_models, live_accounts=live_accounts,
     )
@@ -638,14 +640,13 @@ async def _run_daemon(config: Config, store: Store) -> None:
         # projeção do estado da issue -> label `estado:*` no GitHub (#161). Estado canônico = run
         # mais recente da issue; GitHub é adapter. `_label_seen` deduplica por processo.
         from roboto.app.issue_state import project_issue_labels_tick
-        from roboto.issues.github_provider import GithubForge, GithubPrProvider
+        from roboto.issues.github_provider import GithubPrProvider
 
         # portas da Trilha P: issue (status/grafo/second brain) e PR/CI (code forge, §8.7). Os ticks
         # falam com as PORTAS, não com o client GitHub direto; o adapter traduz p/ o GitHub. O
-        # `_issue_provider` já foi criado no topo (o `_poll` o usa). O `_forge` compõe os dois ports
-        # p/ quem precisa de issue E PR no mesmo objeto (pr_cycle/correct/revert/conflict).
+        # `_issue_provider` e o `_forge` já foram criados no topo (o `_poll`/console os usam); aqui
+        # só o `_pr_provider` (code forge puro) que vive no bloco do motor.
         _pr_provider = GithubPrProvider(adapters.github)
-        _forge = GithubForge(adapters.github)
         _label_seen: dict[tuple[str, str], str] = {}
 
         async def _run_labels() -> None:
@@ -793,7 +794,7 @@ async def _run_daemon(config: Config, store: Store) -> None:
 
             for repo_alvo in poll_repos:
                 try:
-                    payload = await compute_tree_payload(adapters.github, repo_alvo, limit=100)
+                    payload = await compute_tree_payload(_issue_provider, repo_alvo, limit=100)
                     tree_cache().set(repo_alvo, payload)
                 except Exception as exc:  # noqa: BLE001 — best-effort; mantém o snapshot anterior
                     logger.warning("tree-snapshot: %s falhou: %s", repo_alvo, exc)

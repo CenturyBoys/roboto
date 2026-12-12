@@ -12,7 +12,7 @@ from roboto.app.loops import process_refine_tick
 from roboto.app.session_hub import SessionHub
 from roboto.engines.port import EngineEvent, EngineEventKind
 from roboto.engines.stub import StubEngine
-from roboto.issues.port import Issue, IssueId, IssueRef
+from roboto.issues.port import Issue, IssueId, IssueRef, PrId
 from roboto.llm.port import ChatMessage, Completion, Tier
 from roboto.orchestrator.model import Engine, Error, GithubEvent, InteractionKind, Run, RunState
 from roboto.orchestrator.store import InMemoryStore
@@ -363,6 +363,10 @@ async def test_pr_diff_endpoint() -> None:
 
 
 class _FakeIssues:
+    """Fake canônico do ``Forge`` (issue + PR) que o console consome — espelha o ``_FakeGithub`` do
+    test_pr_cycle. Issue keyed por ``IssueId``, PR por ``PrId``; os hooks de asserção (``updated``/
+    ``commented``/``reviewed``) guardam o NÚMERO p/ os testes seguirem valendo."""
+
     def __init__(
         self, items: list[tuple[int, str, list[str]]], body: str = "corpo da issue",
         ci_failures: str = "", mergeable_state: str = "clean",
@@ -372,43 +376,62 @@ class _FakeIssues:
         self._ci_failures = ci_failures
         self._mergeable_state = mergeable_state
 
-    async def check_failures(self, repo: str, number: int) -> Result[str, Error]:
+    async def check_failures(self, id: PrId) -> Result[str, Error]:
         return Ok(self._ci_failures)  # "" = CI verde (default)
 
-    async def pr_mergeable_state(self, repo: str, number: int) -> Result[str, Error]:
-        return Ok(getattr(self, "_mergeable_state", "clean"))  # default sem conflito
+    async def pr_mergeable_state(self, id: PrId) -> Result[str, Error]:
+        return Ok(self._mergeable_state)  # default sem conflito
 
-    async def list_open_issues_rich(
-        self, repo: str, *, limit: int = 20
-    ) -> Result[list[tuple[int, str, list[str]]], Error]:
-        return Ok(self._items)
+    async def list_open_issues_full(
+        self, workspace: str, *, limit: int = 50
+    ) -> Result[list[Issue], Error]:
+        return Ok(
+            [
+                Issue(
+                    id=IssueId.github(workspace, n), title=t, body=self._body, labels=list(lbls),
+                )
+                for n, t, lbls in self._items
+            ]
+        )
 
-    async def get_issue(self, repo: str, number: int) -> Result[tuple[str, str], Error]:
-        return Ok((f"issue #{number}", self._body))
+    async def get_issue(self, id: IssueId) -> Result[Issue, Error]:
+        return Ok(Issue(id=id, title=f"issue #{id.number}", body=self._body))
 
-    async def update_issue(
-        self, repo: str, number: int, *, title: str, body: str
-    ) -> Result[None, Error]:
-        self.updated: tuple[int, str, str] = (number, title, body)
-        return Ok(None)
-
-    async def comment_pr(self, repo: str, number: int, body: str) -> Result[None, Error]:
-        self.commented = (number, body)
-        return Ok(None)
-
-    async def get_pr(self, repo: str, number: int) -> Result[tuple[str, str], Error]:
-        return Ok((f"PR #{number}", "autor-humano"))
-
-    async def get_pr_diff(self, repo: str, number: int) -> Result[str, Error]:
-        return Ok("diff --git a/x.ts b/x.ts\n+ok")
-
-    async def get_pr_comments(self, repo: str, number: int) -> Result[list[str], Error]:
+    async def get_issue_labels(self, id: IssueId) -> Result[list[str], Error]:
         return Ok([])
 
-    async def submit_review(
-        self, repo: str, number: int, body: str, comments: list[tuple[str, int, str]]
+    async def update_issue(
+        self, id: IssueId, *, title: str, body: str
     ) -> Result[None, Error]:
-        self.reviewed = (number, body)
+        self.updated: tuple[int, str, str] = (id.number, title, body)
+        return Ok(None)
+
+    async def comment(self, id: IssueId, body: str) -> Result[None, Error]:
+        self.commented = (id.number, body)
+        return Ok(None)
+
+    async def list_open_prs_titled(
+        self, workspace: str
+    ) -> Result[list[tuple[int, str, str]], Error]:
+        return Ok([])
+
+    async def get_pr(self, id: PrId) -> Result[tuple[str, str], Error]:
+        return Ok((f"PR #{id.number}", "autor-humano"))
+
+    async def get_pr_diff(self, id: PrId) -> Result[str, Error]:
+        return Ok("diff --git a/x.ts b/x.ts\n+ok")
+
+    async def get_pr_comments(self, id: PrId) -> Result[list[str], Error]:
+        return Ok([])
+
+    async def comment_pr(self, id: PrId, body: str) -> Result[None, Error]:
+        self.commented_pr = (id.number, body)
+        return Ok(None)
+
+    async def submit_review(
+        self, id: PrId, body: str, comments: list[tuple[str, int, str]]
+    ) -> Result[None, Error]:
+        self.reviewed = (id.number, body)
         return Ok(None)
 
 
