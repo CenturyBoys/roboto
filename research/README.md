@@ -36,6 +36,7 @@ em vez de sessões gigantes de contexto.
 | M | Observabilidade operacional, Telegram e checkpoints | Monitor de jobs (duração/erros), notificação+aprovação via Telegram, checkpoint/resume (durable execution). | H, A, B, G, J, K, L |
 | N | Operação interativa + motores de coding | Motores como adapters, IDs session/execution/interaction, interação humana, console web. | M, K, H, B |
 | O | Interface de gerenciamento | Telegram vs console web vs adotar ferramenta pronta (Orca/Conductor/Emdash/Superset/Synara/Paseo/Agentastic). | N, M |
+| P | Provedores de Issue | Como desacoplar a issue do GitHub e contemplar Jira/Monday/Trello + um backend nativo (Postgres + espelho no repo), com um modelo canônico e porta `IssueProvider`? | A, G, O |
 
 ## Como cada doc de trilha é estruturado
 
