@@ -5,18 +5,21 @@
 > issue **vive no Postgres e espelhada no repo**, como sistema próprio de registro e **alcance** das
 > issues.
 >
-> **Status:** EM IMPLEMENTAÇÃO (aprovado pelo dono em 2026-12-12). Breakdown no épico **#445** com as
+> **Status:** TRILHA COMPLETA (aprovado pelo dono em 2026-12-12). Breakdown no épico **#445** com as
 > filhas **#446–#452** (uma por fatia do §9). Branch `feat/P-provedores-de-issue`, PR rascunho **#453**.
-> Entregue e verde (`ruff`/`mypy`/`pytest` 1039):
+> Tudo entregue e verde (`ruff`/`mypy --strict`/`pytest` **1100 passed, 7 skipped**):
 > **P0 #446** — modelo canônico + portas `IssueProvider` **e** `PullRequestProvider` (porta ampla,
-> §8.7) em `src/roboto/issues/port.py` ✓;
-> **P1 #447** — adapters `GithubIssueProvider` + `GithubPrProvider` ✓; consumidores já re-threadados à
-> porta: **projeção de status** (daemon vivo) e **second brain por id canônico (RF7)** ✓.
-> **Re-thread já feito (8 lotes, build verde):** projeção de status, RF7 (second brain), `retention`,
-> `graph_doctor`, `epic_closing` + `epic_review` (loops), `reconcile`. Portas ganharam `comment` e
-> `get_comments`. **Pendente:** `console` (~20 sites, aba Mapa/Issues), `loops` (refine/driver),
-> `pr_cycle` (15) + dependentes (`revert`/`correct`/`conflict`/`automerge`/`pr_poll`), `inbound`,
-> `issue_tree_cache`, `scope`, `breakdown_apply` + P2 nativo + P3 cockpit + P4–P6 SaaS.
+> §8.7) + `Forge` combinado em `src/roboto/issues/port.py` ✓;
+> **P1 #447** — adapters `GithubIssueProvider`/`GithubPrProvider`/`GithubForge` ✓; **re-thread do
+> GitHub 100%** — nenhuma camada chama o `GithubAppClient` cru (clusters 1–5 + console + sessão
+> interativa) ✓;
+> **P2 #448** — `NativeIssueProvider` (Postgres `migrations/0016_native_issues.sql` + espelho
+> `.roboto/issues/NNNN.md`, pg=verdade, espelho best-effort) ✓;
+> **P3 #449** — cockpit/console cross-provider (`IssueSource`→`Forge`, breakdown, árvore) ✓;
+> **P4 #450** `JiraIssueProvider`, **P5 #451** `MondayIssueProvider`, **P6 #452** `TrelloIssueProvider`
+> — a partir dos docs oficiais + cliente estrutural mockado + 1 issue de teste cada ✓.
+> **Follow-ups (fora de escopo das fatias):** wiring de runtime p/ selecionar provedor por prefixo do
+> `IssueId`/config; clientes httpx reais dos 3 SaaS; commit-git do espelho nativo via outbox.
 >
 > **Princípio-âncora:** *determinismo primeiro* — o mapeamento entre o modelo de cada provedor e o
 > nosso **modelo canônico** é feito por **código**, nunca por decisão de LLM. A issue continua sendo
@@ -328,19 +331,22 @@ O uso do GitHub no código se resolve em **clusters coesos** (não sites isolado
 protocolo compartilhado arrasta seus consumidores. Cada cluster = 1 lote verde+commit.
 
 - **Cluster 1 — projeção/manutenção do grafo (FEITO ✓):** projeção de status, RF7 (second brain),
-  `retention`, `graph_doctor`, `epic_closing`, `epic_review` (loops), `reconcile`. 8 commits, verdes.
-- **Cluster 2 — console/UI (= P3 #449):** `web/console.py` (~20 sites) + `breakdown_apply` +
-  `issue_tree_cache` + `compute_tree_payload`. Acoplados pelo objeto `issues` do console. A
-  canonicalização da UI É a aba Mapa/Issues cross-provider → **dobrada no P3** (recebe `GithubForge`).
-- **Cluster 3 — ciclo de PR:** `pr_cycle.py` (define `GithubPrOps`/`GitOps`, 15 sites) + `revert` +
-  `correct` + `conflict_resolve` + `automerge` + `pr_poll`. Usa `GithubForge` (issue+PR).
-- **Cluster 4 — inbound/refino/poll:** `inbound.py` (`IssueLister`) + `loops.process_refine_tick` +
-  `poll_tick` + `scope` + `comment_poll`. (`list_open_issues` nº+título a acrescentar ao port.)
+  `retention`, `graph_doctor`, `epic_closing`, `epic_review` (loops), `reconcile`.
+- **Cluster 2 — console/UI (= P3 #449) (FEITO ✓, `33a1df4`):** `web/console.py` (`IssueSource`→`Forge`)
+  + `breakdown_apply` (`GithubIssueOps`→`IssueProvider`) + `issue_tree_cache`/`compute_tree_payload`
+  (`TreeIssueSource`→`IssueProvider`). `build_app(issue_source: Forge)`.
+- **Cluster 3 — ciclo de PR (FEITO ✓, `0de41c3`):** `pr_cycle.py` (`GithubPrOps`→`Forge`) + `revert` +
+  `correct` + `conflict_resolve` + `automerge`/`pr_poll` (→`PullRequestProvider`). Port ganhou
+  `add_assignee`, `list_open_prs`, `checks_failed`.
+- **Cluster 4 — inbound/refino/poll (FEITO ✓, `9608be0`):** `inbound.py` (`IssueLister`→`IssueProvider`)
+  + `loops.process_refine_tick` + `poll_tick` + `comment_poll` (`CommentLister`→`IssueProvider`). Port
+  ganhou `list_open_issues` (nº+título) e `list_recent_comments`. `scope` não tocava issue → intacto.
 - **Cluster 5 — driver de épico (FEITO ✓):** `loops.process_driver_tick` (`_EpicSource` canônico);
   `epic_driver.drive_epic` fica PURO/inalterado (o tick converte `Issue`→tupla internamente).
+- **Resíduo (FEITO ✓, `1203df1`):** sessão interativa (`runtime.py`) lê a issue pela porta.
 
-Infra pronta p/ os clusters 2–5: as portas `IssueProvider`/`PullRequestProvider`, os adapters
-`GithubIssueProvider`/`GithubPrProvider` e o **`GithubForge`** combinado já existem e estão testados.
+Re-thread do GitHub **100% concluído**: o `GithubAppClient` só é tocado pelos adapters
+`GithubIssueProvider`/`GithubPrProvider`/`GithubForge`; nenhuma camada de app/web o chama cru.
 
 ---
 
