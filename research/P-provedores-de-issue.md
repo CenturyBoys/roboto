@@ -6,10 +6,14 @@
 > issues.
 >
 > **Status:** EM IMPLEMENTAÇÃO (aprovado pelo dono em 2026-12-12). Breakdown no épico **#445** com as
-> filhas **#446–#452** (uma por fatia do §9). Entregue até agora (branch `feat/P-provedores-de-issue`):
-> **Fatia 0 / P0 #446** — modelo canônico + porta `IssueProvider` (`src/roboto/issues/port.py`) ✓;
-> **Fatia 1 / P1 #447** — adapter `GithubIssueProvider` (`src/roboto/issues/github_provider.py`) ✓,
-> **re-thread dos ~53 callsites pendente**. Decisões §8 adotadas pelos defaults recomendados.
+> filhas **#446–#452** (uma por fatia do §9). Branch `feat/P-provedores-de-issue`, PR rascunho **#453**.
+> Entregue e verde (`ruff`/`mypy`/`pytest` 1039):
+> **P0 #446** — modelo canônico + portas `IssueProvider` **e** `PullRequestProvider` (porta ampla,
+> §8.7) em `src/roboto/issues/port.py` ✓;
+> **P1 #447** — adapters `GithubIssueProvider` + `GithubPrProvider` ✓; consumidores já re-threadados à
+> porta: **projeção de status** (daemon vivo) e **second brain por id canônico (RF7)** ✓.
+> **Pendente (re-thread):** ~45 callsites em `console`/`pr_cycle`/`loops`/`graph_doctor`/`epic_closing`/
+> `issue_tree_cache`/`related_issues`/`retention`/`revert` + P2 nativo + P3 cockpit + P4–P6 SaaS.
 >
 > **Princípio-âncora:** *determinismo primeiro* — o mapeamento entre o modelo de cada provedor e o
 > nosso **modelo canônico** é feito por **código**, nunca por decisão de LLM. A issue continua sendo
