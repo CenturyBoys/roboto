@@ -5,8 +5,11 @@
 > issue **vive no Postgres e espelhada no repo**, como sistema próprio de registro e **alcance** das
 > issues.
 >
-> **Status:** PESQUISA / proposta. Mapa de requisitos + plano de fatias. **Não implementado.** Fecha
-> decisões (§8) antes de qualquer código — a fase só muda com aprovação explícita do dono.
+> **Status:** EM IMPLEMENTAÇÃO (aprovado pelo dono em 2026-12-12). Breakdown no épico **#445** com as
+> filhas **#446–#452** (uma por fatia do §9). Entregue até agora (branch `feat/P-provedores-de-issue`):
+> **Fatia 0 / P0 #446** — modelo canônico + porta `IssueProvider` (`src/roboto/issues/port.py`) ✓;
+> **Fatia 1 / P1 #447** — adapter `GithubIssueProvider` (`src/roboto/issues/github_provider.py`) ✓,
+> **re-thread dos ~53 callsites pendente**. Decisões §8 adotadas pelos defaults recomendados.
 >
 > **Princípio-âncora:** *determinismo primeiro* — o mapeamento entre o modelo de cada provedor e o
 > nosso **modelo canônico** é feito por **código**, nunca por decisão de LLM. A issue continua sendo
