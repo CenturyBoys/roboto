@@ -220,6 +220,10 @@ class IssueProvider(Protocol):
         """Posta um comentário (trilha/aviso) na issue."""
         ...
 
+    async def get_comments(self, id: IssueId) -> Result[list[str], Error]:
+        """Corpos dos comentários da issue (índice de filhas, marcadores, trilha)."""
+        ...
+
 
 @dataclass(frozen=True)
 class PrId:

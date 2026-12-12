@@ -19,6 +19,7 @@ from typing import Any, Protocol
 
 from roboto.agents.breakdown import is_epic
 from roboto.app.issue_graph import epic_parents
+from roboto.issues.port import Issue, IssueId
 from roboto.llm.port import ChatMessage
 from roboto.orchestrator.model import Error
 from roboto.result import Ok, Result
@@ -164,16 +165,16 @@ def followup_body(epic: int, lacunas: list[str]) -> str:
 
 
 class EpicClosingGithub(Protocol):
+    # porta de issue (Trilha P): o review de fechamento lê as abertas (c/ corpo), os comentários do
+    # épico (índice de filhas + marcadores), comenta o parecer, fecha ou abre follow-up — por id.
     async def list_open_issues_full(
-        self, repo: str, *, limit: int = 20
-    ) -> Result[list[tuple[int, str, str, list[str], str]], Error]: ...
-    async def get_pr_comments(self, repo: str, number: int) -> Result[list[str], Error]: ...
-    async def comment_pr(self, repo: str, number: int, body: str) -> Result[None, Error]: ...
-    async def set_issue_state(
-        self, repo: str, number: int, state: str
-    ) -> Result[None, Error]: ...
+        self, workspace: str, *, limit: int = 50
+    ) -> Result[list[Issue], Error]: ...
+    async def get_comments(self, id: IssueId) -> Result[list[str], Error]: ...
+    async def comment(self, id: IssueId, body: str) -> Result[None, Error]: ...
+    async def set_issue_state(self, id: IssueId, state: str) -> Result[None, Error]: ...
     async def create_issue(
-        self, repo: str, title: str, body: str
+        self, workspace: str, title: str, body: str
     ) -> Result[Any, Error]: ...
 
 
@@ -189,17 +190,18 @@ async def act_on_verdict(
     cria_followup = autoclose and not (conc.completo and not conc.lacunas)
     # CIRCUIT-BREAKER (backstop): conta follow-ups já criados pelo marcador invisível.
     prior = sum(1 for c in comments if FOLLOWUP_MARKER in c)
+    epic_id = IssueId.github(repo, epic)
     if cria_followup and prior >= max_followups:
         if not any(ESCALATION_MARKER in c for c in comments):
-            await github.comment_pr(repo, epic, format_nonconvergence(epic, prior, conc.lacunas))
+            await github.comment(epic_id, format_nonconvergence(epic, prior, conc.lacunas))
         return "escala-humano"
     body = format_comment(conc, children, autoclose=autoclose, marker=not autoclose)
     if cria_followup:
         body = body + "\n\n" + FOLLOWUP_MARKER  # marca p/ o próximo trigger contar
-    if not isinstance(await github.comment_pr(repo, epic, body), Ok):
+    if not isinstance(await github.comment(epic_id, body), Ok):
         return "erro"
     if autoclose and conc.completo and not conc.lacunas:
-        await github.set_issue_state(repo, epic, "closed")  # meta OK (verificada no código) → FECHA
+        await github.set_issue_state(epic_id, "closed")  # meta OK (verificada no código) → FECHA
         return "fechado"
     if autoclose:
         # título SEM "épico"/"epic" (senão o is_epic dispara pelo título e o follow-up vira épico).
@@ -228,11 +230,12 @@ async def process_epic_closing_tick(
         if not isinstance(listed, Ok):
             continue
         opens = listed.value
-        open_nums = {n for (n, _t, _b, _lb, _st) in opens}
-        for en, et, eb, _lb, _st in opens:
+        open_nums = {i.id.number for i in opens}
+        for issue in opens:
+            en, et, eb = issue.id.number, issue.title, issue.body
             if not is_epic(et, eb):
                 continue
-            got = await github.get_pr_comments(repo, en)
+            got = await github.get_comments(issue.id)
             if not isinstance(got, Ok):
                 continue
             comments = got.value
@@ -241,7 +244,7 @@ async def process_epic_closing_tick(
                 continue  # épico sem índice de filhas → não conclui
             # Guard de "filha aberta" (inclui os follow-ups, que declaram "Parte do épico #N" no
             # corpo mas não no índice): ainda há filha aberta → épico não terminou (#538 spam)
-            body_children = {n for (n, _t, b, _lb, _st) in opens if en in epic_parents(b)}
+            body_children = {i.id.number for i in opens if en in epic_parents(i.body)}
             child_nums = {cn for cn, _ in children} | body_children
             if any(cn in open_nums for cn in child_nums):
                 continue
@@ -249,7 +252,7 @@ async def process_epic_closing_tick(
             prior = sum(1 for c in comments if FOLLOWUP_MARKER in c)
             if autoclose and prior >= max_followups:
                 if not any(ESCALATION_MARKER in c for c in comments):
-                    await github.comment_pr(repo, en, format_nonconvergence(en, prior, []))
+                    await github.comment(issue.id, format_nonconvergence(en, prior, []))
                 acoes.append((en, "escala-humano"))
                 continue
             # já emitiu parecer p/ ESTE estado? o marker idempotente evita re-enfileirar.

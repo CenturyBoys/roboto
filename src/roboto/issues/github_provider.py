@@ -65,6 +65,7 @@ class GithubIssueClient(Protocol):
     async def add_label(self, repo: str, number: int, label: str) -> Result[None, Error]: ...
     async def remove_label(self, repo: str, number: int, label: str) -> Result[None, Error]: ...
     async def comment_pr(self, repo: str, number: int, body: str) -> Result[None, Error]: ...
+    async def get_pr_comments(self, repo: str, number: int) -> Result[list[str], Error]: ...
 
 
 def _status_from_labels(labels: Sequence[str]) -> StatusCanonico | None:
@@ -162,6 +163,9 @@ class GithubIssueProvider:
     async def comment(self, id: IssueId, body: str) -> Result[None, Error]:
         # o endpoint de comentários do GitHub (/issues/{n}/comments) é compartilhado issue↔PR.
         return await self._client.comment_pr(id.workspace, id.number, body)
+
+    async def get_comments(self, id: IssueId) -> Result[list[str], Error]:
+        return await self._client.get_pr_comments(id.workspace, id.number)
 
 
 class GithubPrProvider:

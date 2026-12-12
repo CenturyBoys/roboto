@@ -31,6 +31,7 @@ from roboto.app.web_research import research_block, research_is_critical
 from roboto.channels.model import OutboundMessage
 from roboto.channels.port import Channel
 from roboto.engines.port import CodingEngine
+from roboto.issues.port import Issue, IssueId
 from roboto.llm.decide import Decider
 from roboto.llm.port import ModelGateway, Transcriber
 from roboto.orchestrator.model import Error, GithubEvent, RunState
@@ -515,17 +516,16 @@ async def poll_tick(
 
 
 class _EpicReviewGithub(Protocol):
-    # superset de EpicClosingGithub (p/ passar a act_on_verdict) + get_issue (ler o corpo do épico).
-    async def get_issue(self, repo: str, number: int) -> Result[tuple[str, str], Error]: ...
+    # porta de issue (Trilha P): superset do EpicClosingGithub (p/ passar a act_on_verdict) +
+    # get_issue (ler o corpo do épico). Tudo por IssueId.
+    async def get_issue(self, id: IssueId) -> Result[Issue, Error]: ...
     async def list_open_issues_full(
-        self, repo: str, *, limit: int = 20
-    ) -> Result[list[tuple[int, str, str, list[str], str]], Error]: ...
-    async def get_pr_comments(self, repo: str, number: int) -> Result[list[str], Error]: ...
-    async def comment_pr(self, repo: str, number: int, body: str) -> Result[None, Error]: ...
-    async def set_issue_state(
-        self, repo: str, number: int, state: str
-    ) -> Result[None, Error]: ...
-    async def create_issue(self, repo: str, title: str, body: str) -> Result[Any, Error]: ...
+        self, workspace: str, *, limit: int = 50
+    ) -> Result[list[Issue], Error]: ...
+    async def get_comments(self, id: IssueId) -> Result[list[str], Error]: ...
+    async def comment(self, id: IssueId, body: str) -> Result[None, Error]: ...
+    async def set_issue_state(self, id: IssueId, state: str) -> Result[None, Error]: ...
+    async def create_issue(self, workspace: str, title: str, body: str) -> Result[Any, Error]: ...
 
 
 def _epic_review_prompt(
@@ -579,12 +579,13 @@ async def process_epic_review_tick(
         await store.set_state(run.id, RunState.FAILED, now())
         return
     epic = int(run.issue_id)
-    got = await github.get_issue(run.repo, epic)
+    epic_id = IssueId.github(run.repo, epic)
+    got = await github.get_issue(epic_id)
     if not isinstance(got, Ok):
         await store.set_state(run.id, RunState.FAILED, now())
         return
-    title, body = got.value
-    gc = await github.get_pr_comments(run.repo, epic)
+    title, body = got.value.title, got.value.body
+    gc = await github.get_comments(epic_id)
     comments = gc.value if isinstance(gc, Ok) else []
     children = extract_children(comments)
     # RESETA o workdir p/ a BASE (ex.: develop) ANTES do motor LER — o /work é compartilhado e pode

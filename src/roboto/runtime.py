@@ -738,7 +738,7 @@ async def _run_daemon(config: Config, store: Store) -> None:
             from roboto.app.epic_closing import process_epic_closing_tick
 
             acoes = await process_epic_closing_tick(
-                adapters.github, store, tenant=config.tenant, repos=poll_repos, now=_now(),
+                _issue_provider, store, tenant=config.tenant, repos=poll_repos, now=_now(),
                 autoclose=_epic_autoclose, max_followups=_epic_max_fu,
             )
             if acoes:
@@ -750,7 +750,7 @@ async def _run_daemon(config: Config, store: Store) -> None:
             from roboto.app.loops import process_epic_review_tick
 
             await process_epic_review_tick(
-                refiner_engine, store, adapters.github,
+                refiner_engine, store, _issue_provider,
                 tenant=config.tenant, chat_id=config.chat_id, now=_now,
                 autoclose=_epic_autoclose, max_followups=_epic_max_fu,
                 base=config.base_branch, repo_bases=config.repo_bases,
