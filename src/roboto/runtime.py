@@ -35,6 +35,7 @@ from roboto.config import BOOTSTRAP_KEYS, Config, load_config, settable_from_env
 from roboto.engines.port import CodingEngine
 from roboto.engines.stub import StubEngine
 from roboto.issues.github_provider import GithubForge, GithubIssueProvider
+from roboto.issues.port import IssueId
 from roboto.llm.decide import Decider
 from roboto.orchestrator.core import publish_outbox, sweep
 from roboto.orchestrator.model import GithubEvent, Run, RunState
@@ -165,9 +166,9 @@ async def _run_daemon(config: Config, store: Store) -> None:
         # motor não sabe de qual issue a conversa trata, mesmo o chat tendo sido aberto nela.
         prompt = initial_prompt
         if run.issue_id.isdigit():
-            got = await adapters.github.get_issue(run.repo, int(run.issue_id))
+            got = await _issue_provider.get_issue(IssueId.github(run.repo, int(run.issue_id)))
             if isinstance(got, Ok):
-                title, body = got.value
+                title, body = got.value.title, got.value.body
                 prompt = (
                     f"Contexto: estamos trabalhando a issue #{run.issue_id} do repo {run.repo} "
                     f"(cwd {f'/work/{run.repo}'}).\nTítulo: {title}\nCorpo atual:\n{body}\n\n"
