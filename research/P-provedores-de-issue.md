@@ -322,6 +322,25 @@ Cada fatia é entregável e verificável por CI (tier-1: ruff/mypy/pytest + fron
 > A ordem segue §8.1: **porta + nativo** provam o desenho barato; cada SaaS entra atrás da porta já
 > estável. Second brain por id canônico (RF7) entra junto da Fatia 0/1.
 
+### §9.1 — Mapa de CLUSTERS do re-thread (P1 parte 2)
+
+O uso do GitHub no código se resolve em **clusters coesos** (não sites isolados): converter um
+protocolo compartilhado arrasta seus consumidores. Cada cluster = 1 lote verde+commit.
+
+- **Cluster 1 — projeção/manutenção do grafo (FEITO ✓):** projeção de status, RF7 (second brain),
+  `retention`, `graph_doctor`, `epic_closing`, `epic_review` (loops), `reconcile`. 8 commits, verdes.
+- **Cluster 2 — console/UI (= P3 #449):** `web/console.py` (~20 sites) + `breakdown_apply` +
+  `issue_tree_cache` + `compute_tree_payload`. Acoplados pelo objeto `issues` do console. A
+  canonicalização da UI É a aba Mapa/Issues cross-provider → **dobrada no P3** (recebe `GithubForge`).
+- **Cluster 3 — ciclo de PR:** `pr_cycle.py` (define `GithubPrOps`/`GitOps`, 15 sites) + `revert` +
+  `correct` + `conflict_resolve` + `automerge` + `pr_poll`. Usa `GithubForge` (issue+PR).
+- **Cluster 4 — inbound/refino/poll:** `inbound.py` (`IssueLister`) + `loops.process_refine_tick` +
+  `poll_tick` + `scope` + `comment_poll`. (`list_open_issues` nº+título a acrescentar ao port.)
+- **Cluster 5 — driver de épico:** `loops._EpicSource` + `epic_driver`.
+
+Infra pronta p/ os clusters 2–5: as portas `IssueProvider`/`PullRequestProvider`, os adapters
+`GithubIssueProvider`/`GithubPrProvider` e o **`GithubForge`** combinado já existem e estão testados.
+
 ---
 
 ## 10. Riscos
