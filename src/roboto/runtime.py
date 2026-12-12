@@ -665,7 +665,7 @@ async def _run_daemon(config: Config, store: Store) -> None:
             # driver (igual ao gate de refino em _run_refine, que já relê por-tick).
             _autonomy_now = os.environ.get("ROBOTO_AUTONOMY", "free")
             await process_driver_tick(
-                store, adapters.github, tenant=config.tenant, repos=poll_repos, now=_now,
+                store, _issue_provider, tenant=config.tenant, repos=poll_repos, now=_now,
                 budget_usd=_epic_budget, wip_limit=config.wip_limit, autonomy=_autonomy_now,
             )
 

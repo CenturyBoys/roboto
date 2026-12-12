@@ -287,15 +287,15 @@ async def process_refine_tick(
 
 
 class _EpicSource(Protocol):
+    # porta de issue (Trilha P): o driver lê as abertas (c/ corpo) + os comentários do épico (índice
+    # do breakdown) por id. Converte p/ tupla internamente p/ o drive_epic (puro, inalterado).
     async def list_open_issues_full(
-        self, repo: str, *, limit: int = 20
-    ) -> Result[list[tuple[int, str, str, list[str], str]], Error]: ...
+        self, workspace: str, *, limit: int = 50
+    ) -> Result[list[Issue], Error]: ...
 
-    async def get_issue(self, repo: str, number: int) -> Result[tuple[str, str], Error]: ...
+    async def get_issue(self, id: IssueId) -> Result[Issue, Error]: ...
 
-    # comentários do épico (pra ler o índice do breakdown "- [ ] #N — …" e adotar filhas órfãs do
-    # marcador no corpo). Mesmo endpoint de issue/PR — reusa o do epic_closing.
-    async def get_pr_comments(self, repo: str, number: int) -> Result[list[str], Error]: ...
+    async def get_comments(self, id: IssueId) -> Result[list[str], Error]: ...
 
 
 async def process_driver_tick(
@@ -328,17 +328,21 @@ async def process_driver_tick(
     async def _subdivide(_n: int) -> list[int]:
         return []  # auto-subdividir cria issue nova → ação maior; fica no ▶ manual
 
+    def _as_rows(issues: list[Issue]) -> list[tuple[int, str, str, list[str], str]]:
+        # converte a Issue canônica p/ a tupla que o drive_epic (puro) consome — sem tocar nele.
+        return [(i.id.number, i.title, i.body, i.labels, i.state) for i in issues]
+
     for repo in repos:
         listed = await github.list_open_issues_full(repo, limit=100)
         if not isinstance(listed, Ok):
             continue
-        epics = [n for (n, title, body, _lb, _st) in listed.value if is_epic(title, body)]
+        epics = [i.id.number for i in listed.value if is_epic(i.title, i.body)]
         if not epics:
             continue
 
         async def _list_full(r: str) -> list[tuple[int, str, str, list[str], str]]:
             res = await github.list_open_issues_full(r, limit=100)
-            return list(res.value) if isinstance(res, Ok) else []
+            return _as_rows(res.value) if isinstance(res, Ok) else []
 
         async def _is_active(n: int, _repo: str = repo) -> bool:
             return any(
@@ -363,10 +367,11 @@ async def process_driver_tick(
                     return False
             # mesma régua do botão: esqueleto (DoR incompleto) → refine; pronta → impl.
             agent = "impl"
-            got = await github.get_issue(_repo, n)
+            got = await github.get_issue(IssueId.github(_repo, n))
             if isinstance(got, Ok):
-                title, body = got.value
-                if not check_issue_readiness(IssueDraft(title=title, body=body)).ready:
+                if not check_issue_readiness(
+                    IssueDraft(title=got.value.title, body=got.value.body)
+                ).ready:
                     agent = "refine"
             ev = GithubEvent(
                 tenant=tenant, repo=_repo, issue_id=str(n), agent=agent,
@@ -389,7 +394,7 @@ async def process_driver_tick(
             # que perderam/nunca tiveram o marcador "Parte do épico #N" no corpo (senão ficam órfãs
             # do driver — nunca implementadas — mas contadas pelo epic-closing, travando o épico).
             idx: frozenset[int] = frozenset()
-            got_comments = await github.get_pr_comments(repo, epic)
+            got_comments = await github.get_comments(IssueId.github(repo, epic))
             if isinstance(got_comments, Ok):
                 idx = frozenset(n for n, _t in extract_children(got_comments.value))
             await drive_epic(
