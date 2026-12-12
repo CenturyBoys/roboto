@@ -175,7 +175,9 @@ class IssueProvider(Protocol):
     @property
     def provider(self) -> str: ...
 
-    async def list_open_issues_full(self, workspace: str) -> Result[list[Issue], Error]:
+    async def list_open_issues_full(
+        self, workspace: str, *, limit: int = 50
+    ) -> Result[list[Issue], Error]:
         """Issues abertas COM corpo (necessário p/ parsear nossas deps/épico)."""
         ...
 
