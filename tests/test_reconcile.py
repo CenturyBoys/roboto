@@ -5,6 +5,7 @@ from __future__ import annotations
 from datetime import UTC, datetime
 
 from roboto.app.reconcile import reconcile_verifying
+from roboto.issues.port import IssueId, PrId
 from roboto.orchestrator.model import Error, GithubEvent, RunState
 from roboto.orchestrator.store import InMemoryStore
 from roboto.result import Ok, Result
@@ -22,14 +23,14 @@ class _Github:
         self._closed = closed
         self._ci_red = ci_red or set()
 
-    async def pr_merged(self, repo: str, number: int) -> Result[bool, Error]:
-        return Ok(number in self._merged)
+    async def pr_merged(self, id: PrId) -> Result[bool, Error]:
+        return Ok(id.number in self._merged)
 
-    async def get_issue_state(self, repo: str, number: int) -> Result[str, Error]:
-        return Ok("closed" if number in self._closed or number in self._merged else "open")
+    async def get_issue_state(self, id: IssueId) -> Result[str, Error]:
+        return Ok("closed" if id.number in self._closed or id.number in self._merged else "open")
 
-    async def check_failures(self, repo: str, number: int) -> Result[str, Error]:
-        return Ok("verify: teste falhou" if number in self._ci_red else "")
+    async def check_failures(self, id: PrId) -> Result[str, Error]:
+        return Ok("verify: teste falhou" if id.number in self._ci_red else "")
 
 
 async def _verifying(store: InMemoryStore, agent: str, issue_id: str, key: str) -> int:
@@ -41,11 +42,16 @@ async def _verifying(store: InMemoryStore, agent: str, issue_id: str, key: str) 
     return r.id
 
 
+async def _reconcile(store: InMemoryStore, gh: _Github) -> int:
+    # o fake atende os dois ports (PR + estado da issue); passa o mesmo objeto nos dois params.
+    return await reconcile_verifying(store, gh, gh, tenant="acme", now=_T0)
+
+
 async def test_correct_run_merged_closes_to_done() -> None:
     # o bug: run CORRECT (issue_id = nº do PR) não tinha execution_pr e travava. Agora fecha.
     store = InMemoryStore()
     rid = await _verifying(store, "correct", "238", "k1")
-    n = await reconcile_verifying(store, _Github({238}, set()), tenant="acme", now=_T0)
+    n = await _reconcile(store, _Github({238}, set()))
     assert n == 1
     assert store._runs[rid].state is RunState.DONE  # type: ignore[attr-defined]
 
@@ -56,7 +62,7 @@ async def test_correct_preso_em_verifying_com_ci_vermelha_vira_failed() -> None:
     store = InMemoryStore()
     rid = await _verifying(store, "correct", "614", "k2")
     gh = _Github(set(), set(), ci_red={614})
-    n = await reconcile_verifying(store, gh, tenant="acme", now=_T0)
+    n = await _reconcile(store, gh)
     assert n == 1
     assert store._runs[rid].state is RunState.FAILED  # type: ignore[attr-defined]
 
@@ -65,7 +71,7 @@ async def test_correct_verifying_ci_ainda_pendente_fica_em_verifying() -> None:
     # CI pendente (check_failures vazio, não vermelho) → NÃO falha o run (espera o CI terminar).
     store = InMemoryStore()
     rid = await _verifying(store, "correct", "700", "k3")
-    n = await reconcile_verifying(store, _Github(set(), set()), tenant="acme", now=_T0)
+    n = await _reconcile(store, _Github(set(), set()))
     assert n == 0
     assert store._runs[rid].state is RunState.VERIFYING  # type: ignore[attr-defined]
 
@@ -78,7 +84,7 @@ async def test_impl_verifying_ci_vermelha_fica_no_gate_humano() -> None:
     rid = await _verifying(store, "impl", "42", "k4")
     await store.set_execution_pr(rid, 701, "http://pr/701", "diff", _T0)
     gh = _Github(set(), set(), ci_red={701})
-    n = await reconcile_verifying(store, gh, tenant="acme", now=_T0)
+    n = await _reconcile(store, gh)
     assert n == 0
     assert store._runs[rid].state is RunState.VERIFYING  # type: ignore[attr-defined]
 
@@ -87,7 +93,7 @@ async def test_impl_run_merged_via_execution_pr() -> None:
     store = InMemoryStore()
     rid = await _verifying(store, "impl", "231", "k2")
     await store.set_execution_pr(rid, 238, "https://x/238", "diff", _T0)
-    await reconcile_verifying(store, _Github({238}, set()), tenant="acme", now=_T0)
+    await _reconcile(store, _Github({238}, set()))
     assert store._runs[rid].state is RunState.DONE  # type: ignore[attr-defined]
 
 
@@ -95,7 +101,7 @@ async def test_merge_grava_decisao_no_second_brain() -> None:
     # Fatia 1: merge → DONE também registra a DECISÃO "implementada e mergeada" (greppável)
     store = InMemoryStore()
     await _verifying(store, "correct", "238", "k-mem")
-    await reconcile_verifying(store, _Github({238}, set()), tenant="acme", now=_T0)
+    await _reconcile(store, _Github({238}, set()))
     facts = await store.recall("acme", "implementada mergeada", 5)
     # RF7: ref canônico por provedor (gh:repo#N), não mais o `#N` nu.
     assert any(f.kind == "decisão" and f.ref == "gh:acme/app#238" for f in facts)
@@ -104,14 +110,14 @@ async def test_merge_grava_decisao_no_second_brain() -> None:
 async def test_closed_without_merge_abandons() -> None:
     store = InMemoryStore()
     rid = await _verifying(store, "correct", "999", "k3")
-    await reconcile_verifying(store, _Github(set(), {999}), tenant="acme", now=_T0)
+    await _reconcile(store, _Github(set(), {999}))
     assert store._runs[rid].state is RunState.ABANDONED  # type: ignore[attr-defined]
 
 
 async def test_open_pr_stays_verifying() -> None:
     store = InMemoryStore()
     rid = await _verifying(store, "correct", "500", "k4")
-    n = await reconcile_verifying(store, _Github(set(), set()), tenant="acme", now=_T0)
+    n = await _reconcile(store, _Github(set(), set()))
     assert n == 0
     assert store._runs[rid].state is RunState.VERIFYING  # type: ignore[attr-defined]
 
@@ -122,5 +128,5 @@ async def test_non_verifying_untouched() -> None:
         tenant="acme", repo="acme/app", issue_id="238", agent="impl", idempotency_key="k5"
     )
     r, _ = await store.insert_run_if_absent(ev, _T0)  # fica QUEUED
-    await reconcile_verifying(store, _Github({238}, set()), tenant="acme", now=_T0)
+    await _reconcile(store, _Github({238}, set()))
     assert store._runs[r.id].state is RunState.QUEUED  # type: ignore[attr-defined]

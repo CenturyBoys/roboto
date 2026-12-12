@@ -530,7 +530,9 @@ async def _run_daemon(config: Config, store: Store) -> None:
             # fechado-sem-merge → ABANDONED. Cobre impl (execution_pr) E correct (issue_id = PR).
             from roboto.app.reconcile import reconcile_verifying
 
-            await reconcile_verifying(store, adapters.github, tenant=config.tenant, now=_now())
+            await reconcile_verifying(
+                store, _pr_provider, _issue_provider, tenant=config.tenant, now=_now()
+            )
 
         async def _run_correct() -> None:
             # B: corrige um PR já aberto conforme o review (no branch do PR). reviewer≠autor.
@@ -631,11 +633,12 @@ async def _run_daemon(config: Config, store: Store) -> None:
         # projeção do estado da issue -> label `estado:*` no GitHub (#161). Estado canônico = run
         # mais recente da issue; GitHub é adapter. `_label_seen` deduplica por processo.
         from roboto.app.issue_state import project_issue_labels_tick
-        from roboto.issues.github_provider import GithubIssueProvider
+        from roboto.issues.github_provider import GithubIssueProvider, GithubPrProvider
 
-        # porta de issue (Trilha P): o projetor de status fala com a PORTA (set_status canônico), em
-        # vez do client GitHub direto. O adapter traduz p/ a label `status:*`.
+        # portas da Trilha P: issue (status/grafo/second brain) e PR/CI (code forge, §8.7). Os ticks
+        # falam com as PORTAS, não com o client GitHub direto; o adapter traduz p/ o GitHub.
         _issue_provider = GithubIssueProvider(adapters.github)
+        _pr_provider = GithubPrProvider(adapters.github)
         _label_seen: dict[tuple[str, str], str] = {}
 
         async def _run_labels() -> None:
