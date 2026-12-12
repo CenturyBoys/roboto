@@ -19,12 +19,13 @@ from roboto.app.live_models import LiveModels
 from roboto.app.session_hub import SessionHub
 from roboto.config import Config
 from roboto.github.webhook import handle_webhook
+from roboto.issues.port import Forge
 from roboto.llm.decide import Decider
 from roboto.llm.port import ModelGateway
 from roboto.orchestrator.model import Run
 from roboto.orchestrator.store import Store
 from roboto.result import Err
-from roboto.web.console import IssueSource, console_routes
+from roboto.web.console import console_routes
 
 
 def _now_utc() -> datetime:
@@ -37,7 +38,7 @@ def build_app(
     config: Config,
     now: Callable[[], datetime] = _now_utc,
     hub: SessionHub | None = None,
-    issue_source: IssueSource | None = None,
+    issue_source: Forge | None = None,
     gateway: ModelGateway | None = None,
     decider: Decider | None = None,  # Jev p/ o gate de decomponibilidade do breakdown (#355)
     start_session: Callable[[Run, str], Awaitable[bool]] | None = None,

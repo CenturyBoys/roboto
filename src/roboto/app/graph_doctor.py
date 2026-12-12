@@ -17,22 +17,23 @@ from datetime import datetime
 from typing import Protocol
 
 from roboto.app.deps import DEFAULT_BLOCKED_LABELS, blocked_by, blocking_labels
+from roboto.issues.port import Issue, IssueId
 from roboto.orchestrator.model import Error
 from roboto.result import Ok, Result
 
 
 class GraphDoctorGithub(Protocol):
-    async def list_open_issues_rich(
-        self, repo: str, *, limit: int = ...
-    ) -> Result[list[tuple[int, str, list[str]]], Error]: ...
+    # porta de issue (Trilha P): o médico do grafo lê as abertas (com corpo, p/ as deps `#N`),
+    # checa o estado das deps e, se stale, remove o label + comenta — tudo por id canônico.
+    async def list_open_issues_full(
+        self, workspace: str, *, limit: int = 50
+    ) -> Result[list[Issue], Error]: ...
 
-    async def get_issue(self, repo: str, number: int) -> Result[tuple[str, str], Error]: ...
+    async def get_issue_state(self, id: IssueId) -> Result[str, Error]: ...
 
-    async def get_issue_state(self, repo: str, number: int) -> Result[str, Error]: ...
+    async def remove_label(self, id: IssueId, label: str) -> Result[None, Error]: ...
 
-    async def remove_label(self, repo: str, number: int, label: str) -> Result[None, Error]: ...
-
-    async def comment_pr(self, repo: str, number: int, body: str) -> Result[None, Error]: ...
+    async def comment(self, id: IssueId, body: str) -> Result[None, Error]: ...
 
 
 def is_stale_block(deps: list[int], dep_states: dict[int, str]) -> bool:
@@ -42,7 +43,7 @@ def is_stale_block(deps: list[int], dep_states: dict[int, str]) -> bool:
 
 
 async def process_graph_doctor_tick(
-    github: GraphDoctorGithub,
+    provider: GraphDoctorGithub,
     *,
     repos: Iterable[str],
     now: Callable[[], datetime],
@@ -53,32 +54,29 @@ async def process_graph_doctor_tick(
     _ = now  # reservado p/ futuro (eventos datados); mantém a assinatura dos ticks
     unblocked: list[int] = []
     for repo in repos:
-        listing = await github.list_open_issues_rich(repo, limit=100)
+        listing = await provider.list_open_issues_full(repo, limit=100)
         if not isinstance(listing, Ok):
             continue
-        for number, _title, labels in listing.value:
-            present = blocking_labels(labels, blocked_labels)
+        for issue in listing.value:
+            present = blocking_labels(issue.labels, blocked_labels)
             if not present:
                 continue
-            got = await github.get_issue(repo, number)
-            if not isinstance(got, Ok):
-                continue
-            deps = blocked_by(got.value[1])  # parseia "Depende de #N" do corpo
+            deps = blocked_by(issue.body)  # parseia "Depende de #N" do corpo
             if not deps:
                 continue  # bloqueio sem dep rastreável → não mexe (decisão humana)
             states: dict[int, str] = {}
             for dep in deps:
-                st = await github.get_issue_state(repo, dep)
+                st = await provider.get_issue_state(IssueId.github(repo, dep))
                 states[dep] = st.value if isinstance(st, Ok) else "open"
             if not is_stale_block(deps, states):
                 continue
             for label in present:
-                await github.remove_label(repo, number, label)
+                await provider.remove_label(issue.id, label)
             deps_txt = ", ".join(f"#{d}" for d in deps)
-            await github.comment_pr(
-                repo, number,
+            await provider.comment(
+                issue.id,
                 f"🩺 Desbloqueio automático: as dependências ({deps_txt}) já fecharam — "
                 f"removi `status:blocked`. A issue volta para a fila do fleet.",
             )
-            unblocked.append(number)
+            unblocked.append(issue.id.number)
     return unblocked

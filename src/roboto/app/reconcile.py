@@ -17,17 +17,23 @@ from __future__ import annotations
 from datetime import datetime
 from typing import Protocol
 
+from roboto.issues.port import IssueId, PrId
 from roboto.orchestrator.model import Error, Run, RunState
 from roboto.orchestrator.store import Store
 from roboto.result import Ok, Result
 
 
-class _GithubPr(Protocol):
-    async def pr_merged(self, repo: str, number: int) -> Result[bool, Error]: ...
-    async def get_issue_state(self, repo: str, number: int) -> Result[str, Error]: ...
+class _PrReader(Protocol):
+    # porta de PR/CI (Trilha P §8.7). O nº de PR vem do execution_pr (impl) ou do issue_id (corr).
+    async def pr_merged(self, id: PrId) -> Result[bool, Error]: ...
     # resumo dos checks que FALHARAM no head do PR ('' = nenhum/pendente) — p/ destravar o
     # correct/conflict preso em VERIFYING com CI vermelho (deadlock).
-    async def check_failures(self, repo: str, number: int) -> Result[str, Error]: ...
+    async def check_failures(self, id: PrId) -> Result[str, Error]: ...
+
+
+class _IssueStateReader(Protocol):
+    # porta de issue: estado (open|closed) — no GitHub o endpoint serve issue e PR (nº em comum).
+    async def get_issue_state(self, id: IssueId) -> Result[str, Error]: ...
 
 
 def _pr_number(run: Run, pr_num: int | None) -> int | None:
@@ -39,7 +45,8 @@ def _pr_number(run: Run, pr_num: int | None) -> int | None:
 
 
 async def reconcile_verifying(
-    store: Store, github: _GithubPr, *, tenant: str, now: datetime, limit: int = 100
+    store: Store, prs: _PrReader, issues: _IssueStateReader, *,
+    tenant: str, now: datetime, limit: int = 100,
 ) -> int:
     """Fecha runs VERIFYING cujo PR já foi mergeado/fechado. Devolve quantos foram resolvidos."""
     resolved = 0
@@ -50,21 +57,26 @@ async def reconcile_verifying(
         number = _pr_number(r, pr.number if pr is not None else None)
         if number is None:
             continue
-        merged = await github.pr_merged(r.repo, number)
+        pr_id = PrId.github(r.repo, number)
+        merged = await prs.pr_merged(pr_id)
         if isinstance(merged, Ok) and merged.value:
             await store.set_state(r.id, RunState.DONE, now)
             # second brain (Fatia 1): registra a DECISÃO "issue implementada e mergeada" — fecha o
             # loop do ciclo (o refino/impl de relacionadas injeta via recall). Dedup por ref.
+            # RF7 (Trilha P): o ref é o id CANÔNICO (gh:repo#N), não mais o `#N` nu — distingue o
+            # provedor quando a issue vier de Jira/Monday/Trello/nativo.
             if r.issue_id.isdigit():
                 await store.remember(
                     tenant,
                     f"Issue #{r.issue_id} implementada e mergeada no {r.repo} (PR #{number}).",
-                    kind="decisão", ref=f"#{r.issue_id}", now=now, unique_by_ref=True,
+                    kind="decisão",
+                    ref=IssueId.github(r.repo, r.issue_id).canonical(),
+                    now=now, unique_by_ref=True,
                 )
             resolved += 1
             continue
         # não mergeado: fechado sem merge também precisa sair do VERIFYING (senão trava o lock)
-        st = await github.get_issue_state(r.repo, number)
+        st = await issues.get_issue_state(IssueId.github(r.repo, number))
         if isinstance(st, Ok) and st.value == "closed":
             await store.set_state(r.id, RunState.ABANDONED, now)
             resolved += 1
@@ -74,7 +86,7 @@ async def reconcile_verifying(
         # 8h bloqueou os retries #362-364). A correção/resolução não funcionou → FAILED (libera o
         # lock; o cap do pr_poll decide se re-tenta ou escala). Impl segue no gate humano (design).
         if r.agent in ("correct", "conflict"):
-            cf = await github.check_failures(r.repo, number)
+            cf = await prs.check_failures(pr_id)
             if isinstance(cf, Ok) and cf.value.strip():
                 await store.set_state(r.id, RunState.FAILED, now)
                 resolved += 1

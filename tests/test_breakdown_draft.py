@@ -6,7 +6,7 @@ from datetime import UTC, datetime
 
 import httpx
 
-from roboto.github.app import IssueRef
+from roboto.issues.port import IssueId, IssueRef
 from roboto.orchestrator.model import Error
 from roboto.orchestrator.store import InMemoryStore
 from roboto.result import Ok, Result
@@ -33,13 +33,15 @@ class _Issues:
         self.created: list[tuple[str, str]] = []
         self._next = 300
 
-    async def create_issue(self, repo: str, title: str, body: str) -> Result[IssueRef, Error]:
+    async def create_issue(
+        self, workspace: str, title: str, body: str
+    ) -> Result[IssueRef, Error]:
         n = self._next
         self._next += 1
         self.created.append((title, body))
-        return Ok(IssueRef(repo=repo, number=n, url=f"https://x/{n}"))
+        return Ok(IssueRef(id=IssueId.github(workspace, n), url=f"https://x/{n}"))
 
-    async def comment_pr(self, repo: str, number: int, body: str) -> Result[None, Error]:
+    async def comment(self, id: IssueId, body: str) -> Result[None, Error]:
         return Ok(None)
 
 

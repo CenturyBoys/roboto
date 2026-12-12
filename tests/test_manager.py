@@ -8,6 +8,7 @@ from datetime import UTC, datetime
 from roboto.app.manager import manager_prompt, manager_takeover_prompt, run_manager
 from roboto.app.pr_cycle import manager_rescue_to_pr
 from roboto.engines.port import EngineEvent, EngineEventKind, RunSpec
+from roboto.issues.port import Issue, PrId, PrRef
 from roboto.orchestrator.model import Engine, Error, Run, RunState
 from roboto.orchestrator.store import InMemoryStore
 from roboto.result import Err, Ok, Result
@@ -93,25 +94,20 @@ def _run(rid: int = 7) -> Run:
     )
 
 
-class _PR:
-    def __init__(self, number: int) -> None:
-        self.number = number
-
-
 class _FakeGH:
     def __init__(self, open_existing: int | None = None) -> None:
         self.opened: list[dict] = []
         self._existing = open_existing
 
-    async def get_issue(self, repo: str, n: int):  # type: ignore[no-untyped-def]
-        return Ok(("feat: bracket", "corpo da issue"))
+    async def get_issue(self, id):  # type: ignore[no-untyped-def]
+        return Ok(Issue(id=id, title="feat: bracket", body="corpo da issue"))
 
     async def find_open_pr(self, repo: str, branch: str):  # type: ignore[no-untyped-def]
-        return Ok(self._existing)
+        return Ok(PrId.github(repo, self._existing) if self._existing is not None else None)
 
     async def open_pr(self, repo: str, *, title: str, body: str, head: str, base: str):  # type: ignore[no-untyped-def]
         self.opened.append({"title": title, "head": head, "base": base, "body": body})
-        return Ok(_PR(123))
+        return Ok(PrRef(id=PrId.github(repo, 123)))
 
 
 class _FakeGit:

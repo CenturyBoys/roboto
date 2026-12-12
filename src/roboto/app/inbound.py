@@ -10,12 +10,12 @@ from __future__ import annotations
 from dataclasses import dataclass
 from datetime import datetime
 from enum import StrEnum
-from typing import Any, Protocol
 
 from roboto.app.commands import parse_command
 from roboto.app.human import handle_reply
 from roboto.app.refine import continue_conversation, discuss_issue, refine_to_issue, start_scope
 from roboto.channels.model import InboundMessage
+from roboto.issues.port import IssueId, IssueProvider
 from roboto.llm.port import ModelGateway, Transcriber
 from roboto.orchestrator.model import Error, GithubEvent, Interaction, InteractionKind, RunState
 from roboto.orchestrator.store import Store
@@ -35,21 +35,6 @@ class InboundOutcome(StrEnum):
     REMEMBERED = "remembered"  # fato gravado no second brain (trilha G)
 
 
-class IssueLister(Protocol):
-    async def list_open_issues(
-        self, repo: str, *, limit: int = 20
-    ) -> Result[list[tuple[int, str]], Error]: ...
-
-    async def get_issue(self, repo: str, number: int) -> Result[tuple[str, str], Error]: ...
-
-    async def update_issue(
-        self, repo: str, number: int, *, title: str, body: str
-    ) -> Result[None, Error]: ...
-
-    # gate de verificabilidade: abre a issue needs-human quando um critério é irredutível (humano)
-    async def create_issue(self, repo: str, title: str, body: str) -> Result[Any, Error]: ...
-
-
 @dataclass(frozen=True)
 class InboundResult:
     outcome: InboundOutcome
@@ -64,7 +49,7 @@ async def dispatch_inbound(
     transcriber: Transcriber,
     store: Store,
     now: datetime,
-    github: IssueLister | None = None,
+    github: IssueProvider | None = None,
     engine_scope: bool = False,
 ) -> Result[InboundResult, Error]:
     command = parse_command(msg.text)
@@ -178,7 +163,7 @@ async def _run_command(
     repo: str,
     store: Store,
     now: datetime,
-    github: IssueLister | None,
+    github: IssueProvider | None,
 ) -> Result[InboundResult, Error]:
     kind, arg = command
     if kind == "help":
@@ -191,10 +176,10 @@ async def _run_command(
     if kind == "discuss":  # falar sobre issue que já existe -> busca e conversa SOBRE ela (D30)
         if github is None:
             return Ok(InboundResult(InboundOutcome.ANSWERED, "Não consigo acessar as issues."))
-        got = await github.get_issue(repo, int(arg))
+        got = await github.get_issue(IssueId.github(repo, int(arg)))
         if isinstance(got, Err):
             return Ok(InboundResult(InboundOutcome.ANSWERED, f"Não achei a issue #{arg}."))
-        title, body = got.value
+        title, body = got.value.title, got.value.body
         disc = await discuss_issue(
             msg, repo=repo, number=int(arg), title=title, body=body, store=store, now=now,
         )

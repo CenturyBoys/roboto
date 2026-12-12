@@ -14,17 +14,19 @@ from collections.abc import Iterable
 from datetime import datetime, timedelta
 from typing import Protocol
 
+from roboto.issues.port import IssueId
 from roboto.orchestrator.model import Error
 from roboto.orchestrator.store import Store
 from roboto.result import Ok, Result
 
 
-class _RetentionGithub(Protocol):
-    async def get_issue_state(self, repo: str, number: int) -> Result[str, Error]: ...
+class _IssueStateReader(Protocol):
+    # porta de issue (Trilha P): estado bruto (open|closed) por id canônico.
+    async def get_issue_state(self, id: IssueId) -> Result[str, Error]: ...
 
 
 async def process_retention_tick(
-    github: _RetentionGithub,
+    provider: _IssueStateReader,
     store: Store,
     *,
     tenant: str,
@@ -45,7 +47,7 @@ async def process_retention_tick(
             continue
         if not issue_id.isdigit():  # issue não-numérica (chat solto) → não dá p/ checar estado
             continue
-        st = await github.get_issue_state(repo, int(issue_id))
+        st = await provider.get_issue_state(IssueId.github(repo, int(issue_id)))
         if not isinstance(st, Ok) or st.value != "closed":
             continue  # issue ABERTA (ou erro ao checar) → preserva o thread
         podados = await store.prune_event_text(tenant, repo, issue_id, before)

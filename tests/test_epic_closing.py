@@ -15,6 +15,7 @@ from roboto.app.epic_closing import (
     parse_conclusion,
     process_epic_closing_tick,
 )
+from roboto.issues.port import Issue, IssueId
 from roboto.orchestrator.model import Error
 from roboto.orchestrator.store import InMemoryStore
 from roboto.result import Ok, Result
@@ -62,6 +63,8 @@ def test_format_comment_marker_e_rodape() -> None:
 
 
 class _FakeGithub:
+    """Fake da porta IssueProvider. ``opens`` = tuplas (nº, título, corpo, labels, state)."""
+
     def __init__(self, opens: list[tuple], comments: dict[int, list[str]]) -> None:
         self._opens = opens
         self._comments = comments
@@ -69,22 +72,25 @@ class _FakeGithub:
         self.closed: list[int] = []
         self.created: list[tuple[str, str]] = []
 
-    async def list_open_issues_full(self, repo: str, *, limit: int = 20):  # noqa: ANN201
-        return Ok(self._opens)
+    async def list_open_issues_full(self, workspace: str, *, limit: int = 50):  # noqa: ANN201
+        return Ok([
+            Issue(id=IssueId.github(workspace, n), title=t, body=b, state=st, labels=lb)
+            for (n, t, b, lb, st) in self._opens
+        ])
 
-    async def get_pr_comments(self, repo: str, number: int) -> Result[list[str], Error]:
-        return Ok(self._comments.get(number, []))
+    async def get_comments(self, id: IssueId) -> Result[list[str], Error]:
+        return Ok(self._comments.get(id.number, []))
 
-    async def comment_pr(self, repo: str, number: int, body: str) -> Result[None, Error]:
-        self.posted.append((number, body))
+    async def comment(self, id: IssueId, body: str) -> Result[None, Error]:
+        self.posted.append((id.number, body))
         return Ok(None)
 
-    async def set_issue_state(self, repo: str, number: int, state: str) -> Result[None, Error]:
+    async def set_issue_state(self, id: IssueId, state: str) -> Result[None, Error]:
         if state == "closed":
-            self.closed.append(number)
+            self.closed.append(id.number)
         return Ok(None)
 
-    async def create_issue(self, repo: str, title: str, body: str) -> Result[object, Error]:
+    async def create_issue(self, workspace: str, title: str, body: str) -> Result[object, Error]:
         self.created.append((title, body))
         return Ok(None)
 

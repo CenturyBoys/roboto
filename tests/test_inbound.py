@@ -7,6 +7,7 @@ from datetime import UTC, datetime
 from roboto.app.human import request_human_input
 from roboto.app.inbound import InboundOutcome, dispatch_inbound
 from roboto.channels.model import InboundMessage, MessageKind
+from roboto.issues.port import Issue, IssueId, IssueRef
 from roboto.llm.stub import StubModelGateway, StubTranscriber
 from roboto.orchestrator.model import Error, GithubEvent, InteractionKind, RunState
 from roboto.orchestrator.store import InMemoryStore
@@ -33,16 +34,23 @@ _ISSUE_BODY = (
 
 
 class _FakeLister:
+    """Fake da porta IssueProvider (só o que o inbound consome): lista leve + get_issue canônico."""
+
     def __init__(self) -> None:
         self.updated: list[tuple[int, str]] = []
 
     async def list_open_issues(
-        self, repo: str, *, limit: int = 20
+        self, workspace: str, *, limit: int = 20
     ) -> Result[list[tuple[int, str]], Error]:
         return Ok([(1, "primeira"), (2, "segunda")])
 
-    async def get_issue(self, repo: str, number: int) -> Result[tuple[str, str], Error]:
-        return Ok((f"feat: issue {number}", _ISSUE_BODY))
+    async def get_issue(self, id: IssueId) -> Result[Issue, Error]:
+        return Ok(Issue(id=id, title=f"feat: issue {id.number}", body=_ISSUE_BODY))
+
+    async def create_issue(
+        self, workspace: str, title: str, body: str
+    ) -> Result[IssueRef, Error]:
+        return Ok(IssueRef(id=IssueId.github(workspace, 999)))
 
 
 class _SeqGW:
