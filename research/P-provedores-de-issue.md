@@ -14,12 +14,16 @@
 > GitHub 100%** — nenhuma camada chama o `GithubAppClient` cru (clusters 1–5 + console + sessão
 > interativa) ✓;
 > **P2 #448** — `NativeIssueProvider` (Postgres `migrations/0016_native_issues.sql` + espelho
-> `.roboto/issues/NNNN.md`, pg=verdade, espelho best-effort) ✓;
+> `.roboto/issues/NNNN.md`, pg=verdade, espelho best-effort) ✓; **espelho versionado em git**
+> (`GitIssueMirror`, commit só do path, push off, mensagem limpa) ✓; **ativável no runtime** por
+> `ROBOTO_ISSUE_PROVIDER=github|native` (factory + `CompositeForge`: issues nativas, PRs no GitHub —
+> §8.7; default `github` = comportamento idêntico) ✓;
 > **P3 #449** — cockpit/console cross-provider (`IssueSource`→`Forge`, breakdown, árvore) ✓;
 > **P4 #450** `JiraIssueProvider`, **P5 #451** `MondayIssueProvider`, **P6 #452** `TrelloIssueProvider`
 > — a partir dos docs oficiais + cliente estrutural mockado + 1 issue de teste cada ✓.
-> **Follow-ups (fora de escopo das fatias):** wiring de runtime p/ selecionar provedor por prefixo do
-> `IssueId`/config; clientes httpx reais dos 3 SaaS; commit-git do espelho nativo via outbox.
+> **Follow-ups restantes:** clientes httpx reais dos 3 SaaS (factory rejeita com erro claro até lá);
+> UI do cockpit p/ mostrar/trocar o provedor ativo (`ROBOTO_ISSUE_PROVIDER` já é `SETTABLE_KEY`);
+> se o provider nativo um dia rodar dentro de um `run`, o commit do espelho pode virar efeito de outbox.
 >
 > **Princípio-âncora:** *determinismo primeiro* — o mapeamento entre o modelo de cada provedor e o
 > nosso **modelo canônico** é feito por **código**, nunca por decisão de LLM. A issue continua sendo
