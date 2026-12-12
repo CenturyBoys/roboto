@@ -294,6 +294,12 @@ class PullRequestProvider(Protocol):
         self, workspace: str, head_branch: str
     ) -> Result[PrId | None, Error]: ...
 
+    async def list_open_prs_titled(
+        self, workspace: str
+    ) -> Result[list[tuple[int, str, str]], Error]:
+        """(número, título, autor) dos PRs abertos — alimenta a lista de 'Revisar PR' no cockpit."""
+        ...
+
     async def check_failures(self, id: PrId) -> Result[str, Error]:
         """Resumo das checagens de CI que falharam (vazio = tudo verde/sem CI)."""
         ...

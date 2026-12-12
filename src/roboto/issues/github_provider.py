@@ -226,6 +226,11 @@ class GithubPrProvider:
         number = result.value
         return Ok(PrId.github(workspace, number) if number is not None else None)
 
+    async def list_open_prs_titled(
+        self, workspace: str
+    ) -> Result[list[tuple[int, str, str]], Error]:
+        return await self._client.list_open_prs_titled(workspace)
+
     async def check_failures(self, id: PrId) -> Result[str, Error]:
         return await self._client.check_failures(id.workspace, id.number)
 
@@ -240,3 +245,123 @@ class GithubPrProvider:
 
     async def merge_pr(self, id: PrId) -> Result[bool, Error]:
         return await self._client.merge_pr(id.workspace, id.number)
+
+
+class GithubForge:
+    """Forge GitHub COMPLETO: implementa ``IssueProvider`` E ``PullRequestProvider`` sobre o mesmo
+    ``GithubAppClient`` (§8.7). Para callsites que precisam de issue + PR na mesma superfície
+    (console, pr_cycle, revert). Compõe os dois adapters e delega — ``workspace`` é o ``repo``."""
+
+    def __init__(self, client: GithubAppClient) -> None:
+        self._issues = GithubIssueProvider(client)
+        self._prs = GithubPrProvider(client)
+
+    @property
+    def provider(self) -> str:
+        return Provider.GITHUB
+
+    # --- IssueProvider (delega ao adapter de issue) -------------------------------------------
+    async def list_open_issues_full(
+        self, workspace: str, *, limit: int = 50
+    ) -> Result[list[Issue], Error]:
+        return await self._issues.list_open_issues_full(workspace, limit=limit)
+
+    async def native_issue_links(
+        self, workspace: str, ids: Sequence[IssueId]
+    ) -> Result[list[IssueLink], Error]:
+        return await self._issues.native_issue_links(workspace, ids)
+
+    async def get_issue(self, id: IssueId) -> Result[Issue, Error]:
+        return await self._issues.get_issue(id)
+
+    async def get_issue_state(self, id: IssueId) -> Result[str, Error]:
+        return await self._issues.get_issue_state(id)
+
+    async def get_issue_labels(self, id: IssueId) -> Result[list[str], Error]:
+        return await self._issues.get_issue_labels(id)
+
+    async def create_issue(
+        self, workspace: str, title: str, body: str
+    ) -> Result[IssueRef, Error]:
+        return await self._issues.create_issue(workspace, title, body)
+
+    async def update_issue(self, id: IssueId, *, title: str, body: str) -> Result[None, Error]:
+        return await self._issues.update_issue(id, title=title, body=body)
+
+    async def set_issue_state(self, id: IssueId, state: str) -> Result[None, Error]:
+        return await self._issues.set_issue_state(id, state)
+
+    async def set_status(self, id: IssueId, status: StatusCanonico) -> Result[None, Error]:
+        return await self._issues.set_status(id, status)
+
+    async def add_label(self, id: IssueId, label: str) -> Result[None, Error]:
+        return await self._issues.add_label(id, label)
+
+    async def remove_label(self, id: IssueId, label: str) -> Result[None, Error]:
+        return await self._issues.remove_label(id, label)
+
+    async def comment(self, id: IssueId, body: str) -> Result[None, Error]:
+        return await self._issues.comment(id, body)
+
+    async def get_comments(self, id: IssueId) -> Result[list[str], Error]:
+        return await self._issues.get_comments(id)
+
+    # --- PullRequestProvider (delega ao adapter de PR) ----------------------------------------
+    async def open_pr(
+        self, workspace: str, *, title: str, body: str, head: str,
+        base: str = "main", draft: bool = False,
+    ) -> Result[PrRef, Error]:
+        return await self._prs.open_pr(
+            workspace, title=title, body=body, head=head, base=base, draft=draft
+        )
+
+    async def get_pr(self, id: PrId) -> Result[tuple[str, str], Error]:
+        return await self._prs.get_pr(id)
+
+    async def get_pr_diff(self, id: PrId) -> Result[str, Error]:
+        return await self._prs.get_pr_diff(id)
+
+    async def get_pr_head(self, id: PrId) -> Result[str, Error]:
+        return await self._prs.get_pr_head(id)
+
+    async def comment_pr(self, id: PrId, body: str) -> Result[None, Error]:
+        return await self._prs.comment_pr(id, body)
+
+    async def get_pr_comments(self, id: PrId) -> Result[list[str], Error]:
+        return await self._prs.get_pr_comments(id)
+
+    async def submit_review(
+        self, id: PrId, body: str, comments: list[ReviewComment]
+    ) -> Result[None, Error]:
+        return await self._prs.submit_review(id, body, comments)
+
+    async def add_pr_label(self, id: PrId, label: str) -> Result[None, Error]:
+        return await self._prs.add_pr_label(id, label)
+
+    async def mark_pr_ready(self, id: PrId) -> Result[None, Error]:
+        return await self._prs.mark_pr_ready(id)
+
+    async def find_open_pr(
+        self, workspace: str, head_branch: str
+    ) -> Result[PrId | None, Error]:
+        return await self._prs.find_open_pr(workspace, head_branch)
+
+    async def list_open_prs_titled(
+        self, workspace: str
+    ) -> Result[list[tuple[int, str, str]], Error]:
+        return await self._prs.list_open_prs_titled(workspace)
+
+    async def check_failures(self, id: PrId) -> Result[str, Error]:
+        return await self._prs.check_failures(id)
+
+    async def pr_merged(self, id: PrId) -> Result[bool, Error]:
+        return await self._prs.pr_merged(id)
+
+    async def pr_mergeable_state(self, id: PrId) -> Result[str, Error]:
+        return await self._prs.pr_mergeable_state(id)
+
+    async def update_pr_branch(self, id: PrId) -> Result[str, Error]:
+        return await self._prs.update_pr_branch(id)
+
+    async def merge_pr(self, id: PrId) -> Result[bool, Error]:
+        return await self._prs.merge_pr(id)
