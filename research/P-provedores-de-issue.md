@@ -336,7 +336,8 @@ protocolo compartilhado arrasta seus consumidores. Cada cluster = 1 lote verde+c
   `correct` + `conflict_resolve` + `automerge` + `pr_poll`. Usa `GithubForge` (issue+PR).
 - **Cluster 4 — inbound/refino/poll:** `inbound.py` (`IssueLister`) + `loops.process_refine_tick` +
   `poll_tick` + `scope` + `comment_poll`. (`list_open_issues` nº+título a acrescentar ao port.)
-- **Cluster 5 — driver de épico:** `loops._EpicSource` + `epic_driver`.
+- **Cluster 5 — driver de épico (FEITO ✓):** `loops.process_driver_tick` (`_EpicSource` canônico);
+  `epic_driver.drive_epic` fica PURO/inalterado (o tick converte `Issue`→tupla internamente).
 
 Infra pronta p/ os clusters 2–5: as portas `IssueProvider`/`PullRequestProvider`, os adapters
 `GithubIssueProvider`/`GithubPrProvider` e o **`GithubForge`** combinado já existem e estão testados.
