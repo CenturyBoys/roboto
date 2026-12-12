@@ -14,7 +14,7 @@ from collections.abc import Callable
 from datetime import datetime
 from typing import Protocol
 
-from roboto.issues.port import StatusCanonico, to_github_label
+from roboto.issues.port import IssueId, StatusCanonico, to_github_label
 from roboto.orchestrator.model import Error, Run, RunState
 from roboto.orchestrator.store import Store
 from roboto.result import Ok, Result
@@ -71,33 +71,37 @@ def issue_state_label(agent: str, state: RunState) -> str | None:
     return None if status is None else to_github_label(status)
 
 
-class IssueLabeler(Protocol):
-    # troca as labels `status:*` da issue pela `label` (preserva as demais). Adapter de plataforma.
-    async def set_issue_state_label(
-        self, repo: str, number: int, label: str
+class StatusProjector(Protocol):
+    # projeta o StatusCanonico no termo nativo do provedor (adapter de plataforma). O
+    # ``GithubIssueProvider`` atende (set_status → troca a label `status:*`, preserva as demais).
+    async def set_status(
+        self, id: IssueId, status: StatusCanonico
     ) -> Result[None, Error]: ...
 
 
 async def project_issue_labels_tick(
-    github: IssueLabeler,
+    provider: StatusProjector,
     store: Store,
     *,
     tenant: str,
     now: Callable[[], datetime],
     seen: dict[tuple[str, str], str],
+    default_repo: str = "",
 ) -> None:
-    """Projeta o estado canônico (run mais recente por issue) como label `status:*` no GitHub."""
+    """Projeta o estado canônico (run mais recente por issue) via porta IssueProvider. O adapter
+    traduz o StatusCanonico p/ o termo nativo (no GitHub, a label `status:*`)."""
     latest: dict[tuple[str, str], Run] = {}
     for r in await store.list_runs(tenant, 200):
         key = (r.repo, r.issue_id)
         if key not in latest or r.id > latest[key].id:
             latest[key] = r
     for (repo, issue), run in latest.items():
-        if not issue.isdigit():
+        issue_id = IssueId.parse(issue, default_repo=repo or default_repo)
+        if not issue_id.is_github or not issue_id.key.isdigit():
             continue
-        label = issue_state_label(run.agent, run.state)
-        if label is None or seen.get((repo, issue)) == label:
+        status = status_canonico(run.agent, run.state)
+        if status is None or seen.get((repo, issue)) == status.value:
             continue
-        res = await github.set_issue_state_label(repo, int(issue), label)
+        res = await provider.set_status(issue_id, status)
         if isinstance(res, Ok):
-            seen[(repo, issue)] = label
+            seen[(repo, issue)] = status.value

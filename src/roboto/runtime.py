@@ -631,12 +631,16 @@ async def _run_daemon(config: Config, store: Store) -> None:
         # projeção do estado da issue -> label `estado:*` no GitHub (#161). Estado canônico = run
         # mais recente da issue; GitHub é adapter. `_label_seen` deduplica por processo.
         from roboto.app.issue_state import project_issue_labels_tick
+        from roboto.issues.github_provider import GithubIssueProvider
 
+        # porta de issue (Trilha P): o projetor de status fala com a PORTA (set_status canônico), em
+        # vez do client GitHub direto. O adapter traduz p/ a label `status:*`.
+        _issue_provider = GithubIssueProvider(adapters.github)
         _label_seen: dict[tuple[str, str], str] = {}
 
         async def _run_labels() -> None:
             await project_issue_labels_tick(
-                adapters.github, store, tenant=config.tenant, now=_now, seen=_label_seen
+                _issue_provider, store, tenant=config.tenant, now=_now, seen=_label_seen
             )
 
         # gatilho por comentário `@potter <comando>` (#166): polling, anti-loop por marcador.
