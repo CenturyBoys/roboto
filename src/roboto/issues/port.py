@@ -216,6 +216,10 @@ class IssueProvider(Protocol):
 
     async def remove_label(self, id: IssueId, label: str) -> Result[None, Error]: ...
 
+    async def comment(self, id: IssueId, body: str) -> Result[None, Error]:
+        """Posta um comentário (trilha/aviso) na issue."""
+        ...
+
 
 @dataclass(frozen=True)
 class PrId:

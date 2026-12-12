@@ -720,7 +720,7 @@ async def _run_daemon(config: Config, store: Store) -> None:
             from roboto.app.graph_doctor import process_graph_doctor_tick
 
             curados = await process_graph_doctor_tick(
-                adapters.github, repos=poll_repos, now=_now
+                _issue_provider, repos=poll_repos, now=_now
             )
             if curados:
                 logger.info("graph-doctor: destravei %s", curados)
