@@ -215,3 +215,87 @@ class IssueProvider(Protocol):
     async def add_label(self, id: IssueId, label: str) -> Result[None, Error]: ...
 
     async def remove_label(self, id: IssueId, label: str) -> Result[None, Error]: ...
+
+
+@dataclass(frozen=True)
+class PrId:
+    """Identidade de um PR/merge-request no **code forge** (GitHub/GitLab). Análogo ao ``IssueId``,
+    mas de um port SEPARADO (§8.7): PR/CI pertencem ao forge, não ao provedor de issue (que pode ser
+    Jira/Monday/Trello, sem PR)."""
+
+    provider: str
+    workspace: str  # repo (``org/app``)
+    number: int
+
+    @classmethod
+    def github(cls, repo: str, number: int) -> PrId:
+        return cls(Provider.GITHUB, repo, int(number))
+
+    def short_label(self) -> str:
+        return f"#{self.number}"
+
+
+@dataclass(frozen=True)
+class PrRef:
+    """Referência a um PR recém-aberto."""
+
+    id: PrId
+    url: str = ""
+
+
+# comentário inline de review: (caminho, linha, corpo).
+ReviewComment = tuple[str, int, str]
+
+
+class PullRequestProvider(Protocol):
+    """Contrato do **code forge** p/ pull-requests e CI (D §8.7). Ortogonal ao ``IssueProvider``: o
+    adapter GitHub implementa ambos; provedores de issue puros (Jira/Monday/Trello) implementam só o
+    ``IssueProvider``. ``workspace`` é o repo. Toda operação falível devolve ``Result`` (D1)."""
+
+    @property
+    def provider(self) -> str: ...
+
+    async def open_pr(
+        self, workspace: str, *, title: str, body: str, head: str,
+        base: str = "main", draft: bool = False,
+    ) -> Result[PrRef, Error]: ...
+
+    async def get_pr(self, id: PrId) -> Result[tuple[str, str], Error]:
+        """``(título, corpo)`` do PR."""
+        ...
+
+    async def get_pr_diff(self, id: PrId) -> Result[str, Error]: ...
+
+    async def get_pr_head(self, id: PrId) -> Result[str, Error]:
+        """SHA do head do PR."""
+        ...
+
+    async def comment_pr(self, id: PrId, body: str) -> Result[None, Error]: ...
+
+    async def get_pr_comments(self, id: PrId) -> Result[list[str], Error]: ...
+
+    async def submit_review(
+        self, id: PrId, body: str, comments: list[ReviewComment]
+    ) -> Result[None, Error]: ...
+
+    async def add_pr_label(self, id: PrId, label: str) -> Result[None, Error]: ...
+
+    async def mark_pr_ready(self, id: PrId) -> Result[None, Error]: ...
+
+    async def find_open_pr(
+        self, workspace: str, head_branch: str
+    ) -> Result[PrId | None, Error]: ...
+
+    async def check_failures(self, id: PrId) -> Result[str, Error]:
+        """Resumo das checagens de CI que falharam (vazio = tudo verde/sem CI)."""
+        ...
+
+    async def pr_merged(self, id: PrId) -> Result[bool, Error]: ...
+
+    async def pr_mergeable_state(self, id: PrId) -> Result[str, Error]:
+        """Estado de mergeabilidade do forge (ex.: ``clean`` | ``dirty`` | ``blocked``)."""
+        ...
+
+    async def update_pr_branch(self, id: PrId) -> Result[str, Error]: ...
+
+    async def merge_pr(self, id: PrId) -> Result[bool, Error]: ...

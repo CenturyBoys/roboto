@@ -1,12 +1,14 @@
-"""``GithubIssueProvider`` — adapter do GitHub para a porta ``IssueProvider`` (Trilha P, P1 #447).
+"""Adapters do GitHub para as portas da Trilha P (P1 #447): ``GithubIssueProvider`` (issues) e
+``GithubPrProvider`` (pull-requests/CI, D §8.7). Os dois ports são ORTOGONAIS — issues podem viver
+no Jira/Monday/Trello, mas PR/CI são do code forge (GitHub). O GitHub faz ambos, então os dois
+adapters embrulham o mesmo ``GithubAppClient``.
 
-Embrulha o ``GithubAppClient`` (REST + GraphQL) e traduz o modelo do GitHub (issue inteira ``#N``,
-labels ``status:*``) para/deste modelo **canônico**. É o primeiro adapter da porta: a lógica
-agnóstica (grafo, projeção de status, second brain) deixa de falar com o GitHub direto e passa a
-falar com a porta.
+Traduzem o modelo do GitHub (issue/PR inteiros ``#N``, labels ``status:*``) para/deste modelo
+**canônico** (``IssueId``/``PrId``/``StatusCanonico``). A lógica agnóstica (grafo, projeção de
+status, second brain, ciclo de PR) deixa de falar com o GitHub direto e fala com as portas.
 
-Depende de um ``GithubIssueClient`` (Protocol ESTRUTURAL com só os métodos de issue que usamos) — e
-não do ``GithubAppClient`` concreto — para manter o adapter desacoplado e testável com um fake.
+O ``GithubIssueProvider`` é tipado contra um Protocol ESTRUTURAL (``GithubIssueClient``) p/ ficar
+desacoplado; o ``GithubPrProvider``, contra o ``GithubAppClient`` concreto (pega drift no mypy).
 """
 
 from __future__ import annotations
@@ -14,13 +16,17 @@ from __future__ import annotations
 from collections.abc import Sequence
 from typing import Protocol
 
+from roboto.github.app import GithubAppClient
 from roboto.github.app import IssueRef as GithubIssueRef
 from roboto.issues.port import (
     Issue,
     IssueId,
     IssueLink,
     IssueRef,
+    PrId,
     Provider,
+    PrRef,
+    ReviewComment,
     StatusCanonico,
     from_github_label,
     to_github_label,
@@ -151,3 +157,77 @@ class GithubIssueProvider:
 
     async def remove_label(self, id: IssueId, label: str) -> Result[None, Error]:
         return await self._client.remove_label(id.workspace, id.number, label)
+
+
+class GithubPrProvider:
+    """Implementa ``PullRequestProvider`` sobre o GitHub (D §8.7). ``workspace`` é o ``repo``.
+    Tipado contra o ``GithubAppClient`` concreto (pega drift de assinatura no mypy)."""
+
+    def __init__(self, client: GithubAppClient) -> None:
+        self._client = client
+
+    @property
+    def provider(self) -> str:
+        return Provider.GITHUB
+
+    async def open_pr(
+        self, workspace: str, *, title: str, body: str, head: str,
+        base: str = "main", draft: bool = False,
+    ) -> Result[PrRef, Error]:
+        result = await self._client.open_pr(
+            workspace, title=title, body=body, head=head, base=base, draft=draft
+        )
+        if isinstance(result, Err):
+            return result
+        ref = result.value
+        return Ok(PrRef(id=PrId.github(workspace, ref.number), url=ref.url))
+
+    async def get_pr(self, id: PrId) -> Result[tuple[str, str], Error]:
+        return await self._client.get_pr(id.workspace, id.number)
+
+    async def get_pr_diff(self, id: PrId) -> Result[str, Error]:
+        return await self._client.get_pr_diff(id.workspace, id.number)
+
+    async def get_pr_head(self, id: PrId) -> Result[str, Error]:
+        return await self._client.get_pr_head(id.workspace, id.number)
+
+    async def comment_pr(self, id: PrId, body: str) -> Result[None, Error]:
+        return await self._client.comment_pr(id.workspace, id.number, body)
+
+    async def get_pr_comments(self, id: PrId) -> Result[list[str], Error]:
+        return await self._client.get_pr_comments(id.workspace, id.number)
+
+    async def submit_review(
+        self, id: PrId, body: str, comments: list[ReviewComment]
+    ) -> Result[None, Error]:
+        return await self._client.submit_review(id.workspace, id.number, body, comments)
+
+    async def add_pr_label(self, id: PrId, label: str) -> Result[None, Error]:
+        return await self._client.add_pr_label(id.workspace, id.number, label)
+
+    async def mark_pr_ready(self, id: PrId) -> Result[None, Error]:
+        return await self._client.mark_pr_ready(id.workspace, id.number)
+
+    async def find_open_pr(
+        self, workspace: str, head_branch: str
+    ) -> Result[PrId | None, Error]:
+        result = await self._client.find_open_pr(workspace, head_branch)
+        if isinstance(result, Err):
+            return result
+        number = result.value
+        return Ok(PrId.github(workspace, number) if number is not None else None)
+
+    async def check_failures(self, id: PrId) -> Result[str, Error]:
+        return await self._client.check_failures(id.workspace, id.number)
+
+    async def pr_merged(self, id: PrId) -> Result[bool, Error]:
+        return await self._client.pr_merged(id.workspace, id.number)
+
+    async def pr_mergeable_state(self, id: PrId) -> Result[str, Error]:
+        return await self._client.pr_mergeable_state(id.workspace, id.number)
+
+    async def update_pr_branch(self, id: PrId) -> Result[str, Error]:
+        return await self._client.update_pr_branch(id.workspace, id.number)
+
+    async def merge_pr(self, id: PrId) -> Result[bool, Error]:
+        return await self._client.merge_pr(id.workspace, id.number)

@@ -276,6 +276,16 @@ cliente sem GitHub), e o espelho no repo dá durabilidade/auditoria que o SaaS n
   núcleo (parse de `#N` vira detalhe do adapter GitHub/Native). Já viável porque `run.issue_id` é
   `TEXT`.
 
+### §8.7 — Porta de PR/CI separada do IssueProvider (DECIDIDO 2026-12-12)
+
+O re-thread do P1 revelou que vários callsites (sobretudo `app/pr_cycle.py`) misturam operações de
+**issue** e de **PR/CI** no mesmo `GithubAppClient`. Decisão do dono: **abstrair também PR/CI** (porta
+ampla), mas como um **port SEPARADO** — `PullRequestProvider` (abrir/ler/revisar/mergear PR, CI) —
+**ortogonal** ao `IssueProvider`. Racional: PR/CI pertencem ao **code forge** (GitHub/GitLab),
+enquanto a issue pode viver no Jira/Monday/Trello. Jira/Monday/Trello implementam **só**
+`IssueProvider`; o code forge continua GitHub. O adapter GitHub implementa **os dois** ports. Assim
+dá para ter, ex.: forge GitHub + issues no Jira. Identidade do PR = `PrId` (análogo ao `IssueId`).
+
 ---
 
 ## 9. Plano de entrega (fatias incrementais — determinismo e porta primeiro)
