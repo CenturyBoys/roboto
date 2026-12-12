@@ -34,7 +34,13 @@ from roboto.app.session_hub import SessionHub
 from roboto.config import BOOTSTRAP_KEYS, Config, load_config, settable_from_env
 from roboto.engines.port import CodingEngine
 from roboto.engines.stub import StubEngine
-from roboto.issues.github_provider import GithubForge, GithubIssueProvider
+from roboto.issues.factory import build_forge, build_issue_provider
+from roboto.issues.native_mirror import (
+    FsIssueMirror,
+    GitIssueMirror,
+    IssueMirror,
+    SubprocessMirrorGit,
+)
 from roboto.issues.port import IssueId
 from roboto.llm.decide import Decider
 from roboto.orchestrator.core import publish_outbox, sweep
@@ -114,8 +120,30 @@ async def _run_daemon(config: Config, store: Store) -> None:
     # o client GitHub direto. Criada AQUI (fora do bloco do motor) pois o `_poll` do Telegram a usa
     # e roda em qualquer engine. O `_forge` (issue + PR na mesma superfície) também sobe aqui pois o
     # `build_app`/console o consome fora do bloco do motor; o `_pr_provider` fica no bloco do motor.
-    _issue_provider = GithubIssueProvider(adapters.github)
-    _forge = GithubForge(adapters.github)
+    # Seletor de backend de issue (Trilha P, #448): default "github" ⇒ EXATAMENTE os objetos de
+    # hoje (GithubIssueProvider/GithubForge). "native" ⇒ issue nativa (pg + espelho git) e, pelo
+    # CompositeForge, PRs AINDA no GitHub (issue⊥PR, §8.7). O `_pr_provider` (code forge) é sempre
+    # GitHub (mais abaixo, no bloco do motor). SaaS → falha-rápido no boot (falta cliente httpx).
+    _native_store = store.native_issue_store()
+    # espelho git do backend nativo (só usado no modo "native"): grava .roboto/issues/NNNN.md sob
+    # /work/<repo> e commita (push off por default, D7). O cwd do git é o checkout do repo-alvo.
+    _issue_mirror: IssueMirror = GitIssueMirror(
+        FsIssueMirror(root="/work"), SubprocessMirrorGit(), push=False
+    )
+    _issue_provider = build_issue_provider(
+        config.issue_provider,
+        github_client=adapters.github,
+        native_store=_native_store,
+        tenant=config.tenant,
+        mirror=_issue_mirror,
+    )
+    _forge = build_forge(
+        config.issue_provider,
+        github_client=adapters.github,
+        native_store=_native_store,
+        tenant=config.tenant,
+        mirror=_issue_mirror,
+    )
     hub = SessionHub()  # sessões vivas do co-piloto (Fatia 5); o driver interativo as registra
 
     # switcher de modelo por etapa (trilha I): troca sem restart. Valores iniciais = config/env;

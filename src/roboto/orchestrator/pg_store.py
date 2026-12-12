@@ -13,6 +13,7 @@ from typing import Any
 
 import asyncpg  # type: ignore[import-untyped]
 
+from roboto.issues.native_store import NativeIssueStore, PgNativeIssueStore
 from roboto.orchestrator.model import (
     DeadLetter,
     Engine,
@@ -170,6 +171,8 @@ class PostgresStore:
 
     def __init__(self, pool: Any) -> None:
         self._pool = pool
+        # backend nativo de issues (Trilha P, #448): construído uma vez sobre o MESMO pool.
+        self._native_issue_store: PgNativeIssueStore | None = None
 
     @classmethod
     async def connect(cls, dsn: str) -> PostgresStore:
@@ -607,6 +610,12 @@ class PostgresStore:
                 "SELECT 1 FROM secret_override WHERE run_id = $1", run_id
             )
         return row is not None
+
+    def native_issue_store(self) -> NativeIssueStore:
+        # lazy/uma vez: reusa o pool asyncpg já aberto do daemon (sem segunda conexão).
+        if self._native_issue_store is None:
+            self._native_issue_store = PgNativeIssueStore(self._pool)
+        return self._native_issue_store
 
     async def list_runs(
         self, tenant: str, limit: int, *, offset: int = 0, q: str | None = None

@@ -59,6 +59,9 @@ class Config:
     lease_seconds: int = 300
     console_token: str = ""  # bearer do console web (D25); vazio = console desabilitado
     engine: str = ""  # ROBOTO_ENGINE: ""=sem motor | stub | claude_code (D22/PoC N3)
+    # backend de issue (Trilha P, #448): github (default) | native. Jira/Monday/Trello têm adapter
+    # pronto, mas falta o cliente httpx real (P4–P6). PR/CI SEMPRE no GitHub (issue⊥PR, §8.7).
+    issue_provider: str = "github"  # ROBOTO_ISSUE_PROVIDER: github | native
     chat_id: str = ""  # chat padrão p/ perguntas do motor (ROBOTO_CHAT_ID)
     base_branch: str = "main"  # branch base dos PRs (ROBOTO_BASE_BRANCH; jo-ken-po usa develop)
     # base POR-REPO (#331). ROBOTO_REPO_BASES="org/be:main,org/fe:develop" (backend≠frontend)
@@ -138,6 +141,7 @@ SETTABLE_KEYS: tuple[str, ...] = (
     "GITHUB_WEBHOOK_SECRET",
     "LEASE_SECONDS",
     "ROBOTO_ENGINE",
+    "ROBOTO_ISSUE_PROVIDER",  # backend de issue (Trilha P): github | native
     "ROBOTO_CHAT_ID",
     "ROBOTO_BASE_BRANCH",
     "ROBOTO_REPO_BASES",  # base POR-REPO (#331): "org/be:main,org/fe:develop"
@@ -289,6 +293,7 @@ def load_config(env: Mapping[str, str]) -> Result[Config, Error]:
             lease_seconds=int(lease_raw),
             console_token=env.get("CONSOLE_TOKEN", ""),
             engine=env.get("ROBOTO_ENGINE", ""),
+            issue_provider=env.get("ROBOTO_ISSUE_PROVIDER", "github"),
             chat_id=env.get("ROBOTO_CHAT_ID", ""),
             base_branch=env.get("ROBOTO_BASE_BRANCH", "main"),
             repo_bases=_parse_repo_bases(env.get("ROBOTO_REPO_BASES", "")),
