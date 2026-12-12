@@ -12,8 +12,11 @@
 > §8.7) em `src/roboto/issues/port.py` ✓;
 > **P1 #447** — adapters `GithubIssueProvider` + `GithubPrProvider` ✓; consumidores já re-threadados à
 > porta: **projeção de status** (daemon vivo) e **second brain por id canônico (RF7)** ✓.
-> **Pendente (re-thread):** ~45 callsites em `console`/`pr_cycle`/`loops`/`graph_doctor`/`epic_closing`/
-> `issue_tree_cache`/`related_issues`/`retention`/`revert` + P2 nativo + P3 cockpit + P4–P6 SaaS.
+> **Re-thread já feito (8 lotes, build verde):** projeção de status, RF7 (second brain), `retention`,
+> `graph_doctor`, `epic_closing` + `epic_review` (loops), `reconcile`. Portas ganharam `comment` e
+> `get_comments`. **Pendente:** `console` (~20 sites, aba Mapa/Issues), `loops` (refine/driver),
+> `pr_cycle` (15) + dependentes (`revert`/`correct`/`conflict`/`automerge`/`pr_poll`), `inbound`,
+> `issue_tree_cache`, `scope`, `breakdown_apply` + P2 nativo + P3 cockpit + P4–P6 SaaS.
 >
 > **Princípio-âncora:** *determinismo primeiro* — o mapeamento entre o modelo de cada provedor e o
 > nosso **modelo canônico** é feito por **código**, nunca por decisão de LLM. A issue continua sendo
