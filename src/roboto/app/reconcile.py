@@ -17,6 +17,7 @@ from __future__ import annotations
 from datetime import datetime
 from typing import Protocol
 
+from roboto.issues.port import IssueId
 from roboto.orchestrator.model import Error, Run, RunState
 from roboto.orchestrator.store import Store
 from roboto.result import Ok, Result
@@ -55,11 +56,15 @@ async def reconcile_verifying(
             await store.set_state(r.id, RunState.DONE, now)
             # second brain (Fatia 1): registra a DECISÃO "issue implementada e mergeada" — fecha o
             # loop do ciclo (o refino/impl de relacionadas injeta via recall). Dedup por ref.
+            # RF7 (Trilha P): o ref é o id CANÔNICO (gh:repo#N), não mais o `#N` nu — distingue o
+            # provedor quando a issue vier de Jira/Monday/Trello/nativo.
             if r.issue_id.isdigit():
                 await store.remember(
                     tenant,
                     f"Issue #{r.issue_id} implementada e mergeada no {r.repo} (PR #{number}).",
-                    kind="decisão", ref=f"#{r.issue_id}", now=now, unique_by_ref=True,
+                    kind="decisão",
+                    ref=IssueId.github(r.repo, r.issue_id).canonical(),
+                    now=now, unique_by_ref=True,
                 )
             resolved += 1
             continue

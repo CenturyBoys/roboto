@@ -97,7 +97,8 @@ async def test_merge_grava_decisao_no_second_brain() -> None:
     await _verifying(store, "correct", "238", "k-mem")
     await reconcile_verifying(store, _Github({238}, set()), tenant="acme", now=_T0)
     facts = await store.recall("acme", "implementada mergeada", 5)
-    assert any(f.kind == "decisão" and f.ref == "#238" for f in facts)
+    # RF7: ref canônico por provedor (gh:repo#N), não mais o `#N` nu.
+    assert any(f.kind == "decisão" and f.ref == "gh:acme/app#238" for f in facts)
 
 
 async def test_closed_without_merge_abandons() -> None:
