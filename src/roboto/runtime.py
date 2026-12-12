@@ -766,7 +766,7 @@ async def _run_daemon(config: Config, store: Store) -> None:
 
             _days = int(os.environ.get("ROBOTO_RETENTION_DAYS", "30") or "30")
             acoes = await process_retention_tick(
-                adapters.github, store, tenant=config.tenant, repos=poll_repos,
+                _issue_provider, store, tenant=config.tenant, repos=poll_repos,
                 now=_now(), retention_days=_days,
             )
             if acoes:
