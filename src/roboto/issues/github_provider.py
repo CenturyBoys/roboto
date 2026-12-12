@@ -53,6 +53,12 @@ class GithubIssueClient(Protocol):
     async def list_open_issues_full(
         self, repo: str, *, limit: int = 20
     ) -> Result[list[_RawIssueRow], Error]: ...
+    async def list_open_issues(
+        self, repo: str, *, limit: int = 20
+    ) -> Result[list[tuple[int, str]], Error]: ...
+    async def list_recent_comments(
+        self, repo: str
+    ) -> Result[list[tuple[int, int, str]], Error]: ...
     async def native_issue_links(
         self, repo: str, numbers: list[int]
     ) -> Result[list[tuple[int, int, str]], Error]: ...
@@ -109,6 +115,16 @@ class GithubIssueProvider:
         if isinstance(result, Err):
             return result
         return Ok([self._to_issue(workspace, row) for row in result.value])
+
+    async def list_open_issues(
+        self, workspace: str, *, limit: int = 20
+    ) -> Result[list[tuple[int, str]], Error]:
+        return await self._client.list_open_issues(workspace, limit=limit)
+
+    async def list_recent_comments(
+        self, workspace: str
+    ) -> Result[list[tuple[int, int, str]], Error]:
+        return await self._client.list_recent_comments(workspace)
 
     async def native_issue_links(
         self, workspace: str, ids: Sequence[IssueId]
@@ -279,6 +295,16 @@ class GithubForge:
         self, workspace: str, *, limit: int = 50
     ) -> Result[list[Issue], Error]:
         return await self._issues.list_open_issues_full(workspace, limit=limit)
+
+    async def list_open_issues(
+        self, workspace: str, *, limit: int = 20
+    ) -> Result[list[tuple[int, str]], Error]:
+        return await self._issues.list_open_issues(workspace, limit=limit)
+
+    async def list_recent_comments(
+        self, workspace: str
+    ) -> Result[list[tuple[int, int, str]], Error]:
+        return await self._issues.list_recent_comments(workspace)
 
     async def native_issue_links(
         self, workspace: str, ids: Sequence[IssueId]

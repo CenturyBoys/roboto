@@ -23,7 +23,7 @@ from roboto.app.engine_loop import TurnOutcome, drive_turn
 from roboto.app.epic_closing import extract_children
 from roboto.app.epic_driver import drive_epic
 from roboto.app.epic_signal import assess_epic, epic_advisory
-from roboto.app.inbound import IssueLister, dispatch_inbound
+from roboto.app.inbound import dispatch_inbound
 from roboto.app.memory import recall_block
 from roboto.app.related_issues import related_issues_block
 from roboto.app.repo_profile import read_agents_conventions
@@ -31,7 +31,7 @@ from roboto.app.web_research import research_block, research_is_critical
 from roboto.channels.model import OutboundMessage
 from roboto.channels.port import Channel
 from roboto.engines.port import CodingEngine
-from roboto.issues.port import Issue, IssueId
+from roboto.issues.port import Issue, IssueId, IssueProvider
 from roboto.llm.decide import Decider
 from roboto.llm.port import ModelGateway, Transcriber
 from roboto.orchestrator.model import Error, GithubEvent, RunState
@@ -126,7 +126,7 @@ async def process_run_tick(
 async def process_refine_tick(
     engine: CodingEngine,
     store: Store,
-    github: IssueLister,
+    github: IssueProvider,
     *,
     tenant: str,
     chat_id: str,
@@ -152,10 +152,19 @@ async def process_refine_tick(
     title = f"#{run.issue_id}"
     contexto = ""
     corpo_original = ""  # preservar vínculos (épico/deps) que o refino possa soltar ao reescrever
+
+    # adapter p/ a porta de contexto (related_issues): (repo, nº) → Result[(título, corpo)] —
+    # traduz o Issue canônico do novo get_issue p/ a tupla que related_issues_block espera.
+    async def _fetch_issue(repo: str, number: int) -> Result[tuple[str, str], Error]:
+        got_i = await github.get_issue(IssueId.github(repo, number))
+        if isinstance(got_i, Err):
+            return got_i
+        return Ok((got_i.value.title, got_i.value.body))
+
     if run.issue_id.isdigit():
-        got = await github.get_issue(run.repo, int(run.issue_id))
+        got = await github.get_issue(IssueId.github(run.repo, int(run.issue_id)))
         if isinstance(got, Ok):
-            title, corpo = got.value
+            title, corpo = got.value.title, got.value.body
             corpo_original = corpo
             contexto = f"\n\nIssue atual — título: {title}\nCorpo atual:\n{corpo}"
             # pesquisa web HARNESS-DRIVEN (determinismo): gate em 2 degraus (keyword + Jev) decide a
@@ -172,7 +181,7 @@ async def process_refine_tick(
             # (modelo local não busca sozinho — mesma lição do web/code-intel).
             self_id = int(run.issue_id) if run.issue_id.isdigit() else None
             related = await related_issues_block(
-                run.repo, corpo, github.get_issue, self_id=self_id
+                run.repo, corpo, _fetch_issue, self_id=self_id
             )
             if related:
                 contexto += "\n\n" + related
@@ -256,7 +265,9 @@ async def process_refine_tick(
         # GUARD determinístico: o refino não pode SOLTAR o vínculo com o épico/deps ao reescrever o
         # corpo (senão a filha desliga do pai — bug #567/#568 × #77). Reinjeta o que sumiu.
         body = preserve_links(corpo_original, body)
-        upd = await github.update_issue(run.repo, int(run.issue_id), title=title, body=body)
+        upd = await github.update_issue(
+            IssueId.github(run.repo, int(run.issue_id)), title=title, body=body
+        )
         aplicado = isinstance(upd, Ok)
     if aplicado:
         nota = "✅ DoR aplicado automaticamente na issue (autonomia free/normal)."
@@ -497,7 +508,7 @@ async def poll_tick(
     gateway: ModelGateway,
     transcriber: Transcriber,
     now: Callable[[], datetime],
-    github: IssueLister | None = None,
+    github: IssueProvider | None = None,
     tenant: str | None = None,
     engine_scope: bool = False,
 ) -> None:

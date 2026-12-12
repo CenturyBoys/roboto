@@ -34,6 +34,7 @@ from roboto.app.session_hub import SessionHub
 from roboto.config import BOOTSTRAP_KEYS, Config, load_config, settable_from_env
 from roboto.engines.port import CodingEngine
 from roboto.engines.stub import StubEngine
+from roboto.issues.github_provider import GithubIssueProvider
 from roboto.llm.decide import Decider
 from roboto.orchestrator.core import publish_outbox, sweep
 from roboto.orchestrator.model import GithubEvent, Run, RunState
@@ -108,6 +109,10 @@ async def _run_daemon(config: Config, store: Store) -> None:
         logger.info("modo VERBOSE ligado (DEBUG) — diagnóstico detalhado")
 
     adapters = build_adapters(config, store)  # router inclui telegram_question
+    # porta de issue (Trilha P): os ticks (poll/refine/comment/driver/…) falam com a PORTA, não com
+    # o client GitHub direto. Criada AQUI (fora do bloco do motor) pois o `_poll` do Telegram a usa
+    # e roda em qualquer engine. O `_pr_provider`/`_forge` (code forge) ficam no bloco do motor.
+    _issue_provider = GithubIssueProvider(adapters.github)
     hub = SessionHub()  # sessões vivas do co-piloto (Fatia 5); o driver interativo as registra
 
     # switcher de modelo por etapa (trilha I): troca sem restart. Valores iniciais = config/env;
@@ -224,7 +229,7 @@ async def _run_daemon(config: Config, store: Store) -> None:
             gateway=adapters.gateway,
             transcriber=adapters.transcriber,
             now=_now,
-            github=adapters.github,  # habilita o comando "issues" (listar) no Telegram
+            github=_issue_provider,  # habilita o comando "issues" (listar) no Telegram
             tenant=config.tenant,  # persiste o cursor do Telegram (não relê no restart)
             engine_scope=(config.engine == "claude_code"),
         )
@@ -421,7 +426,7 @@ async def _run_daemon(config: Config, store: Store) -> None:
             # Alto risco (merge/delete) nunca é auto, em nível nenhum.
             _apply_dor = os.environ.get("ROBOTO_AUTONOMY", "free") == "free"
             await process_refine_tick(
-                refiner_engine, store, adapters.github,
+                refiner_engine, store, _issue_provider,
                 tenant=config.tenant, chat_id=config.chat_id, now=_now,
                 tavily_key=config.tavily_api_key, gateway=adapters.gateway,
                 decider=refine_decider, code_intel=config.code_intel,
@@ -633,17 +638,12 @@ async def _run_daemon(config: Config, store: Store) -> None:
         # projeção do estado da issue -> label `estado:*` no GitHub (#161). Estado canônico = run
         # mais recente da issue; GitHub é adapter. `_label_seen` deduplica por processo.
         from roboto.app.issue_state import project_issue_labels_tick
-        from roboto.issues.github_provider import (
-            GithubForge,
-            GithubIssueProvider,
-            GithubPrProvider,
-        )
+        from roboto.issues.github_provider import GithubForge, GithubPrProvider
 
         # portas da Trilha P: issue (status/grafo/second brain) e PR/CI (code forge, §8.7). Os ticks
         # falam com as PORTAS, não com o client GitHub direto; o adapter traduz p/ o GitHub. O
-        # `_forge` compõe os dois ports p/ quem precisa de issue E PR no mesmo objeto (pr_cycle/
-        # correct/revert/conflict).
-        _issue_provider = GithubIssueProvider(adapters.github)
+        # `_issue_provider` já foi criado no topo (o `_poll` o usa). O `_forge` compõe os dois ports
+        # p/ quem precisa de issue E PR no mesmo objeto (pr_cycle/correct/revert/conflict).
         _pr_provider = GithubPrProvider(adapters.github)
         _forge = GithubForge(adapters.github)
         _label_seen: dict[tuple[str, str], str] = {}
@@ -658,7 +658,7 @@ async def _run_daemon(config: Config, store: Store) -> None:
 
         async def _run_comments() -> None:
             await process_comment_poll_tick(
-                adapters.github, store, tenant=config.tenant, repos=poll_repos, now=_now
+                _issue_provider, store, tenant=config.tenant, repos=poll_repos, now=_now
             )
 
         # AUTO-ADVANCE do épico (régua de autonomia): no free/normal o driver vira TICK — move cada

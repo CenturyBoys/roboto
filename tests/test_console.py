@@ -12,6 +12,7 @@ from roboto.app.loops import process_refine_tick
 from roboto.app.session_hub import SessionHub
 from roboto.engines.port import EngineEvent, EngineEventKind
 from roboto.engines.stub import StubEngine
+from roboto.issues.port import Issue, IssueId, IssueRef
 from roboto.llm.port import ChatMessage, Completion, Tier
 from roboto.orchestrator.model import Engine, Error, GithubEvent, InteractionKind, Run, RunState
 from roboto.orchestrator.store import InMemoryStore
@@ -563,6 +564,29 @@ async def test_refine_engine_enqueues_run() -> None:
         assert run.agent == "refine" and run.issue_id == "180" and run.repo == "acme/app"
 
 
+class _FakeRefineProvider:
+    """Fake da porta IssueProvider p/ o `process_refine_tick` (Trilha P): get_issue canônico +
+    update_issue (grava `updated` p/ o auto-apply do DoR) + create_issue (gate needs-human)."""
+
+    def __init__(self, body: str = "corpo da issue") -> None:
+        self._body = body
+
+    async def get_issue(self, id: IssueId) -> Result[Issue, Error]:
+        return Ok(Issue(id=id, title=f"issue #{id.number}", body=self._body))
+
+    async def update_issue(
+        self, id: IssueId, *, title: str, body: str
+    ) -> Result[None, Error]:
+        self.updated: tuple[int, str, str] = (id.number, title, body)
+        return Ok(None)
+
+    async def create_issue(
+        self, workspace: str, title: str, body: str
+    ) -> Result[IssueRef, Error]:
+        self.created: tuple[str, str] = (title, body)
+        return Ok(IssueRef(id=IssueId.github(workspace, 999)))
+
+
 async def test_process_refine_tick_drives_engine_reading_issue() -> None:
     store = InMemoryStore()
     ev = GithubEvent(
@@ -575,7 +599,7 @@ async def test_process_refine_tick_drives_engine_reading_issue() -> None:
             EngineEvent(EngineEventKind.FINISHED),
         ]
     )
-    github = _FakeIssues([], body="rate limit por IP")  # fornece get_issue
+    github = _FakeRefineProvider(body="rate limit por IP")  # fornece get_issue canônico
     await process_refine_tick(
         engine, store, github, tenant="acme", chat_id="c", now=lambda: _T0
     )
@@ -609,7 +633,7 @@ async def test_refine_auto_apply_dor_no_free_normal() -> None:
         tenant="acme", repo="acme/app", issue_id="287", agent="refine", idempotency_key="k"
     )
     await store.insert_run_if_absent(ev, _T0)
-    github = _FakeIssues([], body="corpo antigo")
+    github = _FakeRefineProvider(body="corpo antigo")
     await process_refine_tick(
         _refine_engine(), store, github, tenant="acme", chat_id="c", now=lambda: _T0,
         auto_apply_dor=True,
@@ -625,7 +649,7 @@ async def test_refine_careful_nao_auto_aplica() -> None:
         tenant="acme", repo="acme/app", issue_id="287", agent="refine", idempotency_key="k2"
     )
     await store.insert_run_if_absent(ev, _T0)
-    github = _FakeIssues([], body="corpo antigo")
+    github = _FakeRefineProvider(body="corpo antigo")
     await process_refine_tick(
         _refine_engine(), store, github, tenant="acme", chat_id="c", now=lambda: _T0,
         auto_apply_dor=False,

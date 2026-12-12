@@ -181,6 +181,21 @@ class IssueProvider(Protocol):
         """Issues abertas COM corpo (necessário p/ parsear nossas deps/épico)."""
         ...
 
+    async def list_open_issues(
+        self, workspace: str, *, limit: int = 20
+    ) -> Result[list[tuple[int, str]], Error]:
+        """Lista LEVE de issues abertas — só ``(nº, título)``, SEM o corpo. Barata: alimenta o
+        comando "issues" (listar no chat) e o dedup do refino. Distinta de ``list_open_issues_full``
+        (que traz ``Issue`` completo, com corpo, para parsear deps/épico)."""
+        ...
+
+    async def list_recent_comments(
+        self, workspace: str
+    ) -> Result[list[tuple[int, int, str]], Error]:
+        """``(comment_id, issue_number, body)`` dos comentários recentes do repo — alimenta o laço
+        do gatilho por comentário ``@potter <comando>`` (#166), que faz polling sem webhook."""
+        ...
+
     async def native_issue_links(
         self, workspace: str, ids: Sequence[IssueId]
     ) -> Result[list[IssueLink], Error]:
