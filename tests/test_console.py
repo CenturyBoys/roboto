@@ -114,6 +114,42 @@ async def test_engine_switch_persiste_e_sinaliza_restart(monkeypatch: pytest.Mon
         assert (await c.put("/engine", json={"engine": "codex"})).status_code == 401
 
 
+async def test_issue_provider_switch_persiste_e_sinaliza_restart(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    # pré-seta via monkeypatch p/ AUTO-RESTAURAR no teardown (o handler muta os.environ direto).
+    monkeypatch.setenv("ROBOTO_ISSUE_PROVIDER", "github")
+    store = InMemoryStore()
+    hdr = {"authorization": f"Bearer {_TOKEN}"}
+    app = build_console(store, tenant="acme", token=_TOKEN, issue_provider="github")
+    async with httpx.AsyncClient(
+        transport=httpx.ASGITransport(app=app), base_url="http://console"
+    ) as c:
+        # em execução = origem do boot; sem troca → nada pendente; opções trazem o roadmap completo
+        got = (await c.get("/issue-provider", headers=hdr)).json()
+        assert got["running"] == "github" and got["saved"] == "github"
+        assert got["pending_restart"] is False
+        assert got["options"] == ["github", "native", "jira", "monday", "trello"]
+        # trocar p/ native: PERSISTE e sinaliza restart; origem EM EXECUÇÃO não muda (vale no boot)
+        sw = await c.put("/issue-provider", json={"value": "native"}, headers=hdr)
+        assert sw.status_code == 200
+        body = sw.json()
+        assert body["running"] == "github" and body["saved"] == "native"
+        assert body["pending_restart"] is True
+        assert (await store.get_app_config())["ROBOTO_ISSUE_PROVIDER"] == "native"
+        # github também é aceito e persiste
+        back = await c.put("/issue-provider", json={"value": "github"}, headers=hdr)
+        assert back.status_code == 200 and back.json()["saved"] == "github"
+        # SaaS (jira) → 400 explicativo; origem desconhecida → 400; sem token → 401
+        rej = await c.put("/issue-provider", json={"value": "jira"}, headers=hdr)
+        assert rej.status_code == 400 and "jira" in rej.json()["error"]
+        assert (
+            await c.put("/issue-provider", json={"value": "xpto"}, headers=hdr)
+        ).status_code == 400
+        assert (await c.put("/issue-provider", json={"value": "native"})).status_code == 401
+        assert (await c.get("/issue-provider")).status_code == 401
+
+
 async def test_healthz_reports_engine() -> None:
     store = InMemoryStore()
     app = build_console(store, tenant="acme", token=_TOKEN, engine="claude_code")

@@ -73,7 +73,7 @@ def build_app(
         issues=issue_source, default_repo=config.default_repo, gateway=gateway, decider=decider,
         start_session=start_session, budget_usd=config.budget_usd_month,
         wip_limit=config.wip_limit, live_models=live_models, live_accounts=live_accounts,
-        engine=config.engine,
+        engine=config.engine, issue_provider=config.issue_provider,
     )
     routes.append(Route("/webhook", webhook, methods=["POST"]))
     return Starlette(routes=routes)

@@ -280,6 +280,17 @@ export const setEngine = (engine: string) =>
     headers: { 'content-type': 'application/json' },
     body: JSON.stringify({ engine }),
   })
+// Origem das issues (trilha P): github × native (selecionáveis) × SaaS (jira/monday/trello, em
+// breve). Escolhida no boot; trocar PERSISTE no app_config e vale no PRÓXIMO restart (como o motor)
+// — `running` = em execução, `saved` = o que sobe no boot. O backend recusa os SaaS com 400 claro.
+export type IssueProviderState = { running: string; saved: string; options: string[]; pending_restart: boolean }
+export const getIssueProvider = () => api<IssueProviderState>('/issue-provider')
+export const setIssueProvider = (value: string) =>
+  api<IssueProviderState>('/issue-provider', {
+    method: 'PUT',
+    headers: { 'content-type': 'application/json' },
+    body: JSON.stringify({ value }),
+  })
 export const getSetupStatus = () => api<SetupStatus>('/setup/status')
 export const saveSetup = (values: Record<string, string>) =>
   api<SetupStatus & { saved: string[] }>('/setup', {

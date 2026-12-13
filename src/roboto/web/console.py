@@ -292,6 +292,7 @@ def console_routes(
     live_models: LiveModels | None = None,  # switcher de modelo por etapa (hot-reload, trilha I)
     live_accounts: LiveAccounts | None = None,  # contas de provedor (multi-provedor, trilha O)
     engine: str = "",  # ROBOTO_ENGINE: ""=sem motor → runs ficam na fila (aviso no cockpit, #277)
+    issue_provider: str = "github",  # ROBOTO_ISSUE_PROVIDER: origem das issues (trilha P)
     # getter HTTP do catálogo de modelos (injetável p/ teste); None = httpx real (lazy no boot).
     model_catalog_get: HttpGetter | None = None,
 ) -> list[BaseRoute]:
@@ -384,6 +385,51 @@ def console_routes(
         os.environ["ROBOTO_ENGINE"] = value
         await store.set_app_config({"ROBOTO_ENGINE": value}, datetime.now(UTC))
         return JSONResponse(_engine_state())
+
+    # origem das issues (trilha P): github × native × SaaS (jira/monday/trello). Escolhida no BOOT
+    # (`config.issue_provider`, passado aqui como `issue_provider`) — cada backend é instanciado com
+    # wiring próprio. Trocar pela UI PERSISTE no app_config e vale no PRÓXIMO restart (como o motor
+    # e o JEV) — NÃO troca a origem em execução. `issue_provider` = em execução; app_config = salvo.
+    # Só github/native são selecionáveis; os SaaS têm adaptador pronto mas falta o cliente de API,
+    # por isso a UI os mostra desabilitados ("em breve") e o backend os recusa com 400.
+    _ISSUE_PROVIDER_ACTIVE = ("github", "native")  # selecionáveis (adaptador + cliente prontos)
+    _ISSUE_PROVIDER_OPTIONS = ("github", "native", "jira", "monday", "trello")  # roadmap completo
+
+    def _issue_provider_state() -> dict[str, object]:
+        saved = os.environ.get("ROBOTO_ISSUE_PROVIDER", issue_provider)
+        return {
+            "running": issue_provider,  # origem instanciada no boot (imutável até restart)
+            "saved": saved,  # valor persistido = o que sobe no próximo boot
+            "options": list(_ISSUE_PROVIDER_OPTIONS),
+            "pending_restart": saved != issue_provider,  # UI mostra "· exige restart" quando difere
+        }
+
+    async def issue_provider_get(request: Request) -> JSONResponse:
+        if _unauthorized(request):
+            return JSONResponse({"error": "unauthorized"}, status_code=401)
+        return JSONResponse(_issue_provider_state())
+
+    async def issue_provider_set(request: Request) -> JSONResponse:
+        # persiste no app_config; vale no RESTART (a origem em execução já está instanciada).
+        # Validação dura: só github/native. SaaS têm adaptador mas falta o cliente → 400 claro.
+        if _unauthorized(request):
+            return JSONResponse({"error": "unauthorized"}, status_code=401)
+        payload = await request.json()
+        value = str(payload.get("value", "")).strip() if isinstance(payload, dict) else ""
+        if value in ("jira", "monday", "trello"):
+            return JSONResponse(
+                {"error": f"origem {value!r} ainda não disponível "
+                          "(adaptador pronto, falta o cliente de API)"},
+                status_code=400,
+            )
+        if value not in _ISSUE_PROVIDER_ACTIVE:
+            return JSONResponse(
+                {"error": f"origem inválida: {value!r} (use {list(_ISSUE_PROVIDER_ACTIVE)})"},
+                status_code=400,
+            )
+        os.environ["ROBOTO_ISSUE_PROVIDER"] = value
+        await store.set_app_config({"ROBOTO_ISSUE_PROVIDER": value}, datetime.now(UTC))
+        return JSONResponse(_issue_provider_state())
 
     async def costs(request: Request) -> JSONResponse:
         if _unauthorized(request):
@@ -1607,6 +1653,8 @@ def console_routes(
         Route("/flags", flags_set, methods=["PUT"]),
         Route("/engine", engine_get),
         Route("/engine", engine_set, methods=["PUT"]),
+        Route("/issue-provider", issue_provider_get),
+        Route("/issue-provider", issue_provider_set, methods=["PUT"]),
         Route("/accounts", accounts_list),
         Route("/models/catalog", models_catalog),
         Route("/accounts", accounts_save, methods=["POST"]),
@@ -1633,6 +1681,7 @@ def build_console(
     live_models: LiveModels | None = None,
     live_accounts: LiveAccounts | None = None,
     engine: str = "",
+    issue_provider: str = "github",
     model_catalog_get: HttpGetter | None = None,
 ) -> Starlette:
     return Starlette(
@@ -1641,6 +1690,6 @@ def build_console(
             issues=issues, default_repo=default_repo, gateway=gateway, decider=decider,
             start_session=start_session, budget_usd=budget_usd, wip_limit=wip_limit,
             live_models=live_models, live_accounts=live_accounts, engine=engine,
-            model_catalog_get=model_catalog_get,
+            issue_provider=issue_provider, model_catalog_get=model_catalog_get,
         )
     )
