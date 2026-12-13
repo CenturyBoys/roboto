@@ -147,6 +147,61 @@ def test_invalid_lease_is_err() -> None:
     assert "LEASE_SECONDS" in result.error.message
 
 
+def test_status_map_default_vazio() -> None:
+    # ausente = {} (caminho default de hoje, intocado).
+    result = load_config(_FULL)
+    assert isinstance(result, Ok)
+    be = result.value.issue_backends
+    assert be.jira_status_map == {}
+    assert be.monday_status_map == {}
+    assert be.trello_status_map == {}
+    assert be.monday_status_column == ""  # "" = usa default do adapter
+    assert be.monday_body_column == ""
+
+
+def test_jira_status_map_parsed_from_json() -> None:
+    result = load_config({**_FULL, "JIRA_STATUS_MAP": '{"Em andamento":"in-progress"}'})
+    assert isinstance(result, Ok)
+    assert result.value.issue_backends.jira_status_map == {"Em andamento": "in-progress"}
+
+
+def test_status_map_malformed_json_is_err() -> None:
+    result = load_config({**_FULL, "JIRA_STATUS_MAP": "{nao é json"})
+    assert isinstance(result, Err)
+    assert "JIRA_STATUS_MAP" in result.error.message
+
+
+def test_status_map_non_object_is_err() -> None:
+    # JSON válido mas NÃO é um objeto string→string → Err (fail-fast).
+    result = load_config({**_FULL, "MONDAY_STATUS_MAP": '["a","b"]'})
+    assert isinstance(result, Err)
+    assert "MONDAY_STATUS_MAP" in result.error.message
+
+
+def test_status_map_non_string_value_is_err() -> None:
+    result = load_config({**_FULL, "TRELLO_STATUS_MAP": '{"A":123}'})
+    assert isinstance(result, Err)
+    assert "TRELLO_STATUS_MAP" in result.error.message
+
+
+def test_monday_column_envs_flow_through() -> None:
+    result = load_config(
+        {
+            **_FULL,
+            "MONDAY_STATUS_COLUMN": "status5",
+            "MONDAY_LABELS_COLUMN": "tags_1",
+            "MONDAY_PEOPLE_COLUMN": "person_2",
+            "MONDAY_BODY_COLUMN": "long_text_3",
+        }
+    )
+    assert isinstance(result, Ok)
+    be = result.value.issue_backends
+    assert be.monday_status_column == "status5"
+    assert be.monday_labels_column == "tags_1"
+    assert be.monday_people_column == "person_2"
+    assert be.monday_body_column == "long_text_3"
+
+
 def test_build_adapters_from_config() -> None:
     cfg = load_config(_FULL)
     assert isinstance(cfg, Ok)

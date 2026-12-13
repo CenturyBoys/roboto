@@ -13,7 +13,8 @@ issues vão pro provedor nativo, mas os PRs continuam no ``GithubPrProvider``.
 
 from __future__ import annotations
 
-from collections.abc import Sequence
+from collections.abc import Mapping, Sequence
+from typing import Any
 
 from roboto.config import IssueProvidersConfig
 from roboto.github.app import GithubAppClient
@@ -200,6 +201,41 @@ def _reject(name: str) -> None:
     )
 
 
+def _to_status_map(raw: Mapping[str, str]) -> dict[str, StatusCanonico] | None:
+    """Converte o de→para de status vindo da config (``nome-nativo → slug``, strings) para o dict
+    que o adapter aceita (``nome-nativo → StatusCanonico``). Vazio → ``None`` (o adapter mantém o
+    DEFAULT dele — caminho de hoje intocado). Slug desconhecido → ``ValueError`` nomeando os válidos
+    (falha-rápido no boot, como o resto da fábrica)."""
+    if not raw:
+        return None
+    out: dict[str, StatusCanonico] = {}
+    for native, slug in raw.items():
+        try:
+            out[native] = StatusCanonico(slug)
+        except ValueError as exc:
+            validos = ", ".join(s.value for s in StatusCanonico)
+            raise ValueError(
+                f"status_map inválido: {slug!r} não é um StatusCanonico (válidos: {validos})"
+            ) from exc
+    return out
+
+
+def _monday_kwargs(saas: IssueProvidersConfig) -> dict[str, Any]:
+    """kwargs do ``MondayIssueProvider`` a partir da config: SEMPRE ``status_map`` (``None`` =
+    default do adapter) e SÓ os ids de coluna que foram sobrescritos (vazio = omite → o adapter
+    aplica o default dele). Não cravamos o default aqui (fica num lugar só: o adapter)."""
+    kwargs: dict[str, Any] = {"status_map": _to_status_map(saas.monday_status_map)}
+    if saas.monday_status_column:
+        kwargs["status_column_id"] = saas.monday_status_column
+    if saas.monday_labels_column:
+        kwargs["labels_column_id"] = saas.monday_labels_column
+    if saas.monday_people_column:
+        kwargs["people_column_id"] = saas.monday_people_column
+    if saas.monday_body_column:
+        kwargs["body_column_id"] = saas.monday_body_column
+    return kwargs
+
+
 def _build_saas_provider(name: str, saas: IssueProvidersConfig | None) -> IssueProvider:
     """Monta o ``IssueProvider`` SaaS ``name`` a partir das credenciais de ``saas``. Credencial
     ausente → ``ValueError`` nomeando as env vars (falha-rápido no boot). Compartilhado por
@@ -211,16 +247,22 @@ def _build_saas_provider(name: str, saas: IssueProvidersConfig | None) -> IssueP
                 "origem 'jira' sem credenciais: defina JIRA_BASE_URL, JIRA_EMAIL, JIRA_API_TOKEN"
             )
         return JiraIssueProvider(
-            JiraHttpClient(creds.jira_base_url, creds.jira_email, creds.jira_api_token)
+            JiraHttpClient(creds.jira_base_url, creds.jira_email, creds.jira_api_token),
+            status_map=_to_status_map(creds.jira_status_map),
         )
     if name == "monday":
         if not creds.monday_api_token:
             raise ValueError("origem 'monday' sem credenciais: defina MONDAY_API_TOKEN")
-        return MondayIssueProvider(MondayHttpClient(creds.monday_api_token))
+        return MondayIssueProvider(
+            MondayHttpClient(creds.monday_api_token), **_monday_kwargs(creds)
+        )
     if name == "trello":
         if not (creds.trello_key and creds.trello_token):
             raise ValueError("origem 'trello' sem credenciais: defina TRELLO_KEY, TRELLO_TOKEN")
-        return TrelloIssueProvider(TrelloHttpClient(creds.trello_key, creds.trello_token))
+        return TrelloIssueProvider(
+            TrelloHttpClient(creds.trello_key, creds.trello_token),
+            status_map=_to_status_map(creds.trello_status_map),
+        )
     _reject(name)
     raise AssertionError  # inatingível: _reject sempre levanta
 
