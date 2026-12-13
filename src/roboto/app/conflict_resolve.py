@@ -19,6 +19,7 @@ import logging
 from collections.abc import Mapping
 from typing import Protocol
 
+from roboto.issues.port import Forge, PrId
 from roboto.result import Result
 
 _log = logging.getLogger(__name__)
@@ -200,7 +201,7 @@ class _EngineResolver:
 
 
 async def process_conflict_tick(
-    github: object, store: object, engine: object, *, tenant: str, workdir_root: str,
+    github: Forge, store: object, engine: object, *, tenant: str, workdir_root: str,
     chat_id: str, base: str = "main", repo_bases: Mapping[str, str] | None = None,
     lease_seconds: int = 3600,
 ) -> None:
@@ -236,7 +237,7 @@ async def process_conflict_tick(
         await store.set_pr_state(  # type: ignore[attr-defined]
             tenant, run.repo, pr_number, dataclasses.replace(prev0, approved=False)
         )
-    head = await github.get_pr_head(run.repo, pr_number)  # type: ignore[attr-defined]
+    head = await github.get_pr_head(PrId.github(run.repo, pr_number))
     if not isinstance(head, Ok) or not head.value:
         await store.set_state(run.id, RunState.FAILED, moment)  # type: ignore[attr-defined]
         return
@@ -245,8 +246,8 @@ async def process_conflict_tick(
         git=git, fileio=fileio, resolver=resolver, branch=head.value, base=eff_base,
     )
     if status == "escalate":
-        await github.comment_pr(  # type: ignore[attr-defined]
-            run.repo, pr_number,
+        await github.comment_pr(
+            PrId.github(run.repo, pr_number),
             "⚠️ **conflito de merge que não resolvi sozinho — precisa de humano.** Tentei integrar "
             f"a base `{eff_base}` mas o conflito é semântico demais. Resolva à mão.",
         )

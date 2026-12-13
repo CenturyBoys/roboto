@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import httpx
 
-from roboto.github.app import IssueRef
+from roboto.issues.port import Issue, IssueId, IssueRef
 from roboto.llm.port import ChatMessage, Completion, Tier
 from roboto.orchestrator.model import Error
 from roboto.orchestrator.store import InMemoryStore
@@ -24,17 +24,19 @@ class _Issues:
         self.comments: list[tuple[int, str]] = []
         self._next = 300
 
-    async def get_issue(self, repo: str, number: int) -> Result[tuple[str, str], Error]:
-        return Ok((f"issue #{number}", self._body))
+    async def get_issue(self, id: IssueId) -> Result[Issue, Error]:
+        return Ok(Issue(id=id, title=f"issue #{id.number}", body=self._body))
 
-    async def create_issue(self, repo: str, title: str, body: str) -> Result[IssueRef, Error]:
+    async def create_issue(
+        self, workspace: str, title: str, body: str
+    ) -> Result[IssueRef, Error]:
         n = self._next
         self._next += 1
         self.created.append((title, body))
-        return Ok(IssueRef(repo=repo, number=n, url=f"https://x/{n}"))
+        return Ok(IssueRef(id=IssueId.github(workspace, n), url=f"https://x/{n}"))
 
-    async def comment_pr(self, repo: str, number: int, body: str) -> Result[None, Error]:
-        self.comments.append((number, body))
+    async def comment(self, id: IssueId, body: str) -> Result[None, Error]:
+        self.comments.append((id.number, body))
         return Ok(None)
 
 
@@ -80,8 +82,9 @@ async def test_propose_atomo_nao_destrincha_e_nao_chama_motor() -> None:
     # e2e do #486: spike de discovery de artefato único → atom=true, NADA proposto/criado, e o
     # motor (gateway) nem é chamado. O título "Pesquisar ..." dispara is_single_deliverable.
     class _SpikeIssues(_Issues):
-        async def get_issue(self, repo: str, number: int) -> Result[tuple[str, str], Error]:
-            return Ok(("Pesquisar e validar precedente de contrato", _EPIC_BODY))
+        async def get_issue(self, id: IssueId) -> Result[Issue, Error]:
+            return Ok(Issue(id=id, title="Pesquisar e validar precedente de contrato",
+                            body=_EPIC_BODY))
 
     store = InMemoryStore()
     issues = _SpikeIssues(_EPIC_BODY)

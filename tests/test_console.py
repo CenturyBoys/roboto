@@ -12,6 +12,7 @@ from roboto.app.loops import process_refine_tick
 from roboto.app.session_hub import SessionHub
 from roboto.engines.port import EngineEvent, EngineEventKind
 from roboto.engines.stub import StubEngine
+from roboto.issues.port import Issue, IssueId, IssueRef, PrId
 from roboto.llm.port import ChatMessage, Completion, Tier
 from roboto.orchestrator.model import Engine, Error, GithubEvent, InteractionKind, Run, RunState
 from roboto.orchestrator.store import InMemoryStore
@@ -111,6 +112,53 @@ async def test_engine_switch_persiste_e_sinaliza_restart(monkeypatch: pytest.Mon
         # motor inválido → 400; sem token → 401
         assert (await c.put("/engine", json={"engine": "xpto"}, headers=hdr)).status_code == 400
         assert (await c.put("/engine", json={"engine": "codex"})).status_code == 401
+
+
+async def test_issue_provider_switch_persiste_e_sinaliza_restart(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    # pré-seta via monkeypatch p/ AUTO-RESTAURAR no teardown (o handler muta os.environ direto).
+    monkeypatch.setenv("ROBOTO_ISSUE_PROVIDER", "github")
+    store = InMemoryStore()
+    hdr = {"authorization": f"Bearer {_TOKEN}"}
+    # jira CONFIGURADO (credencial presente) → selecionável; monday/trello NÃO → recusados c/ dica.
+    app = build_console(
+        store, tenant="acme", token=_TOKEN, issue_provider="github",
+        issue_providers_configured=("github", "native", "jira"),
+    )
+    async with httpx.AsyncClient(
+        transport=httpx.ASGITransport(app=app), base_url="http://console"
+    ) as c:
+        # em execução = origem do boot; sem troca → nada pendente; opções trazem o roadmap completo
+        got = (await c.get("/issue-provider", headers=hdr)).json()
+        assert got["running"] == "github" and got["saved"] == "github"
+        assert got["pending_restart"] is False
+        assert got["options"] == ["github", "native", "jira", "monday", "trello"]
+        # `configured` traz só as selecionáveis AGORA (jira entrou por ter credencial)
+        assert got["configured"] == ["github", "native", "jira"]
+        # trocar p/ native: PERSISTE e sinaliza restart; origem EM EXECUÇÃO não muda (vale no boot)
+        sw = await c.put("/issue-provider", json={"value": "native"}, headers=hdr)
+        assert sw.status_code == 200
+        body = sw.json()
+        assert body["running"] == "github" and body["saved"] == "native"
+        assert body["pending_restart"] is True
+        assert (await store.get_app_config())["ROBOTO_ISSUE_PROVIDER"] == "native"
+        # github também é aceito e persiste
+        back = await c.put("/issue-provider", json={"value": "github"}, headers=hdr)
+        assert back.status_code == 200 and back.json()["saved"] == "github"
+        # jira CONFIGURADO → 200 (persiste)
+        ok_jira = await c.put("/issue-provider", json={"value": "jira"}, headers=hdr)
+        assert ok_jira.status_code == 200 and ok_jira.json()["saved"] == "jira"
+        # monday NÃO configurado → 400 com dica de credencial (nomeia a env var)
+        rej = await c.put("/issue-provider", json={"value": "monday"}, headers=hdr)
+        assert rej.status_code == 400
+        assert "monday" in rej.json()["error"] and "MONDAY_API_TOKEN" in rej.json()["error"]
+        # origem totalmente desconhecida → 400 genérico; sem token → 401
+        assert (
+            await c.put("/issue-provider", json={"value": "xpto"}, headers=hdr)
+        ).status_code == 400
+        assert (await c.put("/issue-provider", json={"value": "native"})).status_code == 401
+        assert (await c.get("/issue-provider")).status_code == 401
 
 
 async def test_healthz_reports_engine() -> None:
@@ -362,6 +410,10 @@ async def test_pr_diff_endpoint() -> None:
 
 
 class _FakeIssues:
+    """Fake canônico do ``Forge`` (issue + PR) que o console consome — espelha o ``_FakeGithub`` do
+    test_pr_cycle. Issue keyed por ``IssueId``, PR por ``PrId``; os hooks de asserção (``updated``/
+    ``commented``/``reviewed``) guardam o NÚMERO p/ os testes seguirem valendo."""
+
     def __init__(
         self, items: list[tuple[int, str, list[str]]], body: str = "corpo da issue",
         ci_failures: str = "", mergeable_state: str = "clean",
@@ -371,43 +423,62 @@ class _FakeIssues:
         self._ci_failures = ci_failures
         self._mergeable_state = mergeable_state
 
-    async def check_failures(self, repo: str, number: int) -> Result[str, Error]:
+    async def check_failures(self, id: PrId) -> Result[str, Error]:
         return Ok(self._ci_failures)  # "" = CI verde (default)
 
-    async def pr_mergeable_state(self, repo: str, number: int) -> Result[str, Error]:
-        return Ok(getattr(self, "_mergeable_state", "clean"))  # default sem conflito
+    async def pr_mergeable_state(self, id: PrId) -> Result[str, Error]:
+        return Ok(self._mergeable_state)  # default sem conflito
 
-    async def list_open_issues_rich(
-        self, repo: str, *, limit: int = 20
-    ) -> Result[list[tuple[int, str, list[str]]], Error]:
-        return Ok(self._items)
+    async def list_open_issues_full(
+        self, workspace: str, *, limit: int = 50
+    ) -> Result[list[Issue], Error]:
+        return Ok(
+            [
+                Issue(
+                    id=IssueId.github(workspace, n), title=t, body=self._body, labels=list(lbls),
+                )
+                for n, t, lbls in self._items
+            ]
+        )
 
-    async def get_issue(self, repo: str, number: int) -> Result[tuple[str, str], Error]:
-        return Ok((f"issue #{number}", self._body))
+    async def get_issue(self, id: IssueId) -> Result[Issue, Error]:
+        return Ok(Issue(id=id, title=f"issue #{id.number}", body=self._body))
 
-    async def update_issue(
-        self, repo: str, number: int, *, title: str, body: str
-    ) -> Result[None, Error]:
-        self.updated: tuple[int, str, str] = (number, title, body)
-        return Ok(None)
-
-    async def comment_pr(self, repo: str, number: int, body: str) -> Result[None, Error]:
-        self.commented = (number, body)
-        return Ok(None)
-
-    async def get_pr(self, repo: str, number: int) -> Result[tuple[str, str], Error]:
-        return Ok((f"PR #{number}", "autor-humano"))
-
-    async def get_pr_diff(self, repo: str, number: int) -> Result[str, Error]:
-        return Ok("diff --git a/x.ts b/x.ts\n+ok")
-
-    async def get_pr_comments(self, repo: str, number: int) -> Result[list[str], Error]:
+    async def get_issue_labels(self, id: IssueId) -> Result[list[str], Error]:
         return Ok([])
 
-    async def submit_review(
-        self, repo: str, number: int, body: str, comments: list[tuple[str, int, str]]
+    async def update_issue(
+        self, id: IssueId, *, title: str, body: str
     ) -> Result[None, Error]:
-        self.reviewed = (number, body)
+        self.updated: tuple[int, str, str] = (id.number, title, body)
+        return Ok(None)
+
+    async def comment(self, id: IssueId, body: str) -> Result[None, Error]:
+        self.commented = (id.number, body)
+        return Ok(None)
+
+    async def list_open_prs_titled(
+        self, workspace: str
+    ) -> Result[list[tuple[int, str, str]], Error]:
+        return Ok([])
+
+    async def get_pr(self, id: PrId) -> Result[tuple[str, str], Error]:
+        return Ok((f"PR #{id.number}", "autor-humano"))
+
+    async def get_pr_diff(self, id: PrId) -> Result[str, Error]:
+        return Ok("diff --git a/x.ts b/x.ts\n+ok")
+
+    async def get_pr_comments(self, id: PrId) -> Result[list[str], Error]:
+        return Ok([])
+
+    async def comment_pr(self, id: PrId, body: str) -> Result[None, Error]:
+        self.commented_pr = (id.number, body)
+        return Ok(None)
+
+    async def submit_review(
+        self, id: PrId, body: str, comments: list[tuple[str, int, str]]
+    ) -> Result[None, Error]:
+        self.reviewed = (id.number, body)
         return Ok(None)
 
 
@@ -563,6 +634,29 @@ async def test_refine_engine_enqueues_run() -> None:
         assert run.agent == "refine" and run.issue_id == "180" and run.repo == "acme/app"
 
 
+class _FakeRefineProvider:
+    """Fake da porta IssueProvider p/ o `process_refine_tick` (Trilha P): get_issue canônico +
+    update_issue (grava `updated` p/ o auto-apply do DoR) + create_issue (gate needs-human)."""
+
+    def __init__(self, body: str = "corpo da issue") -> None:
+        self._body = body
+
+    async def get_issue(self, id: IssueId) -> Result[Issue, Error]:
+        return Ok(Issue(id=id, title=f"issue #{id.number}", body=self._body))
+
+    async def update_issue(
+        self, id: IssueId, *, title: str, body: str
+    ) -> Result[None, Error]:
+        self.updated: tuple[int, str, str] = (id.number, title, body)
+        return Ok(None)
+
+    async def create_issue(
+        self, workspace: str, title: str, body: str
+    ) -> Result[IssueRef, Error]:
+        self.created: tuple[str, str] = (title, body)
+        return Ok(IssueRef(id=IssueId.github(workspace, 999)))
+
+
 async def test_process_refine_tick_drives_engine_reading_issue() -> None:
     store = InMemoryStore()
     ev = GithubEvent(
@@ -575,7 +669,7 @@ async def test_process_refine_tick_drives_engine_reading_issue() -> None:
             EngineEvent(EngineEventKind.FINISHED),
         ]
     )
-    github = _FakeIssues([], body="rate limit por IP")  # fornece get_issue
+    github = _FakeRefineProvider(body="rate limit por IP")  # fornece get_issue canônico
     await process_refine_tick(
         engine, store, github, tenant="acme", chat_id="c", now=lambda: _T0
     )
@@ -609,7 +703,7 @@ async def test_refine_auto_apply_dor_no_free_normal() -> None:
         tenant="acme", repo="acme/app", issue_id="287", agent="refine", idempotency_key="k"
     )
     await store.insert_run_if_absent(ev, _T0)
-    github = _FakeIssues([], body="corpo antigo")
+    github = _FakeRefineProvider(body="corpo antigo")
     await process_refine_tick(
         _refine_engine(), store, github, tenant="acme", chat_id="c", now=lambda: _T0,
         auto_apply_dor=True,
@@ -625,7 +719,7 @@ async def test_refine_careful_nao_auto_aplica() -> None:
         tenant="acme", repo="acme/app", issue_id="287", agent="refine", idempotency_key="k2"
     )
     await store.insert_run_if_absent(ev, _T0)
-    github = _FakeIssues([], body="corpo antigo")
+    github = _FakeRefineProvider(body="corpo antigo")
     await process_refine_tick(
         _refine_engine(), store, github, tenant="acme", chat_id="c", now=lambda: _T0,
         auto_apply_dor=False,

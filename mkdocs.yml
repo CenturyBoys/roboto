@@ -83,5 +83,6 @@ nav:
   - Operação:
       - Gatilhos: triggers.md
       - Mapa de issues: mapa-issues.md
+      - Provedores de issue (SaaS): issue-providers.md
       - Telegram: telegram-guia.md
       - Ferramentas (code-intel): TOOLS.md

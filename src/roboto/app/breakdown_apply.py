@@ -10,17 +10,11 @@ comentário-índice das filhas (épico = guarda-chuva / registro).
 from __future__ import annotations
 
 from dataclasses import dataclass
-from typing import Protocol
 
 from roboto.agents.breakdown import Breakdown, skeleton_body
-from roboto.github.app import IssueRef
+from roboto.issues.port import IssueId, IssueProvider
 from roboto.orchestrator.model import Error
 from roboto.result import Err, Ok, Result
-
-
-class GithubIssueOps(Protocol):
-    async def create_issue(self, repo: str, title: str, body: str) -> Result[IssueRef, Error]: ...
-    async def comment_pr(self, repo: str, number: int, body: str) -> Result[None, Error]: ...
 
 
 @dataclass(frozen=True)
@@ -31,7 +25,7 @@ class CreatedSubIssue:
 
 
 async def materialize_breakdown(
-    github: GithubIssueOps, repo: str, epic_number: int, breakdown: Breakdown
+    github: IssueProvider, repo: str, epic_number: int, breakdown: Breakdown
 ) -> Result[list[CreatedSubIssue], Error]:
     """Cria as sub-issues do breakdown em ordem, encadeadas, e linka no épico.
 
@@ -62,9 +56,12 @@ async def materialize_breakdown(
         if isinstance(res, Err):
             return Err(res.error)
         ref = res.value
-        created.append(CreatedSubIssue(number=ref.number, url=ref.url, title=item.title))
-        created_numbers.append(ref.number)
+        created.append(CreatedSubIssue(number=ref.id.number, url=ref.url, title=item.title))
+        created_numbers.append(ref.id.number)
     if created:
         linhas = "\n".join(f"- [ ] #{c.number} — {c.title}" for c in created)
-        await github.comment_pr(repo, epic_number, f"Breakdown criado (sub-issues):\n{linhas}")
+        # comenta na ISSUE do épico (trilha/índice das filhas) — comment canônico, não comment_pr.
+        await github.comment(
+            IssueId.github(repo, epic_number), f"Breakdown criado (sub-issues):\n{linhas}"
+        )
     return Ok(created)

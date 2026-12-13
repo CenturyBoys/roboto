@@ -17,7 +17,15 @@ from roboto.app.pr_cycle import (
 )
 from roboto.engines.port import EngineEvent, EngineEventKind
 from roboto.engines.stub import StubEngine
-from roboto.github.app import IssueRef
+from roboto.issues.port import (
+    Issue,
+    IssueId,
+    IssueRef,
+    PrId,
+    PrRef,
+    ReviewComment,
+    StatusCanonico,
+)
 from roboto.llm.port import ChatMessage, Completion, Tier
 from roboto.orchestrator.model import Engine, Error, GithubEvent, RunState
 from roboto.orchestrator.store import InMemoryStore
@@ -138,100 +146,110 @@ class _FakeGithub:
         self._ready = ready_issue
         self._custom_body = custom_body
 
-    async def get_issue(self, repo: str, number: int) -> Result[tuple[str, str], Error]:
+    # --- IssueProvider (canônico: keyed por IssueId, devolve Issue/IssueRef) ---
+    async def get_issue(self, id: IssueId) -> Result[Issue, Error]:
         if self._custom_body is not None:
-            return Ok(("título", self._custom_body))
+            return Ok(Issue(id=id, title="título", body=self._custom_body))
         body = _READY_BODY if self._ready else "só um esqueleto"
-        return Ok(("título", body))
+        return Ok(Issue(id=id, title="título", body=body))
 
-    async def get_issue_labels(self, repo: str, number: int) -> Result[list[str], Error]:
+    async def get_issue_labels(self, id: IssueId) -> Result[list[str], Error]:
         return Ok(list(self.labels))
 
     async def create_issue(self, repo: str, title: str, body: str) -> Result[IssueRef, Error]:
         self.created_issues.append((title, body))
         n = 900 + len(self.created_issues)
-        return Ok(IssueRef(repo=repo, number=n, url=f"https://github.com/{repo}/issues/{n}"))
+        return Ok(IssueRef(id=IssueId.github(repo, n), url=f"https://github.com/{repo}/issues/{n}"))
 
-    async def list_open_issues_rich(
-        self, repo: str, *, limit: int = 20
-    ) -> Result[list[tuple[int, str, list[str]]], Error]:
-        return Ok(list(self.open_issues_rich))  # default [] → self-heal/needs-human cria
+    async def list_open_issues_full(
+        self, repo: str, *, limit: int = 50
+    ) -> Result[list[Issue], Error]:
+        # default [] → self-heal/needs-human cria. Traduz as tuplas de teste p/ Issue canônica.
+        issues = [
+            Issue(id=IssueId.github(repo, num), title=title, body="", labels=list(labels))
+            for num, title, labels in self.open_issues_rich
+        ]
+        return Ok(issues)
 
-    async def add_label(self, repo: str, number: int, label: str) -> Result[None, Error]:
-        self.added_labels.append((number, label))
+    async def add_label(self, id: IssueId, label: str) -> Result[None, Error]:
+        self.added_labels.append((id.number, label))
         return Ok(None)
 
-    async def find_open_pr(self, repo: str, head_branch: str) -> Result[int | None, Error]:
-        return Ok(self._existing)
+    async def add_assignee(self, id: IssueId, login: str) -> Result[None, Error]:
+        self.assignees.append((id.number, login))
+        return Ok(None)
+
+    async def set_issue_state(self, id: IssueId, state: str) -> Result[None, Error]:
+        self.issue_states.append((id.number, state))
+        return Ok(None)
+
+    async def set_status(self, id: IssueId, status: StatusCanonico) -> Result[None, Error]:
+        self.labels.append(f"status:{status.value}")  # self-heal (#322): to-do/auto/blocked
+        return Ok(None)
+
+    async def update_issue(self, id: IssueId, *, title: str, body: str) -> Result[None, Error]:
+        self.issue_bodies.append((id.number, body))  # self-heal wire (#322): aresta Depende de #N
+        return Ok(None)
+
+    async def get_issue_state(self, id: IssueId) -> Result[str, Error]:
+        return Ok(self.blocker_state)  # gate de dependência (J): "open" segura; "closed" libera
+
+    async def comment(self, id: IssueId, body: str) -> Result[None, Error]:
+        self.comments.append(body)  # comentário em issue (gate/needs-human canônica)
+        return Ok(None)
+
+    async def get_comments(self, id: IssueId) -> Result[list[str], Error]:
+        return Ok(list(self.comments))
+
+    # --- PullRequestProvider (canônico: keyed por PrId, devolve PrRef/PrId) ---
+    async def find_open_pr(self, repo: str, head_branch: str) -> Result[PrId | None, Error]:
+        return Ok(PrId.github(repo, self._existing) if self._existing is not None else None)
 
     async def open_pr(
         self, repo: str, *, title: str, body: str, head: str, base: str = "main",
         draft: bool = False,
-    ) -> Result[IssueRef, Error]:
+    ) -> Result[PrRef, Error]:
         if self.open_fails:
             return Err(Error("github", "403 Pull requests: write ausente"))
         self.opened += 1
         self.opened_draft.append(draft)
-        return Ok(IssueRef(repo=repo, number=42, url="https://github.com/acme/app/pull/42"))
+        return Ok(PrRef(id=PrId.github(repo, 42), url="https://github.com/acme/app/pull/42"))
 
-    async def add_pr_label(self, repo: str, number: int, label: str) -> Result[None, Error]:
-        self.pr_labels.append((number, label))
+    async def add_pr_label(self, id: PrId, label: str) -> Result[None, Error]:
+        self.pr_labels.append((id.number, label))
         return Ok(None)
 
-    async def mark_pr_ready(self, repo: str, number: int) -> Result[None, Error]:
+    async def mark_pr_ready(self, id: PrId) -> Result[None, Error]:
         if self.ready_fails:
             return Err(Error("github", "graphql recusou"))
-        self.readied.append(number)
+        self.readied.append(id.number)
         return Ok(None)
 
-    async def add_assignee(self, repo: str, number: int, login: str) -> Result[None, Error]:
-        self.assignees.append((number, login))
-        return Ok(None)
+    async def get_pr_head(self, id: PrId) -> Result[str, Error]:
+        return Ok(f"feature/pr-{id.number}")
 
-    async def get_pr_head(self, repo: str, number: int) -> Result[str, Error]:
-        return Ok(f"feature/pr-{number}")
-
-    async def get_pr_diff(self, repo: str, number: int) -> Result[str, Error]:
+    async def get_pr_diff(self, id: PrId) -> Result[str, Error]:
         return Ok("diff --git a/x b/x\n+linha")
 
-    async def comment_pr(self, repo: str, number: int, body: str) -> Result[None, Error]:
+    async def comment_pr(self, id: PrId, body: str) -> Result[None, Error]:
         self.comments.append(body)
         return Ok(None)
 
-    async def get_pr_comments(self, repo: str, number: int) -> Result[list[str], Error]:
+    async def get_pr_comments(self, id: PrId) -> Result[list[str], Error]:
         return Ok(list(self.comments))  # idempotência do needs-human pela marca no PR
 
-    async def merge_pr(self, repo: str, number: int) -> Result[bool, Error]:
-        self.merged.append(number)
+    async def merge_pr(self, id: PrId) -> Result[bool, Error]:
+        self.merged.append(id.number)
         return Ok(True)
 
-    async def check_failures(self, repo: str, number: int) -> Result[str, Error]:
+    async def check_failures(self, id: PrId) -> Result[str, Error]:
         return Ok(self.ci_errs)  # #233: "" = CI verde; não-vazio = erro real da CI
 
-    async def pr_mergeable_state(self, repo: str, number: int) -> Result[str, Error]:
+    async def pr_mergeable_state(self, id: PrId) -> Result[str, Error]:
         return Ok(getattr(self, "mergeable_state", "clean"))  # default sem conflito
 
-    async def set_issue_state(self, repo: str, number: int, state: str) -> Result[None, Error]:
-        self.issue_states.append((number, state))
-        return Ok(None)
-
-    async def set_issue_state_label(
-        self, repo: str, number: int, label: str
-    ) -> Result[None, Error]:
-        self.labels.append(label)  # self-heal (#322): to-do/auto nos filhos, blocked no pai
-        return Ok(None)
-
-    async def update_issue(
-        self, repo: str, number: int, *, title: str, body: str
-    ) -> Result[None, Error]:
-        self.issue_bodies.append((number, body))  # self-heal wire (#322): aresta Depende de #N
-        return Ok(None)
-
-    async def get_issue_state(self, repo: str, number: int) -> Result[str, Error]:
-        return Ok(self.blocker_state)  # gate de dependência (J): "open" segura; "closed" libera
-
     async def submit_review(
-        self, repo: str, number: int, body: str, comments: list[tuple[str, int, str]]
+        self, id: PrId, body: str, comments: list[ReviewComment]
     ) -> Result[None, Error]:
         self.reviews.append(body)
         return Ok(None)

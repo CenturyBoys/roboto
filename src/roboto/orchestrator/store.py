@@ -10,6 +10,7 @@ from dataclasses import replace
 from datetime import datetime, timedelta
 from typing import Any, Protocol
 
+from roboto.issues.native_store import InMemoryNativeIssueStore, NativeIssueStore
 from roboto.orchestrator.model import (
     DeadLetter,
     Engine,
@@ -251,6 +252,10 @@ class Store(Protocol):
 
     async def is_secret_allowed(self, run_id: int) -> bool: ...
 
+    # backend NATIVO de issues (Trilha P, #448): o store expõe o ``NativeIssueStore`` (pg no
+    # PostgresStore, dict no InMemory) p/ o ``NativeIssueProvider`` reusar o MESMO pool/estado.
+    def native_issue_store(self) -> NativeIssueStore: ...
+
 
 class InMemoryStore:
     """Store em memória para testes tier-1 e o MVP local."""
@@ -279,6 +284,8 @@ class InMemoryStore:
         self._effect_seq = 0
         self._session_seq = 0
         self._interaction_seq = 0
+        # backend nativo de issues (Trilha P): uma única instância por store (estado compartilhado).
+        self._native_issue_store = InMemoryNativeIssueStore()
 
     async def insert_run_if_absent(self, ev: GithubEvent, now: datetime) -> tuple[Run, bool]:
         key = (ev.tenant, ev.idempotency_key)
@@ -587,6 +594,9 @@ class InMemoryStore:
 
     async def is_secret_allowed(self, run_id: int) -> bool:
         return run_id in self._secret_allowed
+
+    def native_issue_store(self) -> NativeIssueStore:
+        return self._native_issue_store
 
     async def list_runs(
         self, tenant: str, limit: int, *, offset: int = 0, q: str | None = None

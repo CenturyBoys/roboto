@@ -16,11 +16,11 @@ import logging
 from collections.abc import Callable
 from dataclasses import dataclass, replace
 from datetime import datetime, timedelta
-from typing import Protocol
 
-from roboto.orchestrator.model import Error, GithubEvent, PrState
+from roboto.issues.port import PrId, PullRequestProvider
+from roboto.orchestrator.model import GithubEvent, PrState
 from roboto.orchestrator.store import Store
-from roboto.result import Err, Ok, Result
+from roboto.result import Err, Ok
 
 _log = logging.getLogger(__name__)
 # avisa UMA vez por (tenant,repo) que o token não lê os check-runs (sem Checks:read) — senão o 403
@@ -88,19 +88,8 @@ def is_bot_author(login: str) -> bool:
     return low.endswith("[bot]") or "renovate" in low or "dependabot" in low
 
 
-class OpenPrLister(Protocol):
-    # (número, head_sha, autor) dos PRs abertos — adapter de plataforma (GitHub hoje)
-    async def list_open_prs(self, repo: str) -> Result[list[tuple[int, str, str]], Error]: ...
-
-    # True se algum check falhou no commit (check_suite failed, #166) — antecipa o disparo
-    async def checks_failed(self, repo: str, sha: str) -> Result[bool, Error]: ...
-
-    # mergeable_state do PR ('clean'/'dirty'/…) — 'dirty' = conflito (dispara o conflict-resolve)
-    async def pr_mergeable_state(self, repo: str, number: int) -> Result[str, Error]: ...
-
-
 async def process_pr_poll_tick(
-    github: OpenPrLister,
+    github: PullRequestProvider,
     store: Store,
     *,
     tenant: str,
@@ -129,7 +118,7 @@ async def process_pr_poll_tick(
             # de conflito ligado (resolve_conflicts); senão deixa pro humano. `dirty` → resolve e
             # pula o correct/review DESTE tick (o re-review vem depois, sobre o diff resolvido).
             if resolve_conflicts:
-                ms = await github.pr_mergeable_state(repo, number)
+                ms = await github.pr_mergeable_state(PrId.github(repo, number))
                 if isinstance(ms, Ok) and ms.value == "dirty":
                     n_conflict = await store.count_runs(tenant, repo, str(number), "conflict")
                     if n_conflict < max_correct:

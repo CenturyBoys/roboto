@@ -23,7 +23,7 @@ from roboto.app.engine_loop import TurnOutcome, drive_turn
 from roboto.app.epic_closing import extract_children
 from roboto.app.epic_driver import drive_epic
 from roboto.app.epic_signal import assess_epic, epic_advisory
-from roboto.app.inbound import IssueLister, dispatch_inbound
+from roboto.app.inbound import dispatch_inbound
 from roboto.app.memory import recall_block
 from roboto.app.related_issues import related_issues_block
 from roboto.app.repo_profile import read_agents_conventions
@@ -31,6 +31,7 @@ from roboto.app.web_research import research_block, research_is_critical
 from roboto.channels.model import OutboundMessage
 from roboto.channels.port import Channel
 from roboto.engines.port import CodingEngine
+from roboto.issues.port import Issue, IssueId, IssueProvider
 from roboto.llm.decide import Decider
 from roboto.llm.port import ModelGateway, Transcriber
 from roboto.orchestrator.model import Error, GithubEvent, RunState
@@ -125,7 +126,7 @@ async def process_run_tick(
 async def process_refine_tick(
     engine: CodingEngine,
     store: Store,
-    github: IssueLister,
+    github: IssueProvider,
     *,
     tenant: str,
     chat_id: str,
@@ -151,10 +152,19 @@ async def process_refine_tick(
     title = f"#{run.issue_id}"
     contexto = ""
     corpo_original = ""  # preservar vínculos (épico/deps) que o refino possa soltar ao reescrever
+
+    # adapter p/ a porta de contexto (related_issues): (repo, nº) → Result[(título, corpo)] —
+    # traduz o Issue canônico do novo get_issue p/ a tupla que related_issues_block espera.
+    async def _fetch_issue(repo: str, number: int) -> Result[tuple[str, str], Error]:
+        got_i = await github.get_issue(IssueId.github(repo, number))
+        if isinstance(got_i, Err):
+            return got_i
+        return Ok((got_i.value.title, got_i.value.body))
+
     if run.issue_id.isdigit():
-        got = await github.get_issue(run.repo, int(run.issue_id))
+        got = await github.get_issue(IssueId.github(run.repo, int(run.issue_id)))
         if isinstance(got, Ok):
-            title, corpo = got.value
+            title, corpo = got.value.title, got.value.body
             corpo_original = corpo
             contexto = f"\n\nIssue atual — título: {title}\nCorpo atual:\n{corpo}"
             # pesquisa web HARNESS-DRIVEN (determinismo): gate em 2 degraus (keyword + Jev) decide a
@@ -171,7 +181,7 @@ async def process_refine_tick(
             # (modelo local não busca sozinho — mesma lição do web/code-intel).
             self_id = int(run.issue_id) if run.issue_id.isdigit() else None
             related = await related_issues_block(
-                run.repo, corpo, github.get_issue, self_id=self_id
+                run.repo, corpo, _fetch_issue, self_id=self_id
             )
             if related:
                 contexto += "\n\n" + related
@@ -255,7 +265,9 @@ async def process_refine_tick(
         # GUARD determinístico: o refino não pode SOLTAR o vínculo com o épico/deps ao reescrever o
         # corpo (senão a filha desliga do pai — bug #567/#568 × #77). Reinjeta o que sumiu.
         body = preserve_links(corpo_original, body)
-        upd = await github.update_issue(run.repo, int(run.issue_id), title=title, body=body)
+        upd = await github.update_issue(
+            IssueId.github(run.repo, int(run.issue_id)), title=title, body=body
+        )
         aplicado = isinstance(upd, Ok)
     if aplicado:
         nota = "✅ DoR aplicado automaticamente na issue (autonomia free/normal)."
@@ -286,15 +298,15 @@ async def process_refine_tick(
 
 
 class _EpicSource(Protocol):
+    # porta de issue (Trilha P): o driver lê as abertas (c/ corpo) + os comentários do épico (índice
+    # do breakdown) por id. Converte p/ tupla internamente p/ o drive_epic (puro, inalterado).
     async def list_open_issues_full(
-        self, repo: str, *, limit: int = 20
-    ) -> Result[list[tuple[int, str, str, list[str], str]], Error]: ...
+        self, workspace: str, *, limit: int = 50
+    ) -> Result[list[Issue], Error]: ...
 
-    async def get_issue(self, repo: str, number: int) -> Result[tuple[str, str], Error]: ...
+    async def get_issue(self, id: IssueId) -> Result[Issue, Error]: ...
 
-    # comentários do épico (pra ler o índice do breakdown "- [ ] #N — …" e adotar filhas órfãs do
-    # marcador no corpo). Mesmo endpoint de issue/PR — reusa o do epic_closing.
-    async def get_pr_comments(self, repo: str, number: int) -> Result[list[str], Error]: ...
+    async def get_comments(self, id: IssueId) -> Result[list[str], Error]: ...
 
 
 async def process_driver_tick(
@@ -327,17 +339,21 @@ async def process_driver_tick(
     async def _subdivide(_n: int) -> list[int]:
         return []  # auto-subdividir cria issue nova → ação maior; fica no ▶ manual
 
+    def _as_rows(issues: list[Issue]) -> list[tuple[int, str, str, list[str], str]]:
+        # converte a Issue canônica p/ a tupla que o drive_epic (puro) consome — sem tocar nele.
+        return [(i.id.number, i.title, i.body, i.labels, i.state) for i in issues]
+
     for repo in repos:
         listed = await github.list_open_issues_full(repo, limit=100)
         if not isinstance(listed, Ok):
             continue
-        epics = [n for (n, title, body, _lb, _st) in listed.value if is_epic(title, body)]
+        epics = [i.id.number for i in listed.value if is_epic(i.title, i.body)]
         if not epics:
             continue
 
         async def _list_full(r: str) -> list[tuple[int, str, str, list[str], str]]:
             res = await github.list_open_issues_full(r, limit=100)
-            return list(res.value) if isinstance(res, Ok) else []
+            return _as_rows(res.value) if isinstance(res, Ok) else []
 
         async def _is_active(n: int, _repo: str = repo) -> bool:
             return any(
@@ -362,10 +378,11 @@ async def process_driver_tick(
                     return False
             # mesma régua do botão: esqueleto (DoR incompleto) → refine; pronta → impl.
             agent = "impl"
-            got = await github.get_issue(_repo, n)
+            got = await github.get_issue(IssueId.github(_repo, n))
             if isinstance(got, Ok):
-                title, body = got.value
-                if not check_issue_readiness(IssueDraft(title=title, body=body)).ready:
+                if not check_issue_readiness(
+                    IssueDraft(title=got.value.title, body=got.value.body)
+                ).ready:
                     agent = "refine"
             ev = GithubEvent(
                 tenant=tenant, repo=_repo, issue_id=str(n), agent=agent,
@@ -388,7 +405,7 @@ async def process_driver_tick(
             # que perderam/nunca tiveram o marcador "Parte do épico #N" no corpo (senão ficam órfãs
             # do driver — nunca implementadas — mas contadas pelo epic-closing, travando o épico).
             idx: frozenset[int] = frozenset()
-            got_comments = await github.get_pr_comments(repo, epic)
+            got_comments = await github.get_comments(IssueId.github(repo, epic))
             if isinstance(got_comments, Ok):
                 idx = frozenset(n for n, _t in extract_children(got_comments.value))
             await drive_epic(
@@ -491,7 +508,7 @@ async def poll_tick(
     gateway: ModelGateway,
     transcriber: Transcriber,
     now: Callable[[], datetime],
-    github: IssueLister | None = None,
+    github: IssueProvider | None = None,
     tenant: str | None = None,
     engine_scope: bool = False,
 ) -> None:
@@ -515,17 +532,16 @@ async def poll_tick(
 
 
 class _EpicReviewGithub(Protocol):
-    # superset de EpicClosingGithub (p/ passar a act_on_verdict) + get_issue (ler o corpo do épico).
-    async def get_issue(self, repo: str, number: int) -> Result[tuple[str, str], Error]: ...
+    # porta de issue (Trilha P): superset do EpicClosingGithub (p/ passar a act_on_verdict) +
+    # get_issue (ler o corpo do épico). Tudo por IssueId.
+    async def get_issue(self, id: IssueId) -> Result[Issue, Error]: ...
     async def list_open_issues_full(
-        self, repo: str, *, limit: int = 20
-    ) -> Result[list[tuple[int, str, str, list[str], str]], Error]: ...
-    async def get_pr_comments(self, repo: str, number: int) -> Result[list[str], Error]: ...
-    async def comment_pr(self, repo: str, number: int, body: str) -> Result[None, Error]: ...
-    async def set_issue_state(
-        self, repo: str, number: int, state: str
-    ) -> Result[None, Error]: ...
-    async def create_issue(self, repo: str, title: str, body: str) -> Result[Any, Error]: ...
+        self, workspace: str, *, limit: int = 50
+    ) -> Result[list[Issue], Error]: ...
+    async def get_comments(self, id: IssueId) -> Result[list[str], Error]: ...
+    async def comment(self, id: IssueId, body: str) -> Result[None, Error]: ...
+    async def set_issue_state(self, id: IssueId, state: str) -> Result[None, Error]: ...
+    async def create_issue(self, workspace: str, title: str, body: str) -> Result[Any, Error]: ...
 
 
 def _epic_review_prompt(
@@ -579,12 +595,13 @@ async def process_epic_review_tick(
         await store.set_state(run.id, RunState.FAILED, now())
         return
     epic = int(run.issue_id)
-    got = await github.get_issue(run.repo, epic)
+    epic_id = IssueId.github(run.repo, epic)
+    got = await github.get_issue(epic_id)
     if not isinstance(got, Ok):
         await store.set_state(run.id, RunState.FAILED, now())
         return
-    title, body = got.value
-    gc = await github.get_pr_comments(run.repo, epic)
+    title, body = got.value.title, got.value.body
+    gc = await github.get_comments(epic_id)
     comments = gc.value if isinstance(gc, Ok) else []
     children = extract_children(comments)
     # RESETA o workdir p/ a BASE (ex.: develop) ANTES do motor LER — o /work é compartilhado e pode

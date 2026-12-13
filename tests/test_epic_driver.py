@@ -11,6 +11,7 @@ from roboto.app.epic_driver import (
     ready_issues,
 )
 from roboto.app.loops import process_driver_tick
+from roboto.issues.port import Issue, IssueId
 from roboto.orchestrator.model import Error, GithubEvent, RunState
 from roboto.orchestrator.store import InMemoryStore
 from roboto.result import Ok, Result
@@ -41,15 +42,19 @@ class _FakeEpicGithub:
         self._comments = comments or {}
 
     async def list_open_issues_full(
-        self, repo: str, *, limit: int = 20
-    ) -> Result[list[tuple[int, str, str, list[str], str]], Error]:
-        return Ok(self._issues)
+        self, workspace: str, *, limit: int = 50
+    ) -> Result[list[Issue], Error]:
+        return Ok([
+            Issue(id=IssueId.github(workspace, n), title=t, body=b, labels=lb, state=st)
+            for (n, t, b, lb, st) in self._issues
+        ])
 
-    async def get_issue(self, repo: str, number: int) -> Result[tuple[str, str], Error]:
-        return Ok(self._bodies[number])
+    async def get_issue(self, id: IssueId) -> Result[Issue, Error]:
+        title, body = self._bodies[id.number]
+        return Ok(Issue(id=id, title=title, body=body))
 
-    async def get_pr_comments(self, repo: str, number: int) -> Result[list[str], Error]:
-        return Ok(self._comments.get(number, []))
+    async def get_comments(self, id: IssueId) -> Result[list[str], Error]:
+        return Ok(self._comments.get(id.number, []))
 
 
 _EPIC_FIXTURE = {

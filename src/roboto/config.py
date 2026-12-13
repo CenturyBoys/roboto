@@ -37,6 +37,20 @@ class TelegramConfig:
 
 
 @dataclass(frozen=True)
+class IssueProvidersConfig:
+    """Credenciais dos backends de issue SaaS (Trilha P). OPCIONAIS: ausente = provedor não
+    configurado (não é erro). Segredo só via env → config (como ``GITHUB_API_TOKEN``), nunca no
+    código. O ``build_issue_provider`` falha-rápido no boot se o provedor escolhido não tem cred."""
+
+    jira_base_url: str = ""  # ex.: https://x.atlassian.net (JIRA_BASE_URL)
+    jira_email: str = ""  # e-mail da conta (auth Basic) (JIRA_EMAIL)
+    jira_api_token: str = ""  # API token de id.atlassian.com (JIRA_API_TOKEN)
+    monday_api_token: str = ""  # token da monday API (admin → API) (MONDAY_API_TOKEN)
+    trello_key: str = ""  # app key do Trello (trello.com/app-key) (TRELLO_KEY)
+    trello_token: str = ""  # token do Trello (trello.com/app-key) (TRELLO_TOKEN)
+
+
+@dataclass(frozen=True)
 class ModelsConfig:
     openrouter_api_key: str
     stt_api_key: str = ""  # só p/ áudio (STT); vazio = sem transcrição
@@ -59,6 +73,11 @@ class Config:
     lease_seconds: int = 300
     console_token: str = ""  # bearer do console web (D25); vazio = console desabilitado
     engine: str = ""  # ROBOTO_ENGINE: ""=sem motor | stub | claude_code (D22/PoC N3)
+    # backend de issue (Trilha P): github (default) | native | jira | monday | trello. Os SaaS
+    # exigem credenciais (ver issue_backends). PR/CI SEMPRE no GitHub (issue⊥PR, §8.7).
+    issue_provider: str = "github"  # ROBOTO_ISSUE_PROVIDER: github|native|jira|monday|trello
+    # credenciais dos backends SaaS (Jira/Monday/Trello); vazio = provedor não configurado (P)
+    issue_backends: IssueProvidersConfig = field(default_factory=IssueProvidersConfig)
     chat_id: str = ""  # chat padrão p/ perguntas do motor (ROBOTO_CHAT_ID)
     base_branch: str = "main"  # branch base dos PRs (ROBOTO_BASE_BRANCH; jo-ken-po usa develop)
     # base POR-REPO (#331). ROBOTO_REPO_BASES="org/be:main,org/fe:develop" (backend≠frontend)
@@ -138,6 +157,13 @@ SETTABLE_KEYS: tuple[str, ...] = (
     "GITHUB_WEBHOOK_SECRET",
     "LEASE_SECONDS",
     "ROBOTO_ENGINE",
+    "ROBOTO_ISSUE_PROVIDER",  # backend de issue (Trilha P): github|native|jira|monday|trello
+    "JIRA_BASE_URL",  # site do Jira (ex.: https://x.atlassian.net) — backend SaaS (trilha P)
+    "JIRA_EMAIL",  # e-mail da conta Jira (auth Basic) — backend SaaS
+    "JIRA_API_TOKEN",  # API token do Jira (id.atlassian.com) — backend SaaS
+    "MONDAY_API_TOKEN",  # token da monday API (admin → API) — backend SaaS
+    "TRELLO_KEY",  # app key do Trello (trello.com/app-key) — backend SaaS
+    "TRELLO_TOKEN",  # token do Trello (trello.com/app-key) — backend SaaS
     "ROBOTO_CHAT_ID",
     "ROBOTO_BASE_BRANCH",
     "ROBOTO_REPO_BASES",  # base POR-REPO (#331): "org/be:main,org/fe:develop"
@@ -289,6 +315,15 @@ def load_config(env: Mapping[str, str]) -> Result[Config, Error]:
             lease_seconds=int(lease_raw),
             console_token=env.get("CONSOLE_TOKEN", ""),
             engine=env.get("ROBOTO_ENGINE", ""),
+            issue_provider=env.get("ROBOTO_ISSUE_PROVIDER", "github"),
+            issue_backends=IssueProvidersConfig(
+                jira_base_url=env.get("JIRA_BASE_URL", ""),
+                jira_email=env.get("JIRA_EMAIL", ""),
+                jira_api_token=env.get("JIRA_API_TOKEN", ""),
+                monday_api_token=env.get("MONDAY_API_TOKEN", ""),
+                trello_key=env.get("TRELLO_KEY", ""),
+                trello_token=env.get("TRELLO_TOKEN", ""),
+            ),
             chat_id=env.get("ROBOTO_CHAT_ID", ""),
             base_branch=env.get("ROBOTO_BASE_BRANCH", "main"),
             repo_bases=_parse_repo_bases(env.get("ROBOTO_REPO_BASES", "")),

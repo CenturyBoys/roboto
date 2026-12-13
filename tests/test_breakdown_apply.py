@@ -5,13 +5,14 @@ from __future__ import annotations
 from roboto.agents.breakdown import Breakdown, SubIssueSkeleton
 from roboto.app.breakdown_apply import materialize_breakdown
 from roboto.app.deps import blocked_by
-from roboto.github.app import IssueRef
+from roboto.issues.port import IssueId, IssueRef
 from roboto.orchestrator.model import Error
 from roboto.result import Err, Ok, Result
 
 
 class _FakeGithub:
-    """Atribui números sequenciais (a partir de 100) e guarda corpos + comentários do épico."""
+    """Fake canônico do ``IssueProvider``: atribui números sequenciais (a partir de 100) e guarda
+    corpos + comentários do épico (via ``comment`` canônico, keyed por ``IssueId``)."""
 
     def __init__(self, fail_on: int | None = None) -> None:
         self._next = 100
@@ -19,16 +20,18 @@ class _FakeGithub:
         self.epic_comments: list[tuple[int, str]] = []
         self._fail_on = fail_on  # falha ao criar a N-ésima (1-based)
 
-    async def create_issue(self, repo: str, title: str, body: str) -> Result[IssueRef, Error]:
+    async def create_issue(
+        self, workspace: str, title: str, body: str
+    ) -> Result[IssueRef, Error]:
         if self._fail_on is not None and len(self.created) + 1 == self._fail_on:
             return Err(Error("github", "boom"))
         n = self._next
         self._next += 1
         self.created.append((n, title, body))
-        return Ok(IssueRef(repo=repo, number=n, url=f"https://x/{n}"))
+        return Ok(IssueRef(id=IssueId.github(workspace, n), url=f"https://x/{n}"))
 
-    async def comment_pr(self, repo: str, number: int, body: str) -> Result[None, Error]:
-        self.epic_comments.append((number, body))
+    async def comment(self, id: IssueId, body: str) -> Result[None, Error]:
+        self.epic_comments.append((id.number, body))
         return Ok(None)
 
 

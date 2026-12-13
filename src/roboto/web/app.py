@@ -19,12 +19,14 @@ from roboto.app.live_models import LiveModels
 from roboto.app.session_hub import SessionHub
 from roboto.config import Config
 from roboto.github.webhook import handle_webhook
+from roboto.issues.factory import configured_issue_providers
+from roboto.issues.port import Forge
 from roboto.llm.decide import Decider
 from roboto.llm.port import ModelGateway
 from roboto.orchestrator.model import Run
 from roboto.orchestrator.store import Store
 from roboto.result import Err
-from roboto.web.console import IssueSource, console_routes
+from roboto.web.console import console_routes
 
 
 def _now_utc() -> datetime:
@@ -37,7 +39,7 @@ def build_app(
     config: Config,
     now: Callable[[], datetime] = _now_utc,
     hub: SessionHub | None = None,
-    issue_source: IssueSource | None = None,
+    issue_source: Forge | None = None,
     gateway: ModelGateway | None = None,
     decider: Decider | None = None,  # Jev p/ o gate de decomponibilidade do breakdown (#355)
     start_session: Callable[[Run, str], Awaitable[bool]] | None = None,
@@ -72,7 +74,9 @@ def build_app(
         issues=issue_source, default_repo=config.default_repo, gateway=gateway, decider=decider,
         start_session=start_session, budget_usd=config.budget_usd_month,
         wip_limit=config.wip_limit, live_models=live_models, live_accounts=live_accounts,
-        engine=config.engine,
+        engine=config.engine, issue_provider=config.issue_provider,
+        # origens SELECIONÁVEIS no cockpit: github/native + cada SaaS com credencial presente (P).
+        issue_providers_configured=configured_issue_providers(config.issue_backends),
     )
     routes.append(Route("/webhook", webhook, methods=["POST"]))
     return Starlette(routes=routes)

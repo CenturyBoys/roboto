@@ -10,6 +10,7 @@ import dataclasses
 from datetime import UTC, datetime
 
 from roboto.app.automerge import process_automerge_tick, should_automerge
+from roboto.issues.port import PrId
 from roboto.orchestrator.model import Error, PrState
 from roboto.orchestrator.store import InMemoryStore
 from roboto.result import Err, Ok, Result
@@ -68,25 +69,25 @@ class _Gh:
         self.update_calls: list[int] = []
         self.comments: list[tuple[int, str]] = []
 
-    async def list_open_prs(self, repo: str) -> Result[list[tuple[int, str, str]], Error]:
+    async def list_open_prs(self, workspace: str) -> Result[list[tuple[int, str, str]], Error]:
         return Ok([(515, "abc", "fleet")])
 
-    async def pr_merged(self, repo: str, number: int) -> Result[bool, Error]:
+    async def pr_merged(self, id: PrId) -> Result[bool, Error]:
         return Ok(self._merged)
 
-    async def pr_mergeable_state(self, repo: str, number: int) -> Result[str, Error]:
+    async def pr_mergeable_state(self, id: PrId) -> Result[str, Error]:
         return Ok(self._mstate)
 
-    async def merge_pr(self, repo: str, number: int) -> Result[bool, Error]:
-        self.merged_calls.append(number)
+    async def merge_pr(self, id: PrId) -> Result[bool, Error]:
+        self.merged_calls.append(id.number)
         return Ok(True) if self._merge_ok else Err(Error("github", "405 not mergeable"))
 
-    async def update_pr_branch(self, repo: str, number: int) -> Result[str, Error]:
-        self.update_calls.append(number)
+    async def update_pr_branch(self, id: PrId) -> Result[str, Error]:
+        self.update_calls.append(id.number)
         return Ok(self._update)
 
-    async def comment_pr(self, repo: str, number: int, body: str) -> Result[None, Error]:
-        self.comments.append((number, body))
+    async def comment_pr(self, id: PrId, body: str) -> Result[None, Error]:
+        self.comments.append((id.number, body))
         return Ok(None)
 
 

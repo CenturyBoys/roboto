@@ -13,10 +13,9 @@ import hashlib
 import json
 import os
 import time
-from collections.abc import AsyncIterator, Awaitable, Callable
+from collections.abc import AsyncIterator, Awaitable, Callable, Sequence
 from datetime import UTC, datetime
 from pathlib import Path
-from typing import Protocol
 
 from starlette.applications import Starlette
 from starlette.requests import Request
@@ -61,11 +60,10 @@ from roboto.app.session_hub import SessionHub
 from roboto.app.task_class import TaskType, classificar_task, is_single_deliverable
 from roboto.app.tmux_copilot import session_name
 from roboto.app.tool_usage import ToolUsage, summarize
-from roboto.github.app import IssueRef
+from roboto.issues.port import Forge, IssueId, PrId
 from roboto.llm.decide import Decider
 from roboto.llm.port import ModelGateway
 from roboto.orchestrator.model import (
-    Error,
     GithubEvent,
     Interaction,
     InteractionKind,
@@ -76,7 +74,7 @@ from roboto.orchestrator.model import (
     SessionEvent,
 )
 from roboto.orchestrator.store import Store
-from roboto.result import Err, Ok, Result
+from roboto.result import Err, Ok
 from roboto.web.viewer import VIEWER_HTML
 
 
@@ -118,54 +116,6 @@ def _looks_like_error(text: str) -> bool:
         )
     )
 
-
-class IssueSource(Protocol):
-    """O que o console usa do GitHub: issues abertas (com labels) e o corpo de uma issue."""
-
-    async def list_open_issues_rich(
-        self, repo: str, *, limit: int = 20
-    ) -> Result[list[tuple[int, str, list[str]]], Error]: ...
-
-    async def list_open_issues_full(
-        self, repo: str, *, limit: int = 20
-    ) -> Result[list[tuple[int, str, str, list[str], str]], Error]: ...
-
-    async def native_issue_links(
-        self, repo: str, numbers: list[int]
-    ) -> Result[list[tuple[int, int, str]], Error]: ...
-
-    async def get_issue(self, repo: str, number: int) -> Result[tuple[str, str], Error]: ...
-
-    async def get_issue_labels(self, repo: str, number: int) -> Result[list[str], Error]: ...
-
-    async def create_issue(
-        self, repo: str, title: str, body: str
-    ) -> Result[IssueRef, Error]: ...
-
-    async def update_issue(
-        self, repo: str, number: int, *, title: str, body: str
-    ) -> Result[None, Error]: ...
-
-    async def comment_pr(self, repo: str, number: int, body: str) -> Result[None, Error]: ...
-
-    async def get_pr(self, repo: str, number: int) -> Result[tuple[str, str], Error]: ...
-
-    async def list_open_prs_titled(
-        self, repo: str
-    ) -> Result[list[tuple[int, str, str]], Error]: ...
-
-    async def check_failures(self, repo: str, number: int) -> Result[str, Error]: ...
-
-    # mergeable_state do PR ('clean'/'dirty'/'behind'/…) — 'dirty' = conflito (gate de conflito).
-    async def pr_mergeable_state(self, repo: str, number: int) -> Result[str, Error]: ...
-
-    async def get_pr_diff(self, repo: str, number: int) -> Result[str, Error]: ...
-
-    async def submit_review(
-        self, repo: str, number: int, body: str, comments: list[tuple[str, int, str]]
-    ) -> Result[None, Error]: ...
-
-    async def get_pr_comments(self, repo: str, number: int) -> Result[list[str], Error]: ...
 
 # SPA buildado pelo front (web/ui → vite build). Se presente, o console serve o app React; senão,
 # cai no viewer legado embutido (dev/teste sem Node não quebram). Ver research/O §7.
@@ -332,7 +282,7 @@ def console_routes(
     token: str,
     ttyd_base: str | None = None,
     hub: SessionHub | None = None,
-    issues: IssueSource | None = None,
+    issues: Forge | None = None,
     default_repo: str = "",
     gateway: ModelGateway | None = None,
     decider: Decider | None = None,  # Jev p/ o gate de decomponibilidade do breakdown (#355)
@@ -342,6 +292,9 @@ def console_routes(
     live_models: LiveModels | None = None,  # switcher de modelo por etapa (hot-reload, trilha I)
     live_accounts: LiveAccounts | None = None,  # contas de provedor (multi-provedor, trilha O)
     engine: str = "",  # ROBOTO_ENGINE: ""=sem motor → runs ficam na fila (aviso no cockpit, #277)
+    issue_provider: str = "github",  # ROBOTO_ISSUE_PROVIDER: origem das issues (trilha P)
+    # origens SELECIONÁVEIS (credencial presente): github/native sempre; SaaS só com cred (P)
+    issue_providers_configured: Sequence[str] = ("github", "native"),
     # getter HTTP do catálogo de modelos (injetável p/ teste); None = httpx real (lazy no boot).
     model_catalog_get: HttpGetter | None = None,
 ) -> list[BaseRoute]:
@@ -434,6 +387,60 @@ def console_routes(
         os.environ["ROBOTO_ENGINE"] = value
         await store.set_app_config({"ROBOTO_ENGINE": value}, datetime.now(UTC))
         return JSONResponse(_engine_state())
+
+    # origem das issues (trilha P): github × native × SaaS (jira/monday/trello). Escolhida no BOOT
+    # (`config.issue_provider`, passado aqui como `issue_provider`) — cada backend é instanciado com
+    # wiring próprio. Trocar pela UI PERSISTE no app_config e vale no PRÓXIMO restart (como o motor
+    # e o JEV) — NÃO troca a origem em execução. `issue_provider` = em execução; app_config = salvo.
+    # SELECIONÁVEIS = `issue_providers_configured` (github/native sempre; cada SaaS só com cred
+    # presente). Um SaaS sem credencial aparece no roadmap mas é recusado com 400 (dica de cred).
+    _ISSUE_PROVIDER_ACTIVE = tuple(issue_providers_configured)  # selecionáveis AGORA (com cred)
+    _ISSUE_PROVIDER_OPTIONS = ("github", "native", "jira", "monday", "trello")  # roadmap completo
+
+    def _issue_provider_state() -> dict[str, object]:
+        saved = os.environ.get("ROBOTO_ISSUE_PROVIDER", issue_provider)
+        return {
+            "running": issue_provider,  # origem instanciada no boot (imutável até restart)
+            "saved": saved,  # valor persistido = o que sobe no próximo boot
+            "options": list(_ISSUE_PROVIDER_OPTIONS),  # roadmap completo (p/ renderizar todas)
+            "configured": list(_ISSUE_PROVIDER_ACTIVE),  # as que o cockpit pode SELECIONAR agora
+            "pending_restart": saved != issue_provider,  # UI mostra "· exige restart" quando difere
+        }
+
+    async def issue_provider_get(request: Request) -> JSONResponse:
+        if _unauthorized(request):
+            return JSONResponse({"error": "unauthorized"}, status_code=401)
+        return JSONResponse(_issue_provider_state())
+
+    # dica de credencial por SaaS: o que o operador precisa setar p/ habilitar a origem.
+    _SAAS_CRED_HINT = {
+        "jira": "defina JIRA_BASE_URL, JIRA_EMAIL, JIRA_API_TOKEN e reinicie",
+        "monday": "defina MONDAY_API_TOKEN e reinicie",
+        "trello": "defina TRELLO_KEY, TRELLO_TOKEN e reinicie",
+    }
+
+    async def issue_provider_set(request: Request) -> JSONResponse:
+        # persiste no app_config; vale no RESTART (a origem em execução já está instanciada).
+        # Validação dura: só origens COM credencial são aceitas. SaaS conhecido sem credencial → 400
+        # com a dica das env vars; slug totalmente desconhecido → 400 genérico.
+        if _unauthorized(request):
+            return JSONResponse({"error": "unauthorized"}, status_code=401)
+        payload = await request.json()
+        value = str(payload.get("value", "")).strip() if isinstance(payload, dict) else ""
+        if value not in _ISSUE_PROVIDER_ACTIVE:
+            if value in _SAAS_CRED_HINT:
+                return JSONResponse(
+                    {"error": f"origem {value!r} sem credenciais configuradas — "
+                              f"{_SAAS_CRED_HINT[value]}"},
+                    status_code=400,
+                )
+            return JSONResponse(
+                {"error": f"origem inválida: {value!r} (use {list(_ISSUE_PROVIDER_ACTIVE)})"},
+                status_code=400,
+            )
+        os.environ["ROBOTO_ISSUE_PROVIDER"] = value
+        await store.set_app_config({"ROBOTO_ISSUE_PROVIDER": value}, datetime.now(UTC))
+        return JSONResponse(_issue_provider_state())
 
     async def costs(request: Request) -> JSONResponse:
         if _unauthorized(request):
@@ -767,14 +774,15 @@ def console_routes(
         repo = request.query_params.get("repo") or default_repo
         if issues is None or not repo:
             return JSONResponse({"repo": repo, "issues": [], "note": "GitHub não configurado"})
-        result = await issues.list_open_issues_rich(repo, limit=50)
+        result = await issues.list_open_issues_full(repo, limit=50)
         if isinstance(result, Err):
             return JSONResponse({"repo": repo, "issues": [], "error": result.error.message})
         return JSONResponse(
             {
                 "repo": repo,
                 "issues": [
-                    {"number": n, "title": t, "labels": lbls} for n, t, lbls in result.value
+                    {"number": it.id.number, "title": it.title, "labels": it.labels}
+                    for it in result.value
                 ],
             }
         )
@@ -792,9 +800,9 @@ def console_routes(
         titles: dict[int, str] = {}
         if issues is not None and repo:
             for n in nums:
-                got = await issues.get_issue(repo, n)
+                got = await issues.get_issue(IssueId.github(repo, n))
                 if isinstance(got, Ok):
-                    titles[n] = got.value[0]
+                    titles[n] = got.value.title
         return JSONResponse({"titles": titles})
 
     async def issues_tree(request: Request) -> JSONResponse:
@@ -838,10 +846,10 @@ def console_routes(
         number = int(request.path_params["number"])
         if issues is None or not repo:
             return JSONResponse({"error": "GitHub não configurado"}, status_code=409)
-        got = await issues.get_issue(repo, number)
+        got = await issues.get_issue(IssueId.github(repo, number))
         if isinstance(got, Err):
             return JSONResponse({"error": got.error.message}, status_code=502)
-        title, body = got.value
+        title, body = got.value.title, got.value.body
         v = check_issue_readiness(IssueDraft(title=title, body=body))
         return JSONResponse(
             {
@@ -908,10 +916,10 @@ def console_routes(
         number = int(request.path_params["number"])
         if not repo:
             return JSONResponse({"error": "repo não configurado"}, status_code=409)
-        got = await issues.get_issue(repo, number)
+        got = await issues.get_issue(IssueId.github(repo, number))
         if isinstance(got, Err):
             return JSONResponse({"error": got.error.message}, status_code=502)
-        title, body = got.value
+        title, body = got.value.title, got.value.body
         # unifica com o gate de implementar (#294): toda issue barrada como ÉPICO-por-tamanho
         # (oversized) é destrinchável aqui — senão o operador ouve "quebre" e não tem o botão.
         # Spike/definição (entregável único) não conta como oversized (ver check_issue_size).
@@ -1066,8 +1074,8 @@ def console_routes(
             return JSONResponse({"error": "GitHub/gateway não configurado"}, status_code=409)
         repo = request.query_params.get("repo") or default_repo
         number = int(request.path_params["number"])
-        meta = await issues.get_pr(repo, number)
-        diff = await issues.get_pr_diff(repo, number)
+        meta = await issues.get_pr(PrId.github(repo, number))
+        diff = await issues.get_pr_diff(PrId.github(repo, number))
         if isinstance(meta, Err) or isinstance(diff, Err):
             return JSONResponse({"error": "não achei o PR (nº/repo?)"}, status_code=404)
         title, author = meta.value
@@ -1090,7 +1098,7 @@ def console_routes(
 
         review_gw = MeteredGateway(gateway, store, tenant=tenant, run_id=run.id, now=when)
         # #151: re-review não repete — passa os comentários anteriores do PR como contexto
-        previo = await issues.get_pr_comments(repo, number)
+        previo = await issues.get_pr_comments(PrId.github(repo, number))
         contexto = previo.value if isinstance(previo, Ok) else None
         res = await revisar_pr(
             pr, review_gw, reviewer="review", contexto_previo=contexto, strategy=strategy
@@ -1105,7 +1113,7 @@ def console_routes(
         # GATE DE CI (não aprova sobre CI vermelha): o juiz lê o DIFF e é CEGO ao build/teste. Se os
         # checks do PR estão vermelhos, injeta um BLOQUEADOR — passar no LLM não cobre CI quebrado
         # (#333: bump do renovate que quebrou o `verify`, e o review aprovava assim mesmo).
-        ci = await issues.check_failures(repo, number)
+        ci = await issues.check_failures(PrId.github(repo, number))
         if isinstance(ci, Ok) and ci.value.strip():
             from roboto.agents.review import Finding
 
@@ -1122,16 +1130,16 @@ def console_routes(
         # harness injeta o bloqueador (determinístico); resolve-se o conflito e re-revisa.
         from roboto.agents.review import conflict_blocker_finding
 
-        ms = await issues.pr_mergeable_state(repo, number)
+        ms = await issues.pr_mergeable_state(PrId.github(repo, number))
         conflito = conflict_blocker_finding(ms.value if isinstance(ms, Ok) else "")
         if conflito is not None:
             findings = [conflito, *findings]
         inline, body, aprovado = montar_review(findings)
         body += f"\n{BOT_MARKER}"
         # tenta INLINE (submit_review); se o GitHub recusar as linhas (fora do diff), cai no resumo
-        posted = await issues.submit_review(repo, number, body, inline)
+        posted = await issues.submit_review(PrId.github(repo, number), body, inline)
         if isinstance(posted, Err):
-            await issues.comment_pr(repo, number, body)
+            await issues.comment_pr(PrId.github(repo, number), body)
         veredito = "aprovado ✅" if aprovado else "pediu correções 🔁 — " + "; ".join(
             f.titulo for f in findings
         )
@@ -1168,10 +1176,10 @@ def console_routes(
             return JSONResponse({"error": "repo não configurado"}, status_code=409)
         if issues is None:
             return JSONResponse({"error": "GitHub não configurado"}, status_code=409)
-        got = await issues.get_issue(repo, number)
+        got = await issues.get_issue(IssueId.github(repo, number))
         if isinstance(got, Err):
             return JSONResponse({"error": got.error.message}, status_code=502)
-        title, body = got.value
+        title, body = got.value.title, got.value.body
         # gate anti-codar-definição (#158): não implementa task de DEFINIÇÃO CONFIANTE (done = spec)
         tclass = classificar_task(title, body)
         if tclass.task_type is TaskType.DEFINICAO and tclass.confianca == "alta":
@@ -1189,7 +1197,7 @@ def console_routes(
         # gate de PRONTIDÃO por LABEL (#1046): `status:blocked` = veredito humano/refino de "não
         # pronta" que o DoR estrutural e o parser de `#N` não veem (a #286 dependia de T1/T2 que nem
         # eram issue). Barra no botão, com feedback na hora (o tick é o backstop autoritativo).
-        labs = await issues.get_issue_labels(repo, number)
+        labs = await issues.get_issue_labels(IssueId.github(repo, number))
         if isinstance(labs, Ok) and (bl := blocking_labels(labs.value)):
             return JSONResponse(
                 {"error": f"issue não está pronta (bloqueada: {', '.join(bl)})", "labels": bl},
@@ -1240,8 +1248,14 @@ def console_routes(
         budget_usd = float(os.environ.get("ROBOTO_EPIC_BUDGET_USD", "0") or "0")
 
         async def _list_full(r: str) -> list[tuple[int, str, str, list[str], str]]:
+            # a porta devolve ``Issue`` canônico; o epic_driver/plan_epic consomem a tupla crua
+            # (nº, título, corpo, labels, state) — projeta de volta p/ não re-threadar aquele lado.
             res = await issues.list_open_issues_full(r, limit=100)
-            return list(res.value) if isinstance(res, Ok) else []
+            if not isinstance(res, Ok):
+                return []
+            return [
+                (it.id.number, it.title, it.body, it.labels, it.state) for it in res.value
+            ]
 
         async def _is_active(n: int) -> bool:
             # refine TAMBÉM conta como ativo: um esqueleto despachado pra refine não pode ser
@@ -1257,9 +1271,9 @@ def console_routes(
             # DoD) vai pra REFINE primeiro; só a issue PRONTA vai pra impl. Sem isto o driver manda
             # o esqueleto pro impl, o gate recusa e a cadeia do épico TRAVA no 1º esqueleto.
             agent = "impl"
-            got = await issues.get_issue(repo, n)
+            got = await issues.get_issue(IssueId.github(repo, n))
             if isinstance(got, Ok):
-                title, body = got.value
+                title, body = got.value.title, got.value.body
                 if not check_issue_readiness(IssueDraft(title=title, body=body)).ready:
                     agent = "refine"
             ev = GithubEvent(
@@ -1283,10 +1297,10 @@ def console_routes(
             # filha-épico → breakdown (agêntico) materializa sub-issues esqueleto (precisam refino)
             if gateway is None:
                 return []
-            got = await issues.get_issue(repo, n)
+            got = await issues.get_issue(IssueId.github(repo, n))
             if not isinstance(got, Ok):
                 return []
-            ititle, ibody = got.value
+            ititle, ibody = got.value.title, got.value.body
             step = await breakdown_converse(
                 [("user", f"Épico a destrinchar:\nTítulo: {ititle}\n\n{ibody}")], gateway,
             )
@@ -1404,12 +1418,17 @@ def console_routes(
         if not body:
             return JSONResponse({"error": "body vazio"}, status_code=400)
         number = int(run.issue_id)
-        got = await issues.get_issue(run.repo, number)
-        title = got.value[0] if isinstance(got, Ok) else f"#{number}"
-        res = await issues.update_issue(run.repo, number, title=title, body=body)
+        got = await issues.get_issue(IssueId.github(run.repo, number))
+        title = got.value.title if isinstance(got, Ok) else f"#{number}"
+        res = await issues.update_issue(
+            IssueId.github(run.repo, number), title=title, body=body
+        )
         if isinstance(res, Err):
             return JSONResponse({"error": res.error.message}, status_code=502)
-        await issues.comment_pr(run.repo, number, "📝 Issue refinada pelo fleet (via cockpit).")
+        # trilha de refino: comenta na ISSUE (comment canônico), não no PR.
+        await issues.comment(
+            IssueId.github(run.repo, number), "📝 Issue refinada pelo fleet (via cockpit)."
+        )
         return JSONResponse({"ok": True, "number": number})
 
     async def models_list(request: Request) -> JSONResponse:
@@ -1645,6 +1664,8 @@ def console_routes(
         Route("/flags", flags_set, methods=["PUT"]),
         Route("/engine", engine_get),
         Route("/engine", engine_set, methods=["PUT"]),
+        Route("/issue-provider", issue_provider_get),
+        Route("/issue-provider", issue_provider_set, methods=["PUT"]),
         Route("/accounts", accounts_list),
         Route("/models/catalog", models_catalog),
         Route("/accounts", accounts_save, methods=["POST"]),
@@ -1661,7 +1682,7 @@ def build_console(
     token: str,
     ttyd_base: str | None = None,
     hub: SessionHub | None = None,
-    issues: IssueSource | None = None,
+    issues: Forge | None = None,
     default_repo: str = "",
     gateway: ModelGateway | None = None,
     decider: Decider | None = None,  # Jev p/ o gate de decomponibilidade do breakdown (#355)
@@ -1671,6 +1692,8 @@ def build_console(
     live_models: LiveModels | None = None,
     live_accounts: LiveAccounts | None = None,
     engine: str = "",
+    issue_provider: str = "github",
+    issue_providers_configured: Sequence[str] = ("github", "native"),
     model_catalog_get: HttpGetter | None = None,
 ) -> Starlette:
     return Starlette(
@@ -1679,6 +1702,8 @@ def build_console(
             issues=issues, default_repo=default_repo, gateway=gateway, decider=decider,
             start_session=start_session, budget_usd=budget_usd, wip_limit=wip_limit,
             live_models=live_models, live_accounts=live_accounts, engine=engine,
+            issue_provider=issue_provider,
+            issue_providers_configured=issue_providers_configured,
             model_catalog_get=model_catalog_get,
         )
     )

@@ -1,0 +1,134 @@
+import { useEffect, useState } from 'react'
+import { getIssueProvider, setIssueProvider, type IssueProviderState } from '@/lib/api'
+import { Card, CardTitle } from './ui/card'
+import { useToast } from './ui/toast'
+
+// Origem das issues (trilha P): onde as issues do fleet vivem — GitHub (padrão) × Nativa (Postgres +
+// espelho versionado) × SaaS (Jira/Monday/Trello). Troca ao vivo PERSISTE no app_config e vale no
+// PRÓXIMO restart (o daemon escolhe a origem no boot) — não troca a origem em execução. Os PRs
+// continuam SEMPRE no GitHub: origem da issue e Pull Request são coisas separadas.
+// `enabled` NÃO é estático: um backend é SELECIONÁVEL sse está em `state.configured` (github/native
+// sempre; cada SaaS só quando as credenciais estão configuradas). Este mapa é só ícone/label/hint.
+const ISSUE_PROVIDERS: Record<string, { icon: string; label: string; hint: string }> = {
+  github: { icon: '🐙', label: 'GitHub', hint: 'Issues no GitHub (padrão).' },
+  native: { icon: '🗂️', label: 'Nativa', hint: 'Postgres + espelho em .roboto/issues.' },
+  jira: { icon: '🟦', label: 'Jira', hint: 'Issues no Jira.' },
+  monday: { icon: '🟥', label: 'Monday', hint: 'Items no Monday.' },
+  trello: { icon: '🟩', label: 'Trello', hint: 'Cards no Trello.' },
+}
+// ordem fixa: sempre-ativos primeiro, depois o roadmap SaaS.
+const ISSUE_PROVIDER_ORDER = ['github', 'native', 'jira', 'monday', 'trello']
+
+function label(slug: string): string {
+  return ISSUE_PROVIDERS[slug]?.label ?? slug
+}
+
+export function IssueProviderControl() {
+  const [state, setState] = useState<IssueProviderState | null>(null)
+  const [busy, setBusy] = useState(false)
+  const toast = useToast()
+
+  useEffect(() => {
+    getIssueProvider()
+      .then(setState)
+      .catch(() => setState(null))
+  }, [])
+
+  async function pick(next: string) {
+    if (!state || busy) return
+    if (!state.configured.includes(next)) return // sem credencial: botão disabled, não troca
+    if (next === state.saved) return
+    const prev = state
+    // otimista: marca o novo como salvo; o restart decide o que de fato roda (running não muda).
+    setState({ ...state, saved: next, pending_restart: next !== state.running })
+    setBusy(true)
+    try {
+      const res = await setIssueProvider(next)
+      setState(res)
+      if (res.pending_restart)
+        toast(`Origem das issues salva: ${label(next)} — aplica no próximo restart.`, 'warning')
+      else toast(`Origem das issues: ${label(next)}.`, 'success')
+    } catch (e) {
+      setState(prev)
+      toast(
+        e instanceof Error ? e.message : 'Erro ao trocar a origem das issues (token?).',
+        'error',
+      )
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  return (
+    <Card>
+      <CardTitle>Origem das issues</CardTitle>
+      <p className="mb-3 text-sm text-muted">
+        Onde as issues do fleet vivem. A mudança <b>vale no próximo restart</b> (o daemon escolhe a
+        origem no boot). No <b>GitHub</b> (padrão), tudo fica no repositório do GitHub. Na origem{' '}
+        <b>Nativa</b>, as issues ficam no nosso Postgres e são espelhadas como markdown versionado em{' '}
+        <code>.roboto/issues/</code> — roda <b>sem conta externa</b> (demo / on-prem). Os SaaS{' '}
+        (<b>Jira</b>/<b>Monday</b>/<b>Trello</b>) só ficam selecionáveis depois que você configura as
+        credenciais e reinicia. Em qualquer modo, os <b>PRs continuam no GitHub</b> — origem da issue
+        e Pull Request são coisas separadas.
+      </p>
+      <div className="grid grid-cols-2 gap-2 sm:grid-cols-3">
+        {ISSUE_PROVIDER_ORDER.map((slug) => {
+          const p = ISSUE_PROVIDERS[slug]
+          const on = state?.saved === slug
+          // SELECIONÁVEL sse está em `configured` (github/native sempre; SaaS só com credencial).
+          const enabled = state?.configured.includes(slug) ?? false
+          if (!enabled) {
+            // sem credencial: nunca clicável, nunca aria-pressed; badge "falta credencial" legível.
+            return (
+              <button
+                key={slug}
+                type="button"
+                disabled
+                title="Configure as credenciais desta origem e reinicie para habilitar."
+                aria-label={`${p.label} — falta credencial, configure para habilitar.`}
+                className="flex cursor-not-allowed flex-col items-center gap-1 rounded-lg border border-border p-3 text-center opacity-50"
+              >
+                <span className="rounded bg-background px-1 text-[9px] uppercase tracking-wide text-muted">
+                  falta credencial
+                </span>
+                <span className="text-2xl leading-none">{p.icon}</span>
+                <span className="text-sm font-medium text-foreground">{p.label}</span>
+              </button>
+            )
+          }
+          return (
+            <button
+              key={slug}
+              type="button"
+              disabled={busy}
+              onClick={() => void pick(slug)}
+              aria-pressed={on}
+              className={
+                'flex flex-col items-center gap-1 rounded-lg border p-3 text-center transition ' +
+                (on
+                  ? 'border-accent bg-accent/10'
+                  : 'border-border hover:border-border/70 hover:bg-background/60') +
+                (busy ? ' opacity-60' : '')
+              }
+            >
+              <span className="text-2xl leading-none">{p.icon}</span>
+              <span className={'text-sm font-medium ' + (on ? 'text-accent' : 'text-foreground')}>
+                {p.label}
+                {on && state?.pending_restart && (
+                  <span className="text-warning"> · exige restart</span>
+                )}
+              </span>
+              <span className="text-[11px] text-muted">{p.hint}</span>
+            </button>
+          )
+        })}
+      </div>
+      {state?.pending_restart && (
+        <p className="mt-2 text-xs text-warning">
+          Em execução: {label(state.running)} · salvo: {label(state.saved)} · exige restart
+        </p>
+      )}
+      {state === null && <p className="mt-2 text-xs text-muted">carregando…</p>}
+    </Card>
+  )
+}

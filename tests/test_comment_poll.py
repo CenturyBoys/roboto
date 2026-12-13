@@ -43,7 +43,7 @@ class _FakeGH:
     def __init__(self, comments: list[tuple[int, int, str]]) -> None:
         self._c = comments
 
-    async def list_recent_comments(self, repo: str):  # type: ignore[no-untyped-def]
+    async def list_recent_comments(self, workspace: str):  # type: ignore[no-untyped-def]
         return Ok(self._c)
 
 

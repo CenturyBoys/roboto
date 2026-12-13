@@ -121,6 +121,18 @@ def test_repo_models_default_vazio() -> None:
     assert dict(result.value.repo_models) == {} and dict(result.value.repo_personas) == {}
 
 
+def test_issue_provider_default_github() -> None:
+    result = load_config(_FULL)
+    assert isinstance(result, Ok)
+    assert result.value.issue_provider == "github"  # default = comportamento de hoje
+
+
+def test_issue_provider_from_env() -> None:
+    result = load_config({**_FULL, "ROBOTO_ISSUE_PROVIDER": "native"})
+    assert isinstance(result, Ok)
+    assert result.value.issue_provider == "native"
+
+
 def test_no_github_auth_is_err() -> None:
     env = _pat_env()
     env.pop("GITHUB_API_TOKEN")

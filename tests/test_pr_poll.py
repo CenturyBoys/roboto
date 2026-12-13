@@ -79,13 +79,13 @@ class _FakeGH:
         self._ci_failed = ci_failed
         self._mergeable_state = mergeable_state
 
-    async def list_open_prs(self, repo: str):  # type: ignore[no-untyped-def]
+    async def list_open_prs(self, workspace: str):  # type: ignore[no-untyped-def]
         return Ok(self._prs)
 
-    async def checks_failed(self, repo: str, sha: str):  # type: ignore[no-untyped-def]
+    async def checks_failed(self, workspace: str, sha: str):  # type: ignore[no-untyped-def]
         return Ok(self._ci_failed)
 
-    async def pr_mergeable_state(self, repo: str, number: int):  # type: ignore[no-untyped-def]
+    async def pr_mergeable_state(self, id):  # type: ignore[no-untyped-def]
         return Ok(self._mergeable_state)
 
 

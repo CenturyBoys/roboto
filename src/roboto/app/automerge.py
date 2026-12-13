@@ -16,11 +16,11 @@ from __future__ import annotations
 import dataclasses
 import logging
 from collections.abc import Awaitable, Callable
-from typing import Protocol
 
-from roboto.orchestrator.model import Error, PrState
+from roboto.issues.port import PrId, PullRequestProvider
+from roboto.orchestrator.model import PrState
 from roboto.orchestrator.store import Store
-from roboto.result import Err, Ok, Result
+from roboto.result import Err, Ok
 
 _log = logging.getLogger(__name__)
 
@@ -60,17 +60,8 @@ def should_automerge(
     return "merge"
 
 
-class AutoMergeOps(Protocol):
-    async def list_open_prs(self, repo: str) -> Result[list[tuple[int, str, str]], Error]: ...
-    async def pr_merged(self, repo: str, number: int) -> Result[bool, Error]: ...
-    async def pr_mergeable_state(self, repo: str, number: int) -> Result[str, Error]: ...
-    async def merge_pr(self, repo: str, number: int) -> Result[bool, Error]: ...
-    async def update_pr_branch(self, repo: str, number: int) -> Result[str, Error]: ...
-    async def comment_pr(self, repo: str, number: int, body: str) -> Result[None, Error]: ...
-
-
 async def process_automerge_tick(
-    github: AutoMergeOps, store: Store, *, tenant: str, repos: list[str],
+    github: PullRequestProvider, store: Store, *, tenant: str, repos: list[str],
     enabled: bool, max_tries: int = _MAX_TRIES,
     on_conflict: ConflictHook | None = None,
     on_escalate: EscalateHook | None = None,
@@ -87,20 +78,21 @@ async def process_automerge_tick(
         if not isinstance(prs, Ok):
             continue
         for number, _sha, _author in prs.value:
+            pr_id = PrId.github(repo, number)
             st = await store.get_pr_state(tenant, repo, number)
             if st is None or not st.approved:
                 continue  # só toca PR que o fleet aprovou (o gate do auto-merge)
-            is_merged = await github.pr_merged(repo, number)
+            is_merged = await github.pr_merged(pr_id)
             if isinstance(is_merged, Err):
                 continue  # não confirmei se já mergeou → NÃO tenta mergear de novo (#382 m8)
             merged = is_merged.value
-            ms = await github.pr_mergeable_state(repo, number)
+            ms = await github.pr_mergeable_state(pr_id)
             state_str = ms.value if isinstance(ms, Ok) else "unknown"
             action = should_automerge(
                 st, mergeable_state=state_str, merged=merged, max_tries=max_tries
             )
             if action == "merge":
-                res = await github.merge_pr(repo, number)
+                res = await github.merge_pr(pr_id)
                 if isinstance(res, Ok) and res.value:
                     merged_now.append(number)
                     _log.info("auto-merge: #%s (%s) MERGEADO (aprovado + clean)", number, repo)
@@ -119,7 +111,7 @@ async def process_automerge_tick(
                 # branch (merge da base). GitHub resolve só-behind/conflito trivial; a CI re-roda,
                 # e o próximo tick mergeia quando CLEAN. Conflito de CONTEÚDO real (422) conta tent.
                 # → escala após N (Nível 2 — motor resolve os marcadores — fica p/ outra fatia).
-                upd = await github.update_pr_branch(repo, number)
+                upd = await github.update_pr_branch(pr_id)
                 if isinstance(upd, Ok) and upd.value == "updated":
                     _log.info("auto-merge: #%s (%s) branch atualizada (fila)", number, repo)
                 elif isinstance(upd, Ok) and upd.value == "conflict" and on_conflict is not None:
@@ -151,7 +143,7 @@ async def process_automerge_tick(
                 # ESCALA ALTA (uma vez): comenta no PR + loga; zera `approved` p/ não re-escalar
                 # todo tick (o humano assume daqui). Fim do encalhe mudo.
                 await github.comment_pr(
-                    repo, number,
+                    pr_id,
                     f"⚠️ **auto-merge falhou {st.merge_tries}x — merge manual necessário.** "
                     "Review aprovou, mas o PR não conclui o merge (branch protegida/conflito/CI?). "
                     "Confira e mergeie à mão.",

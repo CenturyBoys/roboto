@@ -94,7 +94,7 @@ from roboto.app.verify_gate import (
 from roboto.app.workspace import ensure_run_worktree, remove_run_worktree
 from roboto.engines.auth import bypasses_ccr
 from roboto.engines.port import CodingEngine, EngineEventKind, RunSpec
-from roboto.github.app import IssueRef
+from roboto.issues.port import Forge, IssueId, PrId, from_github_label
 from roboto.llm.decide import Decider
 from roboto.llm.port import ModelGateway
 from roboto.orchestrator.core import backoff_until
@@ -143,83 +143,6 @@ class GitOps(Protocol):
     async def diff(self, base: str) -> str: ...
     # reverte os commits de source_branch numa revert_branch nova (recuperação git-first, H)
     async def revert_range(self, base: str, source_branch: str, revert_branch: str) -> bool: ...
-
-
-class GithubPrOps(Protocol):
-    async def get_issue(self, repo: str, number: int) -> Result[tuple[str, str], Error]: ...
-
-    # branch head do PR — p/ corrigir um PR já aberto (B)
-    async def get_pr_head(self, repo: str, number: int) -> Result[str, Error]: ...
-
-    async def find_open_pr(self, repo: str, head_branch: str) -> Result[int | None, Error]: ...
-
-    async def open_pr(
-        self, repo: str, *, title: str, body: str, head: str, base: str = "main",
-        draft: bool = False,
-    ) -> Result[IssueRef, Error]: ...
-
-    # P0b: PR nasce draft; promove a ready-for-review só quando o review aprova
-    async def mark_pr_ready(self, repo: str, number: int) -> Result[None, Error]: ...
-
-    # P0b: label `needs-human` no PR escalado (filtrável + sinal de bloqueio)
-    async def add_pr_label(self, repo: str, number: int, label: str) -> Result[None, Error]: ...
-
-    async def get_pr_diff(self, repo: str, number: int) -> Result[str, Error]: ...
-
-    async def comment_pr(self, repo: str, number: int, body: str) -> Result[None, Error]: ...
-
-    # gate de verificabilidade: lê os comentários do PR p/ a marca de idempotência do needs-human
-    async def get_pr_comments(self, repo: str, number: int) -> Result[list[str], Error]: ...
-
-    # auto-merge (toggle ROBOTO_AUTO_MERGE): mergeia o PR aprovado + CI verde. Default off (D7).
-    async def merge_pr(self, repo: str, number: int) -> Result[bool, Error]: ...
-
-    # self-heal wire (#322): reescreve o corpo da issue com a aresta `Depende de #N`
-    async def update_issue(
-        self, repo: str, number: int, *, title: str, body: str
-    ) -> Result[None, Error]: ...
-
-    # self-heal (#322): troca o label status:* (to-do/auto nos filhos, blocked no pai)
-    async def set_issue_state_label(
-        self, repo: str, number: int, label: str
-    ) -> Result[None, Error]: ...
-
-    # resumo dos checks que FALHARAM no head do PR (erro REAL da CI p/ alimentar a correção, #233)
-    async def check_failures(self, repo: str, number: int) -> Result[str, Error]: ...
-
-    # mergeable_state do PR ('clean'/'dirty'/…) — 'dirty' = conflito (gate de conflito no review)
-    async def pr_mergeable_state(self, repo: str, number: int) -> Result[str, Error]: ...
-
-    # abre/fecha a issue — reverter um PR reabre a issue p/ o fleet refazer (recuperação, H)
-    async def set_issue_state(
-        self, repo: str, number: int, state: str
-    ) -> Result[None, Error]: ...
-
-    # estado de uma issue ("open"/"closed") — gate de dependência (J): não codar bloqueada
-    async def get_issue_state(self, repo: str, number: int) -> Result[str, Error]: ...
-
-    # labels da issue — gate de prontidão: não codar `status:blocked` (run #1046)
-    async def get_issue_labels(self, repo: str, number: int) -> Result[list[str], Error]: ...
-
-    # self-heal (fatia 2, #322): abre a issue de uma dependência NOMEADA que faltava
-    async def create_issue(self, repo: str, title: str, body: str) -> Result[IssueRef, Error]: ...
-
-    # self-heal: lista issues abertas (nº, título, labels) p/ dedup antes de criar
-    async def list_open_issues_rich(
-        self, repo: str, *, limit: int = 20
-    ) -> Result[list[tuple[int, str, list[str]]], Error]: ...
-
-    # gate de verificabilidade: MARCA a issue canônica de needs-human (convergência do dedup)
-    async def add_label(self, repo: str, number: int, label: str) -> Result[None, Error]: ...
-
-    # fleet "levanta a mão": self-assign ao pegar a task (#150) — best-effort
-    async def add_assignee(
-        self, repo: str, number: int, login: str
-    ) -> Result[None, Error]: ...
-
-    async def submit_review(
-        self, repo: str, number: int, body: str, comments: list[tuple[str, int, str]]
-    ) -> Result[None, Error]: ...
 
 
 async def _guard_secrets(
@@ -349,7 +272,7 @@ _NEEDS_HUMAN_MARK = "<!-- roboto:needs-human -->"
 
 async def route_human_blockers(
     findings: list[Finding], issues: list[str], aprovado: bool, *,
-    github: GithubPrOps, store: Store | None, run: Run, pr_number: int, now: datetime | None,
+    github: Forge, store: Store | None, run: Run, pr_number: int, now: datetime | None,
 ) -> tuple[bool, list[str]]:
     """GATE DE VERIFICABILIDADE (rede de segurança, Verifier's Law) — usado no impl E no correct.
     Separa o bloqueador que o fleet VERIFICA (código/esforço → ficam no loop) do IRREDUTÍVEL
@@ -367,7 +290,7 @@ async def route_human_blockers(
         i for f, i in zip(findings, issues, strict=True)
         if not (f.severidade == "bloqueador" and f in humano)
     ]
-    coms = await github.get_pr_comments(run.repo, pr_number)
+    coms = await github.get_pr_comments(PrId.github(run.repo, pr_number))
     ja_criou = isinstance(coms, Ok) and any(_NEEDS_HUMAN_MARK in c for c in coms.value)
     if not ja_criou:
         origem = int(run.issue_id) if run.issue_id.isdigit() else 0
@@ -378,8 +301,8 @@ async def route_human_blockers(
         canon = await _canonical_needs_human(github, run.repo, label)
         if canon is not None:
             # JÁ EXISTE a canônica (ex.: #439) → NÃO duplica: aponta o PR e a origem pra ela.
-            await github.comment_pr(
-                run.repo, canon,
+            await github.comment(
+                IssueId.github(run.repo, canon),
                 f"🔁 PR #{pr_number} (origem #{run.issue_id}) também aguarda este irredutível "
                 f"({categoria}):\n" + "\n".join(f"- {t}" for t in txt),
             )
@@ -398,7 +321,7 @@ async def route_human_blockers(
                 needs_human_body(origem, txt),
             )
             if isinstance(novo, Ok):
-                await github.add_label(run.repo, novo.value.number, label)
+                await github.add_label(novo.value.id, label)
             pr_msg = (
                 _NEEDS_HUMAN_MARK + f"\n🧑‍💼 {len(humano)} bloqueador(es) irredutível(is) "
                 "(device físico/QA manual/decisão) → abri issue **needs-human**; "
@@ -408,7 +331,7 @@ async def route_human_blockers(
                 f"🧑‍💼 {len(humano)} bloqueador(es) IRREDUTÍVEL(is) → needs-human; "
                 "sigo com o verificável."
             )
-        await github.comment_pr(run.repo, pr_number, pr_msg)
+        await github.comment_pr(PrId.github(run.repo, pr_number), pr_msg)
         if store is not None and now is not None:
             await store.append_session_event(
                 run.tenant, run.id, "message", now, text=ev_msg, author="system",
@@ -417,16 +340,16 @@ async def route_human_blockers(
 
 
 async def _canonical_needs_human(
-    github: GithubPrOps, repo: str, label: str
+    github: Forge, repo: str, label: str
 ) -> int | None:
     """Nº da issue canônica ABERTA de uma categoria de needs-human (marcada por ``label``), ou
     None. CONVERGÊNCIA do dedup: achando-a, o harness aponta pra ela em vez de criar outra."""
-    got = await github.list_open_issues_rich(repo, limit=100)
+    got = await github.list_open_issues_full(repo, limit=100)
     if not isinstance(got, Ok):
         return None
-    for num, _title, labels in got.value:
-        if label in labels:
-            return num
+    for issue in got.value:
+        if label in issue.labels:
+            return issue.id.number
     return None
 
 
@@ -434,7 +357,7 @@ async def run_pr_cycle(
     *,
     engine: CodingEngine,
     gateway: ModelGateway,
-    github: GithubPrOps,
+    github: Forge,
     git: GitOps,
     run: Run,
     workdir: str,
@@ -456,16 +379,24 @@ async def run_pr_cycle(
     # motor só vê o número e se perde. Falha graciosa se o GitHub não responder.
     contexto = ""
     pr_title = f"issue #{run.issue_id}"
+    # adapter p/ a porta de contexto (related_issues): (repo, nº) → Result[(título, corpo)] —
+    # traduz o Issue canônico do novo get_issue p/ a tupla que related_issues_block espera.
+    async def _fetch_issue(repo: str, number: int) -> Result[tuple[str, str], Error]:
+        got_i = await github.get_issue(IssueId.github(repo, number))
+        if isinstance(got_i, Err):
+            return got_i
+        return Ok((got_i.value.title, got_i.value.body))
+
     if run.issue_id.isdigit():
-        got = await github.get_issue(run.repo, int(run.issue_id))
+        got = await github.get_issue(IssueId.github(run.repo, int(run.issue_id)))
         if isinstance(got, Ok):
-            issue_title, issue_body = got.value
+            issue_title, issue_body = got.value.title, got.value.body
             pr_title = issue_title.strip() or pr_title
             contexto = f"\n\nTítulo: {issue_title}\nRequisitos (corpo da issue):\n{issue_body}\n"
             # issues relacionadas (#N no corpo: dependência/épico): o harness LÊ e injeta o contexto
             # delas — o coder não precisa (nem deve) ir editar outras issues p/ se situar.
             related = await related_issues_block(
-                run.repo, issue_body, github.get_issue, self_id=int(run.issue_id)
+                run.repo, issue_body, _fetch_issue, self_id=int(run.issue_id)
             )
             if related:
                 contexto += "\n" + related + "\n"
@@ -1147,7 +1078,7 @@ async def run_pr_cycle(
             # idempotência contra PR vivo: reaproveita o PR aberto do branch, se houver
             existing = await github.find_open_pr(run.repo, branch)
             if isinstance(existing, Ok) and existing.value is not None:
-                state["pr"] = existing.value
+                state["pr"] = existing.value.number
             else:
                 # P0b: PR NASCE DRAFT (não-mergeável). Só vira ready-for-review quando o review
                 # APROVA (process_pr_run_tick). Um run escalado/não-aprovado nunca deixa um PR que o
@@ -1160,9 +1091,9 @@ async def run_pr_cycle(
                 # review rodava sobre diff vazio). A msg do adapter traz o motivo real (422).
                 if isinstance(opened, Err):
                     raise RuntimeError(f"open_pr falhou: {opened.error}")
-                state["pr"] = opened.value.number
+                state["pr"] = opened.value.id.number
         number = state["pr"]
-        diff = await github.get_pr_diff(run.repo, number)
+        diff = await github.get_pr_diff(PrId.github(run.repo, number))
         diff_text = diff.value if isinstance(diff, Ok) else ""
         if store is not None and now is not None and number:  # cache p/ o cockpit (Fatia 4)
             url = f"https://github.com/{run.repo}/pull/{number}"
@@ -1191,17 +1122,18 @@ async def run_pr_cycle(
         findings = res.value if isinstance(res, Ok) else []
         # P1c: o review NÃO aprova sobre CI vermelha — se os checks do PR estão vermelhos, injeta um
         # bloqueador determinístico (run-1047 chegou a "aprovado ✅" com o `test` sem rodar).
-        ci_now = await github.check_failures(run.repo, pr.number)
+        ci_now = await github.check_failures(PrId.github(run.repo, pr.number))
         if isinstance(ci_now, Ok) and (bloq_ci := ci_blocker_finding(ci_now.value)) is not None:
             findings = [bloq_ci, *findings]
         # GATE DE CONFLITO: PR dirty (conflita com a base) → bloqueador (o diff não reflete o merge)
-        ms_now = await github.pr_mergeable_state(run.repo, pr.number)
+        ms_now = await github.pr_mergeable_state(PrId.github(run.repo, pr.number))
         bloq_cf = conflict_blocker_finding(ms_now.value) if isinstance(ms_now, Ok) else None
         if bloq_cf is not None:
             findings = [bloq_cf, *findings]
         inline, body, aprovado = montar_review(findings)
-        if isinstance(await github.submit_review(run.repo, pr.number, body, inline), Err):
-            await github.comment_pr(run.repo, pr.number, body)  # linhas fora do diff → só o resumo
+        pr_id = PrId.github(run.repo, pr.number)
+        if isinstance(await github.submit_review(pr_id, body, inline), Err):
+            await github.comment_pr(pr_id, body)  # linhas fora do diff → só o resumo
         # feedback RICO p/ a correção: severidade + título + local + recomendação de cada finding
         issues = [
             f"[{f.severidade}] {f.titulo} ({f.arquivo}:{f.linha}) — {f.recomendacao}"
@@ -1286,7 +1218,7 @@ async def run_pr_cycle(
 async def manager_rescue_to_pr(
     make_manager: MakeManager,
     *,
-    github: GithubPrOps,
+    github: Forge,
     git: GitOps,
     store: Store,
     run: Run,
@@ -1306,9 +1238,9 @@ async def manager_rescue_to_pr(
     branch = f"roboto/run-{run.id}"
     issue_title, issue_body = run.issue_id, ""
     if run.issue_id.isdigit():
-        got = await github.get_issue(run.repo, int(run.issue_id))
+        got = await github.get_issue(IssueId.github(run.repo, int(run.issue_id)))
         if isinstance(got, Ok):
-            issue_title, issue_body = got.value
+            issue_title, issue_body = got.value.title, got.value.body
     await store.append_session_event(
         run.tenant, run.id, "message", now,
         text="🧑‍💼 worker falhou antes do PR — gerente (forte) assumindo a implementação…",
@@ -1334,7 +1266,7 @@ async def manager_rescue_to_pr(
     await git.push(branch)
     existing = await github.find_open_pr(run.repo, branch)
     if isinstance(existing, Ok) and existing.value is not None:
-        number = existing.value
+        number = existing.value.number
     else:
         _files = "\n".join(f"- `{f}`" for f in changed[:30])
         _mais = f"\n…e mais {len(changed) - 30} arquivo(s)." if len(changed) > 30 else ""
@@ -1354,7 +1286,7 @@ async def manager_rescue_to_pr(
                 text=f"🚩 gerente implementou mas o open_pr falhou: {opened.error} — humano.",
             )
             return False
-        number = opened.value.number
+        number = opened.value.id.number
     await store.append_session_event(
         run.tenant, run.id, "message", now,
         text=f"✅ gerente assumiu, implementou e abriu o PR #{number} (escada worker→gerente) — "
@@ -1374,7 +1306,7 @@ async def manager_rescue_to_pr(
 async def process_pr_run_tick(
     engine: CodingEngine,
     gateway: ModelGateway,
-    github: GithubPrOps,
+    github: Forge,
     store: Store,
     *,
     tenant: str,
@@ -1421,13 +1353,15 @@ async def process_pr_run_tick(
 
     # #150: o fleet "levanta a mão" — self-assign da issue ao assumir (best-effort, não derruba).
     if self_assign_login and run.issue_id.isdigit():
-        await github.add_assignee(run.repo, int(run.issue_id), self_assign_login)
+        await github.add_assignee(
+            IssueId.github(run.repo, int(run.issue_id)), self_assign_login
+        )
 
     # gate de prontidão ANTES de implementar: issue esqueleto -> pede ao humano, NÃO chuta (D28)
     if run.issue_id.isdigit():
-        issue = await github.get_issue(run.repo, int(run.issue_id))
+        issue = await github.get_issue(IssueId.github(run.repo, int(run.issue_id)))
         if isinstance(issue, Ok):
-            title, body = issue.value
+            title, body = issue.value.title, issue.value.body
             # SELF-HEAL (fatia 2, #322): dependências NOMEADAS (não-`#N`) que não viraram issue →
             # abre esqueleto rastreado + comenta no pai, destravando a cadeia (ex.: a #286 dependia
             # de "T1/T2" que o parser de `#N` não via). ROBOTO_SELF_HEAL_DEPS liga (impacta: cria
@@ -1436,23 +1370,30 @@ async def process_pr_run_tick(
                 os.environ.get("ROBOTO_SELF_HEAL_DEPS", "").lower() in ("1", "true", "yes", "on")
                 and named_deps(body)
             ):
-                _lst = await github.list_open_issues_rich(run.repo, limit=60)
-                _titles = [t for _, t, _ in _lst.value] if isinstance(_lst, Ok) else []
+                _lst = await github.list_open_issues_full(run.repo, limit=60)
+                _titles = [i.title for i in _lst.value] if isinstance(_lst, Ok) else []
 
                 async def _create(repo: str, ttl: str, bdy: str) -> int | None:
                     r = await github.create_issue(repo, ttl, bdy)
-                    return r.value.number if isinstance(r, Ok) else None
+                    return r.value.id.number if isinstance(r, Ok) else None
 
                 async def _comment(repo: str, n: int, txt: str) -> None:
-                    await github.comment_pr(repo, n, txt)
+                    await github.comment(IssueId.github(repo, n), txt)
 
                 async def _add_label(repo: str, n: int, label: str) -> None:
-                    await github.set_issue_state_label(repo, n, label)
+                    # sem setter de label cru: projeta o status:* canônico (fallback = add_label).
+                    status = from_github_label(label)
+                    if status is not None:
+                        await github.set_status(IssueId.github(repo, n), status)
+                    else:
+                        await github.add_label(IssueId.github(repo, n), label)
 
                 async def _update_body(repo: str, n: int, new_body: str) -> None:
-                    cur = await github.get_issue(repo, n)  # relê o título (update_issue o exige)
+                    cur = await github.get_issue(IssueId.github(repo, n))  # relê o título
                     if isinstance(cur, Ok):
-                        await github.update_issue(repo, n, title=cur.value[0], body=new_body)
+                        await github.update_issue(
+                            IssueId.github(repo, n), title=cur.value.title, body=new_body
+                        )
 
                 _criados = await heal_missing_deps(
                     repo=run.repo, parent=int(run.issue_id), body=body, existing_titles=_titles,
@@ -1469,10 +1410,10 @@ async def process_pr_run_tick(
             # gate de PRONTIDÃO por LABEL (#1046): `status:blocked` é o veredito humano/refino de
             # que a issue NÃO está pronta — captura bloqueio que o parser de `#N` não vê (ex.: a
             # #286 dependia de T1/T2 que nem eram issue). Não coda; espera destravar (label sai).
-            labs = await github.get_issue_labels(run.repo, int(run.issue_id))
+            labs = await github.get_issue_labels(IssueId.github(run.repo, int(run.issue_id)))
             if isinstance(labs, Ok) and (bl := blocking_labels(labs.value)):
-                await github.comment_pr(
-                    run.repo, int(run.issue_id),
+                await github.comment(
+                    IssueId.github(run.repo, int(run.issue_id)),
                     f"Issue marcada não-pronta ({', '.join(bl)}) — não implemento até destravar.",
                 )
                 await store.set_state(run.id, RunState.WAITING, moment)
@@ -1480,10 +1421,10 @@ async def process_pr_run_tick(
             # gate de DEPENDÊNCIA (J): "blocked by #N" e a #N ainda ABERTA → não coda, espera.
             # Serializa o que colide (ex.: #220 depende do #79) e evita codar sobre o inexistente.
             for bloq in blocked_by(f"{title}\n{body}"):
-                st = await github.get_issue_state(run.repo, bloq)
+                st = await github.get_issue_state(IssueId.github(run.repo, bloq))
                 if isinstance(st, Ok) and st.value == "open":
-                    await github.comment_pr(
-                        run.repo, int(run.issue_id),
+                    await github.comment(
+                        IssueId.github(run.repo, int(run.issue_id)),
                         f"Bloqueada por #{bloq} (ainda aberta) — não implemento até ela fechar.",
                     )
                     await store.set_state(run.id, RunState.WAITING, moment)
@@ -1493,8 +1434,8 @@ async def process_pr_run_tick(
             # + sem keyword" é ambíguo (dev incompleto) → deixa o gate de DoR pedir pra completar.
             tclass = classificar_task(title, body)
             if tclass.task_type is TaskType.DEFINICAO and tclass.confianca == "alta":
-                await github.comment_pr(
-                    run.repo, int(run.issue_id),
+                await github.comment(
+                    IssueId.github(run.repo, int(run.issue_id)),
                     "Esta é uma task de **definição** (produz spec/decisão, não código) — não vou "
                     f"implementar. Sinais: {', '.join(tclass.sinais)}. 'Done' = spec aprovada.",
                 )
@@ -1507,7 +1448,7 @@ async def process_pr_run_tick(
             if not verdict.ready:
                 falta = ", ".join(verdict.missing)
                 msg = f"Issue incompleta para dev — falta: {falta}. Complete e eu sigo."
-                await github.comment_pr(run.repo, int(run.issue_id), msg)
+                await github.comment(IssueId.github(run.repo, int(run.issue_id)), msg)
                 if run.origin_chat_id:  # eco no Telegram de quem pediu (D30)
                     await store.enqueue_effect(
                         run.tenant, run.id, "telegram_notify",
@@ -1633,7 +1574,7 @@ async def process_pr_run_tick(
     _pr = result.pr
     if _pr is not None and _pr.number:
         if result.approved:
-            _r = await github.mark_pr_ready(run.repo, _pr.number)
+            _r = await github.mark_pr_ready(PrId.github(run.repo, _pr.number))
             if isinstance(_r, Err):
                 await store.append_session_event(
                     run.tenant, run.id, "message", moment,
@@ -1641,7 +1582,7 @@ async def process_pr_run_tick(
                          f"({_r.error}) — fica draft; marque 'Ready for review' no GitHub.",
                 )
         else:
-            await github.add_pr_label(run.repo, _pr.number, "needs-human")
+            await github.add_pr_label(PrId.github(run.repo, _pr.number), "needs-human")
     if not result.approved:
         # terminal VISÍVEL no console: sem isto, o feed termina na última msg do implement (ex.: o
         # aviso benigno de CI local INFRA) e o run vira `failed` SEM explicação — parece que o CI
@@ -1690,7 +1631,7 @@ def _correct_prompt(repo: str, pr_number: int, workdir: str, issues: list[str]) 
 async def process_correct_tick(
     engine: CodingEngine,
     gateway: ModelGateway,
-    github: GithubPrOps,
+    github: Forge,
     store: Store,
     *,
     tenant: str,
@@ -1715,11 +1656,12 @@ async def process_correct_tick(
         await store.set_state(run.id, RunState.FAILED, moment)
         return
     pr_number = int(run.issue_id)
+    pr_id = PrId.github(run.repo, pr_number)
     workdir = f"{workdir_root}/{run.repo}"
     git = git_factory(workdir)
 
     async def _review_now(previas: list[str] | None = None) -> ReviewVerdict:
-        diff = await github.get_pr_diff(run.repo, pr_number)
+        diff = await github.get_pr_diff(pr_id)
         pr = PullRequest(
             number=pr_number,
             author=str(engine.engine),
@@ -1743,7 +1685,7 @@ async def process_correct_tick(
         return ReviewVerdict(approved=aprovado, issues=issues)
 
     try:
-        head = await github.get_pr_head(run.repo, pr_number)
+        head = await github.get_pr_head(pr_id)
         if not isinstance(head, Ok) or not head.value:
             raise RuntimeError(f"PR #{pr_number} sem branch head")
         branch = head.value
@@ -1757,7 +1699,7 @@ async def process_correct_tick(
         verdict = ReviewVerdict(approved=True, issues=[]) if ci_recheck else await _review_now()
         # CI VERMELHA é AUTORITATIVA (#233): lê o erro REAL (tsc/lint) e alimenta a correção — o
         # juiz lê só o diff e pode não ver o erro de tipo (deixou o #252 vermelho e "aprovado").
-        cf = await github.check_failures(run.repo, pr_number)
+        cf = await github.check_failures(pr_id)
         # RESILIÊNCIA: um ERRO da API de checks (403 sem `Checks:read`, timeout) NÃO é "CI verde".
         # Antes `Err → ""` fazia o run afirmar "CI verde" e seguir — um erro de permissão disfarçado
         # de aprovação (achado no #318). Agora separamos "indisponível" de "sem falhas".
@@ -1776,7 +1718,7 @@ async def process_correct_tick(
         # ESTE PR a consertar (flail/out-of-scope). Se não for do diff deste PR → abre issue
         # dedicada (dedup) ou escala, e remove o vermelho alheio do feedback. ROBOTO_CI_TRIAGE=0.
         if ci_errs and os.environ.get("ROBOTO_CI_TRIAGE", "1") not in ("0", "off", "false", "no"):
-            diff_pr = await github.get_pr_diff(run.repo, pr_number)
+            diff_pr = await github.get_pr_diff(pr_id)
             diff_txt = diff_pr.value if isinstance(diff_pr, Ok) else ""
             triage = await triar_ci(ci_errs, changed_files_from_diff(diff_txt), diff_txt, gateway)
             if acao_ci(triage) != ACAO_CORRIGIR:
@@ -1812,7 +1754,7 @@ async def process_correct_tick(
                 else "CI verde"
             )
             await github.comment_pr(
-                run.repo, pr_number,
+                pr_id,
                 f"✅ Correção: nada a ajustar — review aprovado ({ci_txt}).",
             )
             await store.append_session_event(
@@ -1845,8 +1787,7 @@ async def process_correct_tick(
         if prior > _CORRECT_MAX_ATTEMPTS and (ci_errs or not verdict.approved):
             motivo = "a CI segue vermelha" if ci_errs else "o review ainda aponta bloqueadores"
             await github.comment_pr(
-                run.repo,
-                pr_number,
+                pr_id,
                 f"🚩 Correção parada após {_CORRECT_MAX_ATTEMPTS} tentativas — {motivo}. "
                 f"Precisa de olhar humano.\n{BOT_MARKER}",
             )
@@ -1951,7 +1892,7 @@ async def process_correct_tick(
             body = "🔁 Correção aplicada; ainda restam pontos:\n- " + "\n- ".join(again.issues)
             final = RunState.FAILED
         await github.comment_pr(
-            run.repo, pr_number, body + f"\n\n_(correção do fleet, reviewer≠autor)_\n{BOT_MARKER}"
+            pr_id, body + f"\n\n_(correção do fleet, reviewer≠autor)_\n{BOT_MARKER}"
         )
         await store.set_state(run.id, final, moment)
     except Exception as exc:  # noqa: BLE001 — falha não pode deixar o run preso em RUNNING

@@ -11,11 +11,11 @@ from __future__ import annotations
 from collections.abc import Callable
 from dataclasses import dataclass
 from datetime import datetime
-from typing import Protocol
 
-from roboto.orchestrator.model import Error, GithubEvent
+from roboto.issues.port import IssueProvider
+from roboto.orchestrator.model import GithubEvent
 from roboto.orchestrator.store import Store
-from roboto.result import Ok, Result
+from roboto.result import Ok
 
 BOT_MARKER = "<!-- potter:bot -->"  # assinatura invisível nos comentários do fleet (anti-loop)
 
@@ -55,15 +55,8 @@ def decide_comment_commands(
     return cmds, new_cursor
 
 
-class CommentLister(Protocol):
-    # [(comment_id, issue_number, body)] dos comentários recentes do repo
-    async def list_recent_comments(
-        self, repo: str
-    ) -> Result[list[tuple[int, int, str]], Error]: ...
-
-
 async def process_comment_poll_tick(
-    github: CommentLister,
+    github: IssueProvider,
     store: Store,
     *,
     tenant: str,

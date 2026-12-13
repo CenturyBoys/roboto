@@ -14,14 +14,15 @@ from __future__ import annotations
 from collections.abc import Callable, Mapping
 from datetime import datetime
 
-from roboto.app.pr_cycle import GithubPrOps, GitOps
+from roboto.app.pr_cycle import GitOps
+from roboto.issues.port import Forge, IssueId, PrId
 from roboto.orchestrator.model import RunState
 from roboto.orchestrator.store import Store
 from roboto.result import Ok
 
 
 async def process_revert_tick(
-    github: GithubPrOps,
+    github: Forge,
     store: Store,
     *,
     tenant: str,
@@ -47,7 +48,7 @@ async def process_revert_tick(
         )
         return
 
-    head = await github.get_pr_head(run.repo, pr.number)
+    head = await github.get_pr_head(PrId.github(run.repo, pr.number))
     source_branch = head.value if isinstance(head, Ok) else f"roboto/run-{run.id}"
     revert_branch = f"revert/run-{run.id}"
     git = git_factory(f"{workdir_root}/{run.repo}")
@@ -73,13 +74,13 @@ async def process_revert_tick(
     opened = await github.open_pr(
         run.repo, title=title, body=body, head=revert_branch, base=base
     )
-    revert_number = opened.value.number if isinstance(opened, Ok) else 0
+    revert_number = opened.value.id.number if isinstance(opened, Ok) else 0
 
     # reabre a issue (se for issue numérica) e comenta o rastro
     if run.issue_id.isdigit():
-        await github.set_issue_state(run.repo, int(run.issue_id), "open")
+        await github.set_issue_state(IssueId.github(run.repo, int(run.issue_id)), "open")
     await github.comment_pr(
-        run.repo, pr.number,
+        PrId.github(run.repo, pr.number),
         f"↩️ Revert aberto (PR #{revert_number}) e issue #{run.issue_id} reaberta. Merge é humano.",
     )
 

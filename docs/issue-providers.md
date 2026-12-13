@@ -1,0 +1,74 @@
+# Provedores de issue — configurar e testar (Jira / Monday / Trello)
+
+Para quem **opera** o Potter: como escolher **onde as issues do fleet vivem** e como **testar ao
+vivo** um provedor SaaS. A issue continua sendo **o registro** (D15/D20/D30); o que muda é **onde**
+o registro mora. O mapeamento entre o modelo de cada provedor e o nosso **modelo canônico** é feito
+por **código determinístico** (Trilha P), nunca por decisão de LLM.
+
+!!! info "PRs sempre no GitHub (§8.7)"
+    Trocar a origem das issues **não** muda os Pull Requests: origem da issue e Pull Request são
+    coisas **ortogonais**. Em qualquer backend (até no Jira/Monday/Trello), os **PRs e o CI continuam
+    no GitHub** — por isso o `GITHUB_API_TOKEN` (ou o GitHub App) continua obrigatório.
+
+## 1. Os backends
+
+Escolhido no boot por `ROBOTO_ISSUE_PROVIDER` (ou pelo cockpit, card **Origem das issues**):
+
+| Backend | O que é |
+| --- | --- |
+| `github` | Issues no GitHub (**padrão**). Nenhuma credencial extra além do GitHub. |
+| `native` | Issues no **nosso Postgres**, espelhadas como markdown versionado em `.roboto/issues/`. Roda **sem conta externa** (demo / on-prem). |
+| `jira` | Issues no **Jira Cloud** (um issue `PROJ-123` por projeto). SaaS — exige credenciais. |
+| `monday` | **Items** numa **board** do monday.com. SaaS — exige credenciais. |
+| `trello` | **Cards** numa **board** do Trello. SaaS — exige credenciais. |
+
+`github`/`native` ficam **sempre** selecionáveis. Cada SaaS só fica selecionável quando suas
+credenciais estão configuradas (ver abaixo); sem credencial ele aparece no cockpit **desabilitado**
+com o selo "falta credencial", e o backend recusa a troca com um erro claro.
+
+## 2. Credenciais por provedor
+
+As credenciais chegam por **variável de ambiente → config** (mesmo caminho do `GITHUB_API_TOKEN`) e
+persistem no banco. **Nunca** coloque segredo no código. São **opcionais**: ausência só significa
+"esse provedor não está configurado".
+
+| Provedor | Env vars | Onde obter |
+| --- | --- | --- |
+| Jira | `JIRA_BASE_URL`, `JIRA_EMAIL`, `JIRA_API_TOKEN` | `JIRA_BASE_URL` = o site (ex.: `https://suaempresa.atlassian.net`); `JIRA_EMAIL` = o e-mail da conta; `JIRA_API_TOKEN` = um **API token** criado em **id.atlassian.com → Security → API tokens** (auth é HTTP Basic: e-mail + token). |
+| Monday | `MONDAY_API_TOKEN` | Em **monday.com → Administração → API** (ou no avatar → Developers): copie o **personal API token**. |
+| Trello | `TRELLO_KEY`, `TRELLO_TOKEN` | Em **trello.com/app-key**: a **Key** fica na página; clique em **Token** para gerar o **Token** autorizado. |
+
+Depois de preencher as env vars (ex.: no `poc/.env.poc`), **reinicie o daemon** — a origem é
+escolhida no boot.
+
+## 3. Testar UM provedor ao vivo
+
+1. **Defina as credenciais** do provedor (seção 2) no ambiente do daemon.
+2. **Selecione o provedor**: ou `ROBOTO_ISSUE_PROVIDER=<slug>` (`jira`/`monday`/`trello`) no
+   ambiente, ou — já com as credenciais no ar — escolha o botão no card **Origem das issues** do
+   cockpit (o botão deixa de estar desabilitado).
+3. **Reinicie o daemon.** Confira no cockpit que a origem **em execução** virou o slug escolhido
+   (o card mostra "em execução" × "salvo").
+4. **Aponte o workspace.** O que o fleet chama de `workspace` muda por provedor:
+    - **Jira:** a **chave do projeto** (ex.: `PROJ`).
+    - **Monday:** o **id da board** (número).
+    - **Trello:** o **id da board**.
+   Ajuste o `ROBOTO_DEFAULT_REPO` / workspace do fleet para apontar ao projeto/board de teste.
+5. **Crie uma issue de teste real** no seu workspace (um issue no Jira, um item no Monday, um card
+   no Trello) e verifique que o fleet a lista/lê/comenta.
+
+!!! note "Fixtures canônicas (referência, não um alvo ao vivo)"
+    As suítes dos adapters semeiam **formas canônicas** de referência — `PROJ-1` (Jira), item `1001`
+    (Monday), card `abc123` (Trello). Elas documentam o **formato** esperado do payload, mas **não**
+    são issues reais: para um teste ao vivo, o operador cria o próprio issue/item/card no seu
+    workspace e aponta o fleet para ele.
+
+## 4. Como a troca se comporta
+
+- A troca **persiste** no `app_config` e **vale no próximo restart** — ela **não** troca a origem
+  em execução (o daemon instancia o backend no boot). O cockpit sinaliza "· exige restart".
+- Selecionar um provedor **SaaS sem credencial** é **bloqueado** com `400` e uma dica nomeando as
+  env vars que faltam (ex.: *"origem 'jira' sem credenciais configuradas — defina JIRA_BASE_URL,
+  JIRA_EMAIL, JIRA_API_TOKEN e reinicie"*).
+- Se o daemon subir com `ROBOTO_ISSUE_PROVIDER=<saas>` **sem** as credenciais, ele **falha-rápido no
+  boot** (`ValueError` nomeando as env vars) em vez de cair calado no GitHub.

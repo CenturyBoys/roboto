@@ -6,11 +6,14 @@ das NOSSAS deps com as NATIVAS do GitHub, e o corte de ``xref`` entre issues des
 
 from __future__ import annotations
 
+from collections.abc import Sequence
+
 import httpx
 import pytest
 
 from roboto.app.issue_graph import RawIssue, build_graph
 from roboto.app.issue_tree_cache import tree_cache
+from roboto.issues.port import Issue, IssueId, IssueLink
 from roboto.orchestrator.model import Error
 from roboto.orchestrator.store import InMemoryStore
 from roboto.result import Err, Ok, Result
@@ -107,7 +110,8 @@ def test_cycle_is_detected_without_breaking() -> None:
 
 
 class _FakeIssues:
-    """IssueSource mínimo p/ o /issues/tree: corpo com nossas deps + arestas nativas injetadas."""
+    """IssueProvider mínimo p/ o /issues/tree: corpo com nossas deps + arestas nativas injetadas.
+    Canônico (Trilha P): devolve ``Issue`` e ``IssueLink`` (arestas de ``IssueId``)."""
 
     def __init__(
         self,
@@ -121,17 +125,27 @@ class _FakeIssues:
         self.full_calls = 0  # quantas vezes bateu no "GitHub" (p/ provar o cache)
 
     async def list_open_issues_full(
-        self, repo: str, *, limit: int = 20
-    ) -> Result[list[tuple[int, str, str, list[str], str]], Error]:
+        self, workspace: str, *, limit: int = 50
+    ) -> Result[list[Issue], Error]:
         self.full_calls += 1
-        return Ok(self._full)
+        return Ok(
+            [
+                Issue(id=IssueId.github(workspace, n), title=t, body=b, labels=lbls, state=st)
+                for n, t, b, lbls, st in self._full
+            ]
+        )
 
     async def native_issue_links(
-        self, repo: str, numbers: list[int]
-    ) -> Result[list[tuple[int, int, str]], Error]:
+        self, workspace: str, ids: Sequence[IssueId]
+    ) -> Result[list[IssueLink], Error]:
         if self._native_err:
             return Err(Error("github", "graphql indisponível"))
-        return Ok(self._native)
+        return Ok(
+            [
+                (IssueId.github(workspace, s), IssueId.github(workspace, t), kind)
+                for s, t, kind in self._native
+            ]
+        )
 
 
 def _client(store: InMemoryStore, issues: object) -> httpx.AsyncClient:
