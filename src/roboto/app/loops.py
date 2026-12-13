@@ -511,6 +511,7 @@ async def poll_tick(
     github: IssueProvider | None = None,
     tenant: str | None = None,
     engine_scope: bool = False,
+    forge: str = "github", forge_host: str = "",  # URL de display por forge (Q6); default = github
 ) -> None:
     # retoma o cursor persistido (D30): no restart não relê mensagens já processadas
     if tenant is not None:
@@ -524,6 +525,7 @@ async def poll_tick(
         result = await dispatch_inbound(
             msg, repo=repo, gateway=gateway, transcriber=transcriber,
             store=store, now=now(), github=github, engine_scope=engine_scope,
+            forge=forge, forge_host=forge_host,
         )
         if isinstance(result, Ok) and result.value.reply:
             await channel.send(OutboundMessage(chat_id=msg.chat_id, text=result.value.reply))

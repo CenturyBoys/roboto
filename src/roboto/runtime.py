@@ -46,6 +46,7 @@ from roboto.issues.factory import (
     build_issue_provider,
     build_pr_provider,
 )
+from roboto.issues.forge_urls import pr_url
 from roboto.issues.native_mirror import (
     FsIssueMirror,
     GitIssueMirror,
@@ -285,6 +286,7 @@ async def _run_daemon(config: Config, store: Store) -> None:
             github=_issue_provider,  # habilita o comando "issues" (listar) no Telegram
             tenant=config.tenant,  # persiste o cursor do Telegram (não relê no restart)
             engine_scope=(config.engine == "claude_code"),
+            forge=config.forge, forge_host=config.forge_host,  # URL de display por forge (Q6)
         )
 
     # preflight (K): valida pré-condições de infra antes de trabalhar — loga claro se faltar algo.
@@ -583,6 +585,7 @@ async def _run_daemon(config: Config, store: Store) -> None:
                 repo_models=config.repo_models,  # modelo do motor POR-REPO (#331 p2)
                 repo_personas=config.repo_personas,  # persona do impl POR-REPO (#331 p2)
                 ensure_token_fresh=_ensure_engine_token_fresh,  # anti-401-mid-run (pré-spawn, O)
+                forge=config.forge, forge_host=config.forge_host,  # URL de display por forge (Q6)
             )
 
         async def _run_scope() -> None:
@@ -619,6 +622,7 @@ async def _run_daemon(config: Config, store: Store) -> None:
                 tenant=config.tenant, workdir_root="/work",
                 git_factory=lambda ws: SubprocessGit(ws), now=_now, base=config.base_branch,
                 repo_bases=config.repo_bases,  # base POR-REPO (#331)
+                forge=config.forge, forge_host=config.forge_host,  # URL de display por forge (Q6)
             )
 
         # gatilho por POLLING (#166): sem webhook, o daemon detecta PR estabilizado (debounce) e
@@ -669,7 +673,7 @@ async def _run_daemon(config: Config, store: Store) -> None:
             run_pr = next((r for r in runs if r.repo == repo and r.issue_id == str(number)), None)
             if run_pr is None:
                 return
-            url = f"https://github.com/{repo}/pull/{number}"
+            url = pr_url(config.forge, repo, number, host=config.forge_host)
             texto = f"⚠️ auto-merge do PR #{number} falhou {tries}x — precisa de merge manual. {url}"
             await store.append_session_event(  # aparece no thread do cockpit, estilo ALERTA
                 config.tenant, run_pr.id, "message", _now(), text=texto, author="alert"

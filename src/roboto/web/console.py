@@ -61,6 +61,7 @@ from roboto.app.task_class import TaskType, classificar_task, is_single_delivera
 from roboto.app.tmux_copilot import session_name
 from roboto.app.tool_usage import ToolUsage, summarize
 from roboto.config import IssueProvidersConfig
+from roboto.issues.forge_urls import pr_url
 from roboto.issues.jira_provider import DEFAULT_STATUS_MAP as JIRA_DEFAULT_STATUS_MAP
 from roboto.issues.monday_provider import DEFAULT_STATUS_MAP as MONDAY_DEFAULT_STATUS_MAP
 from roboto.issues.port import Forge, IssueId, PrId, StatusCanonico
@@ -300,6 +301,7 @@ def console_routes(
     # origens SELECIONÁVEIS (credencial presente): github/native sempre; SaaS só com cred (P)
     issue_providers_configured: Sequence[str] = ("github", "native"),
     forge: str = "github",  # ROBOTO_FORGE: code forge dos PR/CI/git (trilha Q) — github|gitlab
+    forge_host: str = "",  # ROBOTO_FORGE_HOST: host self-hosted/Enterprise (Q2); "" = default forge
     # forges SELECIONÁVEIS (credencial presente): github sempre; gitlab só com token (Q5)
     forges_configured: Sequence[str] = ("github",),
     # config de issue-backends com que o daemon BOOTOU (RF3): base do de→para que o cockpit edita e
@@ -1343,7 +1345,7 @@ def console_routes(
         await store.append_session_event(
             tenant, run.id, "message", when, text=f"Veredito do PR #{number}: {veredito}"
         )
-        url = f"https://github.com/{repo}/pull/{number}"
+        url = pr_url(forge, repo, number, host=forge_host)
         await store.set_execution_pr(run.id, number, url, diff.value, when)
         await store.set_state(run.id, RunState.DONE, when)
         return JSONResponse(
@@ -1896,6 +1898,7 @@ def build_console(
     issue_provider: str = "github",
     issue_providers_configured: Sequence[str] = ("github", "native"),
     forge: str = "github",
+    forge_host: str = "",
     forges_configured: Sequence[str] = ("github",),
     issue_backends: IssueProvidersConfig | None = None,
     model_catalog_get: HttpGetter | None = None,
@@ -1909,6 +1912,7 @@ def build_console(
             issue_provider=issue_provider,
             issue_providers_configured=issue_providers_configured,
             forge=forge,
+            forge_host=forge_host,
             forges_configured=forges_configured,
             issue_backends=issue_backends,
             model_catalog_get=model_catalog_get,

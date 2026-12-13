@@ -112,6 +112,7 @@ def build_app(
         # code forge (trilha Q, #456): forge em execução + os SELECIONÁVEIS (github sempre; gitlab
         # só com credencial — a fiação real do GitlabConfig é a Q5 #460, por ora None → só github).
         forge=config.forge,
+        forge_host=config.forge_host,  # host self-hosted/Enterprise p/ a URL de display (Q6)
         forges_configured=configured_forges(gitlab=_gitlab_cfg_for(config)),
         # config de boot dos SaaS (RF3): base do de→para editável e do pending_restart do mapa.
         issue_backends=config.issue_backends,

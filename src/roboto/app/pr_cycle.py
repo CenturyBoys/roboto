@@ -94,6 +94,7 @@ from roboto.app.verify_gate import (
 from roboto.app.workspace import ensure_run_worktree, remove_run_worktree
 from roboto.engines.auth import bypasses_ccr
 from roboto.engines.port import CodingEngine, EngineEventKind, RunSpec
+from roboto.issues.forge_urls import pr_url
 from roboto.issues.port import Forge, IssueId, PrId, from_github_label
 from roboto.llm.decide import Decider
 from roboto.llm.port import ModelGateway
@@ -372,6 +373,8 @@ async def run_pr_cycle(
     decider: Decider | None = None,  # Jev degrau-2 do tier (#242): promove o que o keyword perdeu
     ci_runner: Runner | None = None,  # executor da porta de CI local (teste); None = subprocess
     make_manager: MakeManager | None = None,  # escada worker→gerente→humano (fatia 1, #322)
+    forge: str = "github",  # URL de display por forge (Q6); default = github (byte-idêntico)
+    forge_host: str = "",  # host self-hosted/Enterprise da URL de display (Q6); "" = default
 ) -> CycleResult:
     branch = f"roboto/run-{run.id}"
     # título/corpo do PR seguem a ISSUE (não "run 1: 107"): título = título da issue; corpo linka
@@ -1096,7 +1099,7 @@ async def run_pr_cycle(
         diff = await github.get_pr_diff(PrId.github(run.repo, number))
         diff_text = diff.value if isinstance(diff, Ok) else ""
         if store is not None and now is not None and number:  # cache p/ o cockpit (Fatia 4)
-            url = f"https://github.com/{run.repo}/pull/{number}"
+            url = pr_url(forge, run.repo, number, host=forge_host)
             await store.set_execution_pr(run.id, number, url, diff_text, now)
         return PullRequest(number=number, author=str(engine.engine), title=title, diff=diff_text)
 
@@ -1328,6 +1331,8 @@ async def process_pr_run_tick(
     make_manager: MakeManager | None = None,  # escada worker→gerente→humano (fatia 1, #322)
     github_token: str = "",  # setado → run em git worktree ISOLADO (anti-contenção); "" = legado
     ensure_token_fresh: Callable[[], Awaitable[None]] | None = None,  # pré-spawn (anti-401-mid-run)
+    forge: str = "github",  # URL de display por forge (Q6); default = github (byte-idêntico)
+    forge_host: str = "",  # host self-hosted/Enterprise da URL de display (Q6); "" = default
 ) -> None:
     """Pega o próximo run da fila e roda o ciclo. Aprovado -> VERIFYING; desistiu -> FAILED.
 
@@ -1508,6 +1513,7 @@ async def process_pr_run_tick(
             engine_model=repo_engine_model,  # modelo do motor POR-REPO (#331 p2)
             decider=decider,
             make_manager=make_manager,
+            forge=forge, forge_host=forge_host,  # URL de display por forge (Q6)
         )
     except Exception as exc:  # noqa: BLE001 — motor travado (watchdog) / git / PR: tira de RUNNING
         # OBSERVABILIDADE: alguns erros (ex.: engine/CLI) têm str() vazio → a msg virava "execução

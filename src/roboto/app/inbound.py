@@ -51,11 +51,13 @@ async def dispatch_inbound(
     now: datetime,
     github: IssueProvider | None = None,
     engine_scope: bool = False,
+    forge: str = "github", forge_host: str = "",  # URL de display por forge (Q6); default = github
 ) -> Result[InboundResult, Error]:
     command = parse_command(msg.text)
     if command is not None:
         return await _run_command(
-            command, msg, repo=repo, store=store, now=now, github=github
+            command, msg, repo=repo, store=store, now=now, github=github,
+            forge=forge, forge_host=forge_host,
         )
 
     if msg.reply_to_message_id:
@@ -164,6 +166,7 @@ async def _run_command(
     store: Store,
     now: datetime,
     github: IssueProvider | None,
+    forge: str = "github", forge_host: str = "",  # URL de display por forge (Q6); default = github
 ) -> Result[InboundResult, Error]:
     kind, arg = command
     if kind == "help":
@@ -182,6 +185,7 @@ async def _run_command(
         title, body = got.value.title, got.value.body
         disc = await discuss_issue(
             msg, repo=repo, number=int(arg), title=title, body=body, store=store, now=now,
+            forge=forge, forge_host=forge_host,
         )
         if isinstance(disc, Err):
             return Err(disc.error)
