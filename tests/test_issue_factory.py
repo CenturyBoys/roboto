@@ -215,10 +215,10 @@ def test_build_pr_provider_gitlab_with_creds_builds_gitlabforge() -> None:
 
 def test_build_pr_provider_gitlab_without_creds_fails_fast_naming_env_vars() -> None:
     client = FakeGithubClient()
-    with pytest.raises(ValueError, match="GITLAB_TOKEN/GITLAB_HOST"):
+    with pytest.raises(ValueError, match="GITLAB_TOKEN"):
         build_pr_provider("gitlab", github_client=client, gitlab=None)  # type: ignore[arg-type]
     # cfg presente mas SEM token = ainda sem credencial → falha-rápido.
-    with pytest.raises(ValueError, match="GITLAB_TOKEN/GITLAB_HOST"):
+    with pytest.raises(ValueError, match="GITLAB_TOKEN"):
         build_pr_provider(
             "gitlab", github_client=client, gitlab=GitlabConfig()  # type: ignore[arg-type]
         )

@@ -20,10 +20,9 @@ byte-idêntico (não passa pelo ``CompositeForge``).
 from __future__ import annotations
 
 from collections.abc import Mapping, Sequence
-from dataclasses import dataclass
 from typing import Any
 
-from roboto.config import IssueProvidersConfig
+from roboto.config import GitlabConfig, IssueProvidersConfig
 from roboto.github.app import GithubAppClient
 from roboto.issues.github_provider import (
     GithubForge,
@@ -62,15 +61,10 @@ _VALIDOS = ("github", "native", "jira", "monday", "trello")
 _FORGES = ("github", "gitlab")
 
 
-@dataclass(frozen=True)
-class GitlabConfig:
-    """Credenciais do code forge GitLab (Trilha Q, SEAM). Placeholder mínimo: a fiação REAL (ler
-    ``GITLAB_TOKEN``/``GITLAB_HOST`` do boot → ``Config``) é a Q5 (#460). Vazio = forge não
-    configurado (não é erro): ``build_pr_provider('gitlab', gitlab=None)`` falha-rápido no boot."""
-
-    token: str = ""  # PAT/project/OAuth token (GITLAB_TOKEN)
-    host: str = "https://gitlab.com"  # base do GitLab self-managed override (GITLAB_HOST)
-    bearer: bool = False  # True = Authorization: Bearer (OAuth); False = PRIVATE-TOKEN (PAT)
+# ``GitlabConfig`` (credenciais do code forge GitLab) vive em ``roboto.config`` — dataclass puro,
+# sem ciclo (config não importa a fábrica). Re-exportado aqui p/ quem importa da fábrica (runtime/
+# app).
+__all__ = ["GitlabConfig"]
 
 
 class CompositeForge:
@@ -334,15 +328,16 @@ def build_pr_provider(
     gitlab: GitlabConfig | None = None,
 ) -> PullRequestProvider:
     """``PullRequestProvider`` (code forge, eixo PR/CI) do forge ``forge`` (Trilha Q). ``github`` =
-    ``GithubPrProvider`` (EXATAMENTE o objeto de hoje); ``gitlab`` = ``GitlabForge`` sobre o cliente
-    httpx real, SE houver credencial em ``gitlab`` — senão ``ValueError`` nomeando as env vars (a
-    fiação real é a Q5 #460). Forge desconhecido → ``ValueError`` listando os válidos."""
+    ``GithubPrProvider`` (EXATAMENTE o objeto de hoje); ``gitlab`` = ``GitlabForge`` sobre o
+    ``GitlabHttpClient`` real (token/host de ``gitlab``), SE houver credencial — senão
+    ``ValueError`` nomeando as env vars. Forge desconhecido → ``ValueError`` listando os válidos."""
     if forge == "github":
         return GithubPrProvider(github_client)
     if forge == "gitlab":
         if gitlab is None or not gitlab.token:
             raise ValueError(
-                "forge 'gitlab' sem credenciais: defina GITLAB_TOKEN/GITLAB_HOST (Q5)"
+                "forge 'gitlab' sem credenciais: defina GITLAB_TOKEN "
+                "(e GITLAB_HOST p/ self-managed)"
             )
         return GitlabForge(
             GitlabHttpClient(gitlab.token, host=gitlab.host, bearer=gitlab.bearer)

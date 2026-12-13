@@ -39,24 +39,23 @@ def _now_utc() -> datetime:
 
 
 def _gitlab_cfg_for(config: Config) -> GitlabConfig | None:
-    """Placeholder do ``GitlabConfig`` (trilha Q): a fiação REAL (ler GITLAB_TOKEN/GITLAB_HOST do
-    ``config``) é a Q5 (#460). Por ora devolve ``None`` ⇒ gitlab não é selecionável no cockpit e o
-    default github segue byte-idêntico. TODO(Q5 #460)."""
-    return None
+    """``GitlabConfig`` do code forge GitLab a partir do ``config`` (trilha Q). Sem token ⇒ ``None``
+    ⇒ gitlab não é selecionável no cockpit e o default github segue byte-idêntico; com token ⇒ o
+    cockpit habilita o card "Code forge" (via ``configured_forges``)."""
+    return config.gitlab if config.gitlab.token else None
 
 
 def _gitlab_webhook_token_for(config: Config) -> str:
-    """Token flat do webhook GitLab (comparado ao ``X-Gitlab-Token``). A fiação REAL
-    (``GITLAB_WEBHOOK_TOKEN`` no boot → ``Config``) é a Q5 (#460); por ora devolve "" ⇒ o
-    ``GitlabWebhookIngestor`` recusa toda entrada (fail-closed). TODO(Q5 #460)."""
-    _ = config
-    return ""
+    """Token flat do webhook GitLab (comparado ao ``X-Gitlab-Token``), vindo de
+    ``GITLAB_WEBHOOK_TOKEN``. Vazio (operador ainda não configurou) ⇒ o ``GitlabWebhookIngestor``
+    recusa toda entrada (fail-closed)."""
+    return config.gitlab.webhook_token
 
 
 def _ingestor_for(config: Config) -> tuple[WebhookIngestor, str]:
     """Seleciona o ``WebhookIngestor`` + o segredo por ``config.forge`` (Trilha Q, Q3). ``github``
     (default) → ``GithubWebhookIngestor`` com o ``webhook_secret`` de hoje (caminho byte-idêntico);
-    ``gitlab`` → ``GitlabWebhookIngestor`` com o token flat (placeholder Q5)."""
+    ``gitlab`` → ``GitlabWebhookIngestor`` com o ``GITLAB_WEBHOOK_TOKEN`` (fail-closed se vazio)."""
     if config.forge == "gitlab":
         return GitlabWebhookIngestor(config.tenant), _gitlab_webhook_token_for(config)
     return (

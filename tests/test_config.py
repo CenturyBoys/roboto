@@ -133,6 +133,54 @@ def test_issue_provider_from_env() -> None:
     assert result.value.issue_provider == "native"
 
 
+def test_gitlab_config_default_vazio() -> None:
+    # sem env GitLab → defaults: token/webhook vazios, host = gitlab.com (forge não configurado).
+    result = load_config(_FULL)
+    assert isinstance(result, Ok)
+    gitlab = result.value.gitlab
+    assert gitlab.token == ""
+    assert gitlab.host == "https://gitlab.com"
+    assert gitlab.webhook_token == ""
+
+
+def test_gitlab_config_from_env() -> None:
+    result = load_config(
+        {
+            **_FULL,
+            "GITLAB_TOKEN": "glpat-xyz",
+            "GITLAB_HOST": "https://gitlab.example.com",
+            "GITLAB_WEBHOOK_TOKEN": "whook-secret",
+        }
+    )
+    assert isinstance(result, Ok)
+    gitlab = result.value.gitlab
+    assert gitlab.token == "glpat-xyz"
+    assert gitlab.host == "https://gitlab.example.com"
+    assert gitlab.webhook_token == "whook-secret"
+
+
+def test_active_forge_token_picks_gitlab_when_forge_gitlab() -> None:
+    from roboto.config import active_forge_token
+
+    result = load_config(
+        {**_FULL, "ROBOTO_FORGE": "gitlab", "GITLAB_TOKEN": "glpat-xyz"}
+    )
+    assert isinstance(result, Ok)
+    # forge=gitlab → usa o GITLAB_TOKEN p/ o clone/push, não o do GitHub.
+    assert active_forge_token(result.value) == "glpat-xyz"
+
+
+def test_active_forge_token_default_github_is_github_token() -> None:
+    from roboto.config import active_forge_token
+
+    env = _pat_env()  # modo PAT: GITHUB_API_TOKEN presente, forge default = github
+    result = load_config(env)
+    assert isinstance(result, Ok)
+    cfg = result.value
+    assert cfg.forge == "github"
+    assert active_forge_token(cfg) == cfg.github.api_token  # inalterado
+
+
 def test_no_github_auth_is_err() -> None:
     env = _pat_env()
     env.pop("GITHUB_API_TOKEN")

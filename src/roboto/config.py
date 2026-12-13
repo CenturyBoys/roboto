@@ -38,6 +38,19 @@ class TelegramConfig:
 
 
 @dataclass(frozen=True)
+class GitlabConfig:
+    """Credenciais do code forge GitLab (Trilha Q). OPCIONAIS: vazio = forge não configurado (não é
+    erro) — o default ``github`` segue byte-idêntico. Segredo só via env → config (como o GitHub),
+    nunca no código. Mora AQUI (dataclass puro) p/ não criar ciclo config↔factory; a fábrica importa
+    daqui. ``bearer=False`` ⇒ header ``PRIVATE-TOKEN`` (PAT); ``True`` ⇒ ``Bearer`` (OAuth)."""
+
+    token: str = ""  # PAT/project/OAuth token (GITLAB_TOKEN)
+    host: str = "https://gitlab.com"  # base do GitLab self-managed override (GITLAB_HOST)
+    webhook_token: str = ""  # segredo do X-Gitlab-Token do webhook (GITLAB_WEBHOOK_TOKEN)
+    bearer: bool = False  # True = Authorization: Bearer (OAuth); False = PRIVATE-TOKEN (PAT)
+
+
+@dataclass(frozen=True)
 class IssueProvidersConfig:
     """Credenciais dos backends de issue SaaS (Trilha P). OPCIONAIS: ausente = provedor não
     configurado (não é erro). Segredo só via env → config (como ``GITHUB_API_TOKEN``), nunca no
@@ -98,6 +111,9 @@ class Config:
     forge_host: str = ""
     # credenciais dos backends SaaS (Jira/Monday/Trello); vazio = provedor não configurado (P)
     issue_backends: IssueProvidersConfig = field(default_factory=IssueProvidersConfig)
+    # credenciais do code forge GitLab (Trilha Q, Q5 #460); vazio = forge não configurado → o
+    # default github segue byte-idêntico. GITLAB_TOKEN/GITLAB_HOST/GITLAB_WEBHOOK_TOKEN.
+    gitlab: GitlabConfig = field(default_factory=GitlabConfig)
     chat_id: str = ""  # chat padrão p/ perguntas do motor (ROBOTO_CHAT_ID)
     base_branch: str = "main"  # branch base dos PRs (ROBOTO_BASE_BRANCH; jo-ken-po usa develop)
     # base POR-REPO (#331). ROBOTO_REPO_BASES="org/be:main,org/fe:develop" (backend≠frontend)
@@ -180,6 +196,9 @@ SETTABLE_KEYS: tuple[str, ...] = (
     "ROBOTO_ISSUE_PROVIDER",  # backend de issue (Trilha P): github|native|jira|monday|trello
     "ROBOTO_FORGE",  # code forge dos PR/CI/git (Trilha Q): github|gitlab — eixo separado da issue
     "ROBOTO_FORGE_HOST",  # host do forge self-hosted/Enterprise (GHE/GitLab self-managed) — Q2
+    "GITLAB_TOKEN",  # PAT/project/OAuth token do code forge GitLab (Trilha Q, Q5) — segredo
+    "GITLAB_HOST",  # base do GitLab self-managed (default https://gitlab.com) — Q5 (não é segredo)
+    "GITLAB_WEBHOOK_TOKEN",  # segredo do X-Gitlab-Token do webhook GitLab (Trilha Q, Q5) — segredo
     "JIRA_BASE_URL",  # site do Jira (ex.: https://x.atlassian.net) — backend SaaS (trilha P)
     "JIRA_EMAIL",  # e-mail da conta Jira (auth Basic) — backend SaaS
     "JIRA_API_TOKEN",  # API token do Jira (id.atlassian.com) — backend SaaS
@@ -241,6 +260,15 @@ def missing_required(env: Mapping[str, str]) -> list[str]:
     if not env.get("GITHUB_API_TOKEN") and not has_app:
         missing.append("GITHUB_API_TOKEN")  # ou o conjunto GITHUB_APP_* completo
     return missing
+
+
+def active_forge_token(config: Config) -> str:
+    """Token do forge ATIVO p/ o transporte git (clone/push): ``gitlab`` ⇒ o GITLAB_TOKEN; qualquer
+    outro (``github``, default) ⇒ o GITHUB_API_TOKEN. Default forge=github ⇒ token do GitHub
+    (byte-idêntico a hoje). Pura e determinística — não logar o retorno (é segredo)."""
+    if config.forge == "gitlab":
+        return config.gitlab.token
+    return config.github.api_token
 
 
 def config_status(env: Mapping[str, str]) -> dict[str, object]:
@@ -396,6 +424,11 @@ def load_config(env: Mapping[str, str]) -> Result[Config, Error]:
                 monday_labels_column=env.get("MONDAY_LABELS_COLUMN", ""),
                 monday_people_column=env.get("MONDAY_PEOPLE_COLUMN", ""),
                 monday_body_column=env.get("MONDAY_BODY_COLUMN", ""),
+            ),
+            gitlab=GitlabConfig(
+                token=env.get("GITLAB_TOKEN", ""),
+                host=env.get("GITLAB_HOST", "https://gitlab.com"),
+                webhook_token=env.get("GITLAB_WEBHOOK_TOKEN", ""),
             ),
             chat_id=env.get("ROBOTO_CHAT_ID", ""),
             base_branch=env.get("ROBOTO_BASE_BRANCH", "main"),

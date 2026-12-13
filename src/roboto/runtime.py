@@ -31,7 +31,13 @@ from roboto.app.loops import (
 )
 from roboto.app.mcp_config import build_mcp_servers
 from roboto.app.session_hub import SessionHub
-from roboto.config import BOOTSTRAP_KEYS, Config, load_config, settable_from_env
+from roboto.config import (
+    BOOTSTRAP_KEYS,
+    Config,
+    active_forge_token,
+    load_config,
+    settable_from_env,
+)
 from roboto.engines.port import CodingEngine
 from roboto.engines.stub import StubEngine
 from roboto.issues.factory import (
@@ -146,10 +152,10 @@ async def _run_daemon(config: Config, store: Store) -> None:
         saas=config.issue_backends,  # credenciais dos backends SaaS (Jira/Monday/Trello)
     )
     # code forge dos PR/CI/git (Trilha Q, #456): default "github" ⇒ byte-idêntico a hoje
-    # (GithubForge/GithubPrProvider). "gitlab" sobe o GitlabForge SE houver credencial — a fiação
-    # real do GitlabConfig (GITLAB_TOKEN/GITLAB_HOST) é a Q5 (#460); por ora passamos `gitlab=None`
-    # (sem credencial ⇒ a fábrica falha-rápido no boot se forge=gitlab, o comportamento aceitável).
-    _gitlab_cfg: GitlabConfig | None = None  # TODO(Q5 #460): montar do config/env
+    # (GithubForge/GithubPrProvider). "gitlab" sobe o GitlabForge SE houver credencial. Credencial
+    # vem do `config.gitlab` (GITLAB_TOKEN/GITLAB_HOST, Q5 #460); sem token ⇒ None ⇒ github-only
+    # inalterado (e a fábrica falha-rápido no boot se forge=gitlab sem credencial).
+    _gitlab_cfg: GitlabConfig | None = config.gitlab if config.gitlab.token else None
     _forge = build_forge(
         config.issue_provider,
         forge=config.forge,
@@ -429,12 +435,14 @@ async def _run_daemon(config: Config, store: Store) -> None:
         # repos-alvo (idempotente) via GITHUB_API_TOKEN, com a identidade do fleet.
         from roboto.app.workspace import ensure_repo_cloned
 
+        # token do forge ATIVO p/ o transporte git (clone/push): GitLab usa o GITLAB_TOKEN, os
+        # demais (github, default) usam o GITHUB_API_TOKEN. Default forge=github ⇒ token do GitHub,
+        # inalterado.
+        _clone_token = active_forge_token(config)
         for repo_alvo in sorted(config.repos):
-            # TODO(Q5 #460): token do forge ativo — o clone do GitLab precisa do token GitLab, não
-            # do GITHUB_API_TOKEN. Por ora passa o do GitHub (default forge=github inalterado).
             cloned = await ensure_repo_cloned(
                 repo_alvo,
-                token=config.github.api_token,
+                token=_clone_token,
                 forge=config.forge,
                 host=config.forge_host,
             )

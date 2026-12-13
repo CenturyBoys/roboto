@@ -35,6 +35,8 @@ SECRET_KEYS: frozenset[str] = frozenset(
         "MONDAY_API_TOKEN",
         "TRELLO_KEY",
         "TRELLO_TOKEN",
+        "GITLAB_TOKEN",  # PAT/project/OAuth do code forge GitLab (Trilha Q) — GITLAB_HOST não é
+        "GITLAB_WEBHOOK_TOKEN",  # segredo do X-Gitlab-Token do webhook GitLab (Trilha Q)
         "PROVIDER_ACCOUNTS",  # JSON com credenciais das contas extra de provedor (multi-provedor)
     }
 )

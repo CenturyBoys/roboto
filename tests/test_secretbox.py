@@ -40,6 +40,20 @@ def test_seal_nao_toca_chaves_nao_segredo() -> None:
     assert "ROBOTO_ENGINE" not in SECRET_KEYS
 
 
+def test_gitlab_token_e_segredo_host_nao() -> None:
+    # Trilha Q: GITLAB_TOKEN e GITLAB_WEBHOOK_TOKEN são segredos (cifrados); GITLAB_HOST não é.
+    assert "GITLAB_TOKEN" in SECRET_KEYS
+    assert "GITLAB_WEBHOOK_TOKEN" in SECRET_KEYS
+    assert "GITLAB_HOST" not in SECRET_KEYS
+    cipher = ConfigCipher(_KEY)
+    sealed = cipher.seal(
+        {"GITLAB_TOKEN": "glpat-x", "GITLAB_WEBHOOK_TOKEN": "wh", "GITLAB_HOST": "https://gl.io"}
+    )
+    assert sealed["GITLAB_TOKEN"].startswith(_PREFIX)
+    assert sealed["GITLAB_WEBHOOK_TOKEN"].startswith(_PREFIX)
+    assert sealed["GITLAB_HOST"] == "https://gl.io"  # host passa em claro
+
+
 def test_unseal_tolera_claro_legado() -> None:
     # valor antigo em claro (sem prefixo) deve passar inalterado — não-quebrante ao ligar a chave
     cipher = ConfigCipher(_KEY)
