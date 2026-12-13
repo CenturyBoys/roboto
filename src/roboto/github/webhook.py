@@ -10,7 +10,9 @@ from __future__ import annotations
 import hashlib
 import hmac
 import json
+from collections.abc import Mapping
 from datetime import datetime
+from typing import Protocol
 
 from roboto.orchestrator.core import ingest
 from roboto.orchestrator.model import Error, GithubEvent, Run
@@ -136,6 +138,82 @@ def normalize_event(
     return Ok[GithubEvent | None](None)
 
 
+class WebhookIngestor(Protocol):
+    """Seam forge-neutro de ingestão (Trilha Q, Q3 #458): o handler ``/webhook`` serve QUALQUER
+    forge sem conhecer a forma dela. Cada forge implementa este par (verificação de autenticidade +
+    normalização para o ``GithubEvent`` INTERNO que o orquestrador consome). O ``tenant`` e os
+    filtros opt-in (``trigger_label``/``bot_login``) vêm do servidor (quem recebeu), nunca do
+    payload (D21) — por isso moram no ingestor concreto, não na assinatura de ``parse``."""
+
+    def verify(self, secret: str, body: bytes, headers: Mapping[str, str]) -> bool:
+        """``True`` se a entrega é autêntica (HMAC no GitHub; token flat no GitLab)."""
+        ...
+
+    def parse(
+        self, headers: Mapping[str, str], payload: dict[str, object]
+    ) -> Result[GithubEvent | None, Error]:
+        """Mapeia a entrega (cabeçalhos + payload já desserializado) para o ``GithubEvent`` interno.
+        Não-acionável / não-do-fleet → ``Ok(None)``; payload malformado → ``Err``."""
+        ...
+
+
+class GithubWebhookIngestor:
+    """``WebhookIngestor`` do GitHub: embrulha EXATAMENTE ``verify_signature`` + ``normalize_event``
+    de hoje (byte-idêntico). O tipo de evento vem do header ``X-GitHub-Event`` e a assinatura do
+    ``X-Hub-Signature-256`` — nada da lógica de mapeamento muda."""
+
+    def __init__(self, tenant: str, *, trigger_label: str = "", bot_login: str = "") -> None:
+        self._tenant = tenant
+        self._trigger_label = trigger_label
+        self._bot_login = bot_login
+
+    def verify(self, secret: str, body: bytes, headers: Mapping[str, str]) -> bool:
+        return verify_signature(secret, body, headers.get("x-hub-signature-256", ""))
+
+    def parse(
+        self, headers: Mapping[str, str], payload: dict[str, object]
+    ) -> Result[GithubEvent | None, Error]:
+        return normalize_event(
+            headers.get("x-github-event", ""),
+            payload,
+            self._tenant,
+            trigger_label=self._trigger_label,
+            bot_login=self._bot_login,
+        )
+
+
+async def handle_webhook_for(
+    ingestor: WebhookIngestor,
+    *,
+    secret: str,
+    headers: Mapping[str, str],
+    body: bytes,
+    store: Store,
+    now: datetime,
+    repos: frozenset[str] = frozenset(),
+) -> Result[Run | None, Error]:
+    """Fluxo forge-neutro: ``ingestor.verify`` → parse JSON → ``ingestor.parse`` → filtro de repo →
+    ``ingest`` idempotente. ``handle_webhook`` (GitHub) é um wrapper fino sobre esta função."""
+    if not ingestor.verify(secret, body, headers):
+        return Err(Error("invalid_signature", "assinatura do webhook inválida"))
+    try:
+        payload = json.loads(body)
+    except json.JSONDecodeError:
+        return Err(Error("invalid", "payload não-JSON"))
+    normalized = ingestor.parse(headers, payload)
+    if isinstance(normalized, Err):
+        return Err(normalized.error)
+    event = normalized.value
+    if event is None:
+        return Ok[Run | None](None)  # ignorado (202)
+    if repos and event.repo not in repos:
+        return Ok[Run | None](None)  # repo fora do escopo desta instância (D17)
+    ingested = await ingest(store, event, now)
+    if isinstance(ingested, Err):
+        return Err(ingested.error)
+    return Ok[Run | None](ingested.value)
+
+
 async def handle_webhook(
     *,
     secret: str,
@@ -149,26 +227,18 @@ async def handle_webhook(
     trigger_label: str = "",
     bot_login: str = "",
 ) -> Result[Run | None, Error]:
-    if not verify_signature(secret, body, signature):
-        return Err(Error("invalid_signature", "assinatura do webhook inválida"))
-    try:
-        payload = json.loads(body)
-    except json.JSONDecodeError:
-        return Err(Error("invalid", "payload não-JSON"))
-    normalized = normalize_event(
-        event_type, payload, tenant, trigger_label=trigger_label, bot_login=bot_login
+    """Wrapper GitHub (byte-idêntico ao de hoje): monta o ``GithubWebhookIngestor`` com os headers
+    equivalentes e delega ao fluxo forge-neutro. Mantido para os chamadores/testes existentes."""
+    ingestor = GithubWebhookIngestor(tenant, trigger_label=trigger_label, bot_login=bot_login)
+    return await handle_webhook_for(
+        ingestor,
+        secret=secret,
+        headers={"x-github-event": event_type, "x-hub-signature-256": signature},
+        body=body,
+        store=store,
+        now=now,
+        repos=repos,
     )
-    if isinstance(normalized, Err):
-        return Err(normalized.error)
-    event = normalized.value
-    if event is None:
-        return Ok[Run | None](None)  # ignorado (202)
-    if repos and event.repo not in repos:
-        return Ok[Run | None](None)  # repo fora do escopo desta instância (D17)
-    ingested = await ingest(store, event, now)
-    if isinstance(ingested, Err):
-        return Err(ingested.error)
-    return Ok[Run | None](ingested.value)
 
 
 def _repo(payload: dict[str, object]) -> str:

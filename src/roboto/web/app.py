@@ -18,8 +18,13 @@ from roboto.app.live_accounts import LiveAccounts
 from roboto.app.live_models import LiveModels
 from roboto.app.session_hub import SessionHub
 from roboto.config import Config
-from roboto.github.webhook import handle_webhook
+from roboto.github.webhook import (
+    GithubWebhookIngestor,
+    WebhookIngestor,
+    handle_webhook_for,
+)
 from roboto.issues.factory import GitlabConfig, configured_forges, configured_issue_providers
+from roboto.issues.gitlab_webhook import GitlabWebhookIngestor
 from roboto.issues.port import Forge
 from roboto.llm.decide import Decider
 from roboto.llm.port import ModelGateway
@@ -40,6 +45,28 @@ def _gitlab_cfg_for(config: Config) -> GitlabConfig | None:
     return None
 
 
+def _gitlab_webhook_token_for(config: Config) -> str:
+    """Token flat do webhook GitLab (comparado ao ``X-Gitlab-Token``). A fiação REAL
+    (``GITLAB_WEBHOOK_TOKEN`` no boot → ``Config``) é a Q5 (#460); por ora devolve "" ⇒ o
+    ``GitlabWebhookIngestor`` recusa toda entrada (fail-closed). TODO(Q5 #460)."""
+    _ = config
+    return ""
+
+
+def _ingestor_for(config: Config) -> tuple[WebhookIngestor, str]:
+    """Seleciona o ``WebhookIngestor`` + o segredo por ``config.forge`` (Trilha Q, Q3). ``github``
+    (default) → ``GithubWebhookIngestor`` com o ``webhook_secret`` de hoje (caminho byte-idêntico);
+    ``gitlab`` → ``GitlabWebhookIngestor`` com o token flat (placeholder Q5)."""
+    if config.forge == "gitlab":
+        return GitlabWebhookIngestor(config.tenant), _gitlab_webhook_token_for(config)
+    return (
+        GithubWebhookIngestor(
+            config.tenant, trigger_label=config.trigger_label, bot_login=config.bot_login
+        ),
+        config.github.webhook_secret,
+    )
+
+
 def build_app(
     store: Store,
     *,
@@ -53,19 +80,18 @@ def build_app(
     live_models: LiveModels | None = None,
     live_accounts: LiveAccounts | None = None,
 ) -> Starlette:
+    ingestor, webhook_secret = _ingestor_for(config)
+
     async def webhook(request: Request) -> JSONResponse:
         body = await request.body()
-        result = await handle_webhook(
-            secret=config.github.webhook_secret,
-            tenant=config.tenant,
-            event_type=request.headers.get("x-github-event", ""),
-            signature=request.headers.get("x-hub-signature-256", ""),
+        result = await handle_webhook_for(
+            ingestor,
+            secret=webhook_secret,
+            headers=request.headers,
             body=body,
             store=store,
             now=now(),
             repos=config.repos,
-            trigger_label=config.trigger_label,
-            bot_login=config.bot_login,
         )
         if isinstance(result, Err):
             status = 401 if result.error.kind == "invalid_signature" else 400
