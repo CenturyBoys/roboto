@@ -22,12 +22,19 @@
 > **P4 #450** `JiraIssueProvider`, **P5 #451** `MondayIssueProvider`, **P6 #452** `TrelloIssueProvider`
 > — a partir dos docs oficiais + cliente estrutural mockado + 1 issue de teste cada ✓.
 > **UI do cockpit** ✓ — card "Origem das issues" no Monitor (`IssueProviderControl`): github/native
-> selecionáveis, Jira/Monday/Trello visíveis como "em breve"; endpoint `/issue-provider` GET/PUT
-> espelha o switcher de motor (persiste no `app_config`, vale no restart). Parecer de UX via sub-agente.
-> **Follow-ups restantes:** clientes httpx reais dos 3 SaaS (factory + endpoint rejeitam com erro
-> claro até lá; ao chegar o cliente, adicionar o slug a `_ISSUE_PROVIDER_ACTIVE` + `enabled` no front);
-> rodar o vitest novo quando o toolchain subir p/ Node 24; se o provider nativo rodar dentro de um
-> `run`, o commit do espelho pode virar efeito de outbox.
+> sempre selecionáveis, Jira/Monday/Trello habilitados **quando têm credencial** (senão "falta
+> credencial"); endpoint `/issue-provider` GET/PUT espelha o switcher de motor (persiste no
+> `app_config`, vale no restart) e expõe `configured`. Parecer de UX via sub-agente.
+> **Clientes httpx reais + ativação SaaS (FEITO ✓):** `JiraHttpClient`/`MondayHttpClient`/
+> `TrelloHttpClient` reais; a factory monta o provedor SaaS das credenciais (`IssueProvidersConfig`:
+> `JIRA_*`/`MONDAY_API_TOKEN`/`TRELLO_*`), com **falha-rápido** nomeando as env vars quando falta
+> credencial; `configured_issue_providers()` diz quais origens são **selecionáveis agora** (github/
+> native sempre + cada SaaS com credencial). Cockpit: o endpoint `/issue-provider` devolve
+> `configured`; o card habilita/desabilita por credencial (selo "falta credencial" + dica), e a
+> troca de um SaaS sem credencial é recusada com `400`. Guia de teste humano em
+> **`docs/issue-providers.md`** (env vars por provedor + como testar ao vivo + o que é `workspace`).
+> **Follow-ups restantes:** de-para de status por projeto/board validado no setup (R2); se o provider
+> nativo rodar dentro de um `run`, o commit do espelho pode virar efeito de outbox.
 >
 > **Princípio-âncora:** *determinismo primeiro* — o mapeamento entre o modelo de cada provedor e o
 > nosso **modelo canônico** é feito por **código**, nunca por decisão de LLM. A issue continua sendo

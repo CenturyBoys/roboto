@@ -2,8 +2,9 @@
 
 Resolve, a partir do nome do backend (``config.issue_provider``), QUAL ``IssueProvider`` e qual
 ``Forge`` o daemon usa — sem o ``runtime`` conhecer os adapters concretos. O default é ``github``
-(comportamento de hoje, byte-a-byte). SaaS (Jira/Monday/Trello) têm adapter, mas falta o cliente
-httpx real (P4–P6): a fábrica FALHA RÁPIDO no boot (``ValueError``), nunca cai calada no GitHub.
+(comportamento de hoje, byte-a-byte). SaaS (Jira/Monday/Trello) montam o cliente httpx real a partir
+das credenciais em ``IssueProvidersConfig``; se o provedor escolhido NÃO tem credencial, a fábrica
+FALHA RÁPIDO no boot (``ValueError`` nomeando as env vars), nunca cai calada no GitHub.
 
 Ortogonalidade issue⊥PR (§8.7): o ``NativeIssueProvider`` implementa SÓ ``IssueProvider`` — PRs/CI
 pertencem ao code forge (GitHub). Por isso, no modo ``native``, o ``Forge`` é o ``CompositeForge``:
@@ -14,12 +15,15 @@ from __future__ import annotations
 
 from collections.abc import Sequence
 
+from roboto.config import IssueProvidersConfig
 from roboto.github.app import GithubAppClient
 from roboto.issues.github_provider import (
     GithubForge,
     GithubIssueProvider,
     GithubPrProvider,
 )
+from roboto.issues.jira_provider import JiraHttpClient, JiraIssueProvider
+from roboto.issues.monday_provider import MondayHttpClient, MondayIssueProvider
 from roboto.issues.native_mirror import IssueMirror
 from roboto.issues.native_provider import NativeIssueProvider
 from roboto.issues.native_store import NativeIssueStore
@@ -36,12 +40,13 @@ from roboto.issues.port import (
     ReviewComment,
     StatusCanonico,
 )
+from roboto.issues.trello_provider import TrelloHttpClient, TrelloIssueProvider
 from roboto.orchestrator.model import Error
 from roboto.result import Result
 
-# backends SaaS cujo adapter existe mas falta o cliente httpx real (P4–P6).
-_SAAS_PENDENTES: frozenset[str] = frozenset({"jira", "monday", "trello"})
-_VALIDOS = ("github", "native")
+# backends SaaS: adapter + cliente httpx real prontos; exigem credenciais (IssueProvidersConfig).
+_SAAS: frozenset[str] = frozenset({"jira", "monday", "trello"})
+_VALIDOS = ("github", "native", "jira", "monday", "trello")
 
 
 class CompositeForge:
@@ -188,16 +193,51 @@ class CompositeForge:
 
 
 def _reject(name: str) -> None:
-    """Falha-rápido p/ backend inválido ou SaaS ainda sem cliente real. Levanta ``ValueError`` —
-    é erro de CONFIGURAÇÃO no boot (não um ``Result`` de fluxo), então barrar o start é o certo."""
-    if name in _SAAS_PENDENTES:
-        raise ValueError(
-            f"backend de issue {name!r}: adapter existe mas falta o cliente httpx real "
-            "(P4–P6, follow-up). Use 'github' ou 'native'."
-        )
+    """Falha-rápido p/ backend desconhecido. Levanta ``ValueError`` — é erro de CONFIGURAÇÃO no boot
+    (não um ``Result`` de fluxo), então barrar o start é o certo."""
     raise ValueError(
         f"ROBOTO_ISSUE_PROVIDER inválido: {name!r}. Válidos: {', '.join(_VALIDOS)}."
     )
+
+
+def _build_saas_provider(name: str, saas: IssueProvidersConfig | None) -> IssueProvider:
+    """Monta o ``IssueProvider`` SaaS ``name`` a partir das credenciais de ``saas``. Credencial
+    ausente → ``ValueError`` nomeando as env vars (falha-rápido no boot). Compartilhado por
+    ``build_issue_provider`` e ``build_forge`` para não duplicar a checagem de credenciais."""
+    creds = saas or IssueProvidersConfig()
+    if name == "jira":
+        if not (creds.jira_base_url and creds.jira_email and creds.jira_api_token):
+            raise ValueError(
+                "origem 'jira' sem credenciais: defina JIRA_BASE_URL, JIRA_EMAIL, JIRA_API_TOKEN"
+            )
+        return JiraIssueProvider(
+            JiraHttpClient(creds.jira_base_url, creds.jira_email, creds.jira_api_token)
+        )
+    if name == "monday":
+        if not creds.monday_api_token:
+            raise ValueError("origem 'monday' sem credenciais: defina MONDAY_API_TOKEN")
+        return MondayIssueProvider(MondayHttpClient(creds.monday_api_token))
+    if name == "trello":
+        if not (creds.trello_key and creds.trello_token):
+            raise ValueError("origem 'trello' sem credenciais: defina TRELLO_KEY, TRELLO_TOKEN")
+        return TrelloIssueProvider(TrelloHttpClient(creds.trello_key, creds.trello_token))
+    _reject(name)
+    raise AssertionError  # inatingível: _reject sempre levanta
+
+
+def configured_issue_providers(saas: IssueProvidersConfig | None) -> list[str]:
+    """Backends SELECIONÁVEIS AGORA (credencial presente). ``github``/``native`` sempre; cada SaaS
+    só entra se tiver as credenciais completas. É o que o cockpit usa p/ habilitar/desabilitar as
+    opções (ordem: github, native, depois os SaaS configurados)."""
+    creds = saas or IssueProvidersConfig()
+    out = ["github", "native"]
+    if creds.jira_base_url and creds.jira_email and creds.jira_api_token:
+        out.append("jira")
+    if creds.monday_api_token:
+        out.append("monday")
+    if creds.trello_key and creds.trello_token:
+        out.append("trello")
+    return out
 
 
 def build_issue_provider(
@@ -207,13 +247,17 @@ def build_issue_provider(
     native_store: NativeIssueStore,
     tenant: str,
     mirror: IssueMirror | None = None,
+    saas: IssueProvidersConfig | None = None,
 ) -> IssueProvider:
     """``IssueProvider`` do backend ``name``. ``github`` = adapter de hoje; ``native`` = pg +
-    espelho. SaaS/desconhecido → ``ValueError`` (falha-rápido no boot)."""
+    espelho; SaaS = cliente httpx real a partir de ``saas`` (credenciais). Desconhecido ou SaaS sem
+    credencial → ``ValueError`` (falha-rápido no boot)."""
     if name == "github":
         return GithubIssueProvider(github_client)
     if name == "native":
         return NativeIssueProvider(native_store, tenant=tenant, mirror=mirror)
+    if name in _SAAS:
+        return _build_saas_provider(name, saas)
     _reject(name)
     raise AssertionError  # inatingível: _reject sempre levanta
 
@@ -225,16 +269,21 @@ def build_forge(
     native_store: NativeIssueStore,
     tenant: str,
     mirror: IssueMirror | None = None,
+    saas: IssueProvidersConfig | None = None,
 ) -> Forge:
     """``Forge`` (issue + PR na mesma superfície) do backend ``name``. ``github`` = ``GithubForge``
-    (EXATAMENTE o objeto de hoje); ``native`` = ``CompositeForge`` (issues nativas + PRs no GitHub,
-    §8.7). SaaS/desconhecido → ``ValueError``."""
+    (EXATAMENTE o objeto de hoje); ``native``/SaaS = ``CompositeForge`` (issues no provedor + PRs
+    SEMPRE no GitHub, §8.7). Desconhecido ou SaaS sem credencial → ``ValueError``."""
     if name == "github":
         return GithubForge(github_client)
     if name == "native":
         return CompositeForge(
             NativeIssueProvider(native_store, tenant=tenant, mirror=mirror),
             GithubPrProvider(github_client),
+        )
+    if name in _SAAS:
+        return CompositeForge(
+            _build_saas_provider(name, saas), GithubPrProvider(github_client)
         )
     _reject(name)
     raise AssertionError  # inatingível: _reject sempre levanta

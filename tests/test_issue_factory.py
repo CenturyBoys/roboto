@@ -12,12 +12,21 @@ from __future__ import annotations
 
 import pytest
 
+from roboto.config import IssueProvidersConfig
 from roboto.github.app import IssueRef as GithubIssueRef
-from roboto.issues.factory import CompositeForge, build_forge, build_issue_provider
+from roboto.issues.factory import (
+    CompositeForge,
+    build_forge,
+    build_issue_provider,
+    configured_issue_providers,
+)
 from roboto.issues.github_provider import GithubForge, GithubIssueProvider, GithubPrProvider
+from roboto.issues.jira_provider import JiraIssueProvider
+from roboto.issues.monday_provider import MondayIssueProvider
 from roboto.issues.native_provider import NativeIssueProvider
 from roboto.issues.native_store import InMemoryNativeIssueStore
 from roboto.issues.port import PrId, Provider, PrRef
+from roboto.issues.trello_provider import TrelloIssueProvider
 from roboto.result import Ok, Result
 
 TENANT = "acme"
@@ -93,14 +102,76 @@ def test_composite_wraps_given_providers_directly() -> None:
     assert forge._issues is issues and forge._prs is prs
 
 
-@pytest.mark.parametrize("name", ["jira", "monday", "trello"])
-def test_saas_fails_fast(name: str) -> None:
+# credenciais SaaS completas (plausíveis, sem segredo real) p/ exercitar o caminho configurado.
+_SAAS_FULL = IssueProvidersConfig(
+    jira_base_url="https://x.atlassian.net",
+    jira_email="e@x.com",
+    jira_api_token="t",
+    monday_api_token="t",
+    trello_key="k",
+    trello_token="t",
+)
+
+
+def test_jira_builds_provider_with_creds() -> None:
     client = FakeGithubClient()
     store = InMemoryNativeIssueStore()
-    with pytest.raises(ValueError, match="httpx"):
-        build_issue_provider(name, **_kwargs(client, store))  # type: ignore[arg-type]
-    with pytest.raises(ValueError, match="httpx"):
-        build_forge(name, **_kwargs(client, store))  # type: ignore[arg-type]
+    saas = IssueProvidersConfig(jira_base_url="x", jira_email="e", jira_api_token="t")
+    provider = build_issue_provider(
+        "jira", **_kwargs(client, store), saas=saas  # type: ignore[arg-type]
+    )
+    assert isinstance(provider, JiraIssueProvider)
+    # no forge, issue = Jira, PR = GitHub (CompositeForge, §8.7).
+    forge = build_forge("jira", **_kwargs(client, store), saas=saas)  # type: ignore[arg-type]
+    assert isinstance(forge, CompositeForge)
+    assert forge.provider == Provider.JIRA
+
+
+def test_monday_and_trello_build_with_creds() -> None:
+    client = FakeGithubClient()
+    store = InMemoryNativeIssueStore()
+    monday = build_issue_provider(
+        "monday", **_kwargs(client, store), saas=_SAAS_FULL  # type: ignore[arg-type]
+    )
+    trello = build_issue_provider(
+        "trello", **_kwargs(client, store), saas=_SAAS_FULL  # type: ignore[arg-type]
+    )
+    assert isinstance(monday, MondayIssueProvider)
+    assert isinstance(trello, TrelloIssueProvider)
+
+
+def test_saas_without_creds_fails_fast_naming_env_vars() -> None:
+    client = FakeGithubClient()
+    store = InMemoryNativeIssueStore()
+    # jira sem credencial → ValueError nomeando as 3 env vars (idem forge).
+    with pytest.raises(ValueError, match="JIRA_BASE_URL, JIRA_EMAIL, JIRA_API_TOKEN"):
+        build_issue_provider("jira", **_kwargs(client, store))  # type: ignore[arg-type]
+    with pytest.raises(ValueError, match="JIRA_BASE_URL, JIRA_EMAIL, JIRA_API_TOKEN"):
+        build_forge("jira", **_kwargs(client, store))  # type: ignore[arg-type]
+    with pytest.raises(ValueError, match="MONDAY_API_TOKEN"):
+        build_issue_provider("monday", **_kwargs(client, store))  # type: ignore[arg-type]
+    with pytest.raises(ValueError, match="TRELLO_KEY, TRELLO_TOKEN"):
+        build_issue_provider("trello", **_kwargs(client, store))  # type: ignore[arg-type]
+
+
+def test_configured_issue_providers_lists_github_native_plus_configured_saas() -> None:
+    # vazio = só github/native (default — comportamento de hoje).
+    assert configured_issue_providers(None) == ["github", "native"]
+    assert configured_issue_providers(IssueProvidersConfig()) == ["github", "native"]
+    # só monday configurado → ordem github, native, depois o SaaS com credencial.
+    assert configured_issue_providers(IssueProvidersConfig(monday_api_token="t")) == [
+        "github",
+        "native",
+        "monday",
+    ]
+    # todos configurados → os 5.
+    assert configured_issue_providers(_SAAS_FULL) == [
+        "github",
+        "native",
+        "jira",
+        "monday",
+        "trello",
+    ]
 
 
 def test_unknown_fails_fast() -> None:

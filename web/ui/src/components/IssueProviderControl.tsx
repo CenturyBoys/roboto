@@ -4,20 +4,19 @@ import { Card, CardTitle } from './ui/card'
 import { useToast } from './ui/toast'
 
 // Origem das issues (trilha P): onde as issues do fleet vivem — GitHub (padrão) × Nativa (Postgres +
-// espelho versionado), com os SaaS (Jira/Monday/Trello) no roadmap. Troca ao vivo PERSISTE no
-// app_config e vale no PRÓXIMO restart (o daemon escolhe a origem no boot) — não troca a origem em
-// execução. Os PRs continuam SEMPRE no GitHub: origem da issue e Pull Request são coisas separadas.
-const ISSUE_PROVIDERS: Record<
-  string,
-  { icon: string; label: string; hint: string; enabled: boolean }
-> = {
-  github: { icon: '🐙', label: 'GitHub', hint: 'Issues no GitHub (padrão).', enabled: true },
-  native: { icon: '🗂️', label: 'Nativa', hint: 'Postgres + espelho em .roboto/issues.', enabled: true },
-  jira: { icon: '🟦', label: 'Jira', hint: '', enabled: false },
-  monday: { icon: '🟥', label: 'Monday', hint: '', enabled: false },
-  trello: { icon: '🟩', label: 'Trello', hint: '', enabled: false },
+// espelho versionado) × SaaS (Jira/Monday/Trello). Troca ao vivo PERSISTE no app_config e vale no
+// PRÓXIMO restart (o daemon escolhe a origem no boot) — não troca a origem em execução. Os PRs
+// continuam SEMPRE no GitHub: origem da issue e Pull Request são coisas separadas.
+// `enabled` NÃO é estático: um backend é SELECIONÁVEL sse está em `state.configured` (github/native
+// sempre; cada SaaS só quando as credenciais estão configuradas). Este mapa é só ícone/label/hint.
+const ISSUE_PROVIDERS: Record<string, { icon: string; label: string; hint: string }> = {
+  github: { icon: '🐙', label: 'GitHub', hint: 'Issues no GitHub (padrão).' },
+  native: { icon: '🗂️', label: 'Nativa', hint: 'Postgres + espelho em .roboto/issues.' },
+  jira: { icon: '🟦', label: 'Jira', hint: 'Issues no Jira.' },
+  monday: { icon: '🟥', label: 'Monday', hint: 'Items no Monday.' },
+  trello: { icon: '🟩', label: 'Trello', hint: 'Cards no Trello.' },
 }
-// ordem fixa: ativos primeiro, depois o roadmap.
+// ordem fixa: sempre-ativos primeiro, depois o roadmap SaaS.
 const ISSUE_PROVIDER_ORDER = ['github', 'native', 'jira', 'monday', 'trello']
 
 function label(slug: string): string {
@@ -37,7 +36,7 @@ export function IssueProviderControl() {
 
   async function pick(next: string) {
     if (!state || busy) return
-    if (!ISSUE_PROVIDERS[next]?.enabled) return // SaaS: botão disabled, não troca
+    if (!state.configured.includes(next)) return // sem credencial: botão disabled, não troca
     if (next === state.saved) return
     const prev = state
     // otimista: marca o novo como salvo; o restart decide o que de fato roda (running não muda).
@@ -67,26 +66,30 @@ export function IssueProviderControl() {
         Onde as issues do fleet vivem. A mudança <b>vale no próximo restart</b> (o daemon escolhe a
         origem no boot). No <b>GitHub</b> (padrão), tudo fica no repositório do GitHub. Na origem{' '}
         <b>Nativa</b>, as issues ficam no nosso Postgres e são espelhadas como markdown versionado em{' '}
-        <code>.roboto/issues/</code> — roda <b>sem conta externa</b> (demo / on-prem). Em qualquer
-        modo, os <b>PRs continuam no GitHub</b> — origem da issue e Pull Request são coisas separadas.
+        <code>.roboto/issues/</code> — roda <b>sem conta externa</b> (demo / on-prem). Os SaaS{' '}
+        (<b>Jira</b>/<b>Monday</b>/<b>Trello</b>) só ficam selecionáveis depois que você configura as
+        credenciais e reinicia. Em qualquer modo, os <b>PRs continuam no GitHub</b> — origem da issue
+        e Pull Request são coisas separadas.
       </p>
       <div className="grid grid-cols-2 gap-2 sm:grid-cols-3">
         {ISSUE_PROVIDER_ORDER.map((slug) => {
           const p = ISSUE_PROVIDERS[slug]
           const on = state?.saved === slug
-          if (!p.enabled) {
-            // SaaS: nunca clicável, nunca aria-pressed; badge "em breve" visível e legível.
+          // SELECIONÁVEL sse está em `configured` (github/native sempre; SaaS só com credencial).
+          const enabled = state?.configured.includes(slug) ?? false
+          if (!enabled) {
+            // sem credencial: nunca clicável, nunca aria-pressed; badge "falta credencial" legível.
             return (
               <button
                 key={slug}
                 type="button"
                 disabled
-                title="Em breve — adaptador pronto, falta o cliente de API."
-                aria-label={`${p.label} — em breve, ainda não disponível.`}
+                title="Configure as credenciais desta origem e reinicie para habilitar."
+                aria-label={`${p.label} — falta credencial, configure para habilitar.`}
                 className="flex cursor-not-allowed flex-col items-center gap-1 rounded-lg border border-border p-3 text-center opacity-50"
               >
                 <span className="rounded bg-background px-1 text-[9px] uppercase tracking-wide text-muted">
-                  em breve
+                  falta credencial
                 </span>
                 <span className="text-2xl leading-none">{p.icon}</span>
                 <span className="text-sm font-medium text-foreground">{p.label}</span>

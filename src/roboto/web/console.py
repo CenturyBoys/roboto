@@ -13,7 +13,7 @@ import hashlib
 import json
 import os
 import time
-from collections.abc import AsyncIterator, Awaitable, Callable
+from collections.abc import AsyncIterator, Awaitable, Callable, Sequence
 from datetime import UTC, datetime
 from pathlib import Path
 
@@ -293,6 +293,8 @@ def console_routes(
     live_accounts: LiveAccounts | None = None,  # contas de provedor (multi-provedor, trilha O)
     engine: str = "",  # ROBOTO_ENGINE: ""=sem motor → runs ficam na fila (aviso no cockpit, #277)
     issue_provider: str = "github",  # ROBOTO_ISSUE_PROVIDER: origem das issues (trilha P)
+    # origens SELECIONÁVEIS (credencial presente): github/native sempre; SaaS só com cred (P)
+    issue_providers_configured: Sequence[str] = ("github", "native"),
     # getter HTTP do catálogo de modelos (injetável p/ teste); None = httpx real (lazy no boot).
     model_catalog_get: HttpGetter | None = None,
 ) -> list[BaseRoute]:
@@ -390,9 +392,9 @@ def console_routes(
     # (`config.issue_provider`, passado aqui como `issue_provider`) — cada backend é instanciado com
     # wiring próprio. Trocar pela UI PERSISTE no app_config e vale no PRÓXIMO restart (como o motor
     # e o JEV) — NÃO troca a origem em execução. `issue_provider` = em execução; app_config = salvo.
-    # Só github/native são selecionáveis; os SaaS têm adaptador pronto mas falta o cliente de API,
-    # por isso a UI os mostra desabilitados ("em breve") e o backend os recusa com 400.
-    _ISSUE_PROVIDER_ACTIVE = ("github", "native")  # selecionáveis (adaptador + cliente prontos)
+    # SELECIONÁVEIS = `issue_providers_configured` (github/native sempre; cada SaaS só com cred
+    # presente). Um SaaS sem credencial aparece no roadmap mas é recusado com 400 (dica de cred).
+    _ISSUE_PROVIDER_ACTIVE = tuple(issue_providers_configured)  # selecionáveis AGORA (com cred)
     _ISSUE_PROVIDER_OPTIONS = ("github", "native", "jira", "monday", "trello")  # roadmap completo
 
     def _issue_provider_state() -> dict[str, object]:
@@ -400,7 +402,8 @@ def console_routes(
         return {
             "running": issue_provider,  # origem instanciada no boot (imutável até restart)
             "saved": saved,  # valor persistido = o que sobe no próximo boot
-            "options": list(_ISSUE_PROVIDER_OPTIONS),
+            "options": list(_ISSUE_PROVIDER_OPTIONS),  # roadmap completo (p/ renderizar todas)
+            "configured": list(_ISSUE_PROVIDER_ACTIVE),  # as que o cockpit pode SELECIONAR agora
             "pending_restart": saved != issue_provider,  # UI mostra "· exige restart" quando difere
         }
 
@@ -409,20 +412,28 @@ def console_routes(
             return JSONResponse({"error": "unauthorized"}, status_code=401)
         return JSONResponse(_issue_provider_state())
 
+    # dica de credencial por SaaS: o que o operador precisa setar p/ habilitar a origem.
+    _SAAS_CRED_HINT = {
+        "jira": "defina JIRA_BASE_URL, JIRA_EMAIL, JIRA_API_TOKEN e reinicie",
+        "monday": "defina MONDAY_API_TOKEN e reinicie",
+        "trello": "defina TRELLO_KEY, TRELLO_TOKEN e reinicie",
+    }
+
     async def issue_provider_set(request: Request) -> JSONResponse:
         # persiste no app_config; vale no RESTART (a origem em execução já está instanciada).
-        # Validação dura: só github/native. SaaS têm adaptador mas falta o cliente → 400 claro.
+        # Validação dura: só origens COM credencial são aceitas. SaaS conhecido sem credencial → 400
+        # com a dica das env vars; slug totalmente desconhecido → 400 genérico.
         if _unauthorized(request):
             return JSONResponse({"error": "unauthorized"}, status_code=401)
         payload = await request.json()
         value = str(payload.get("value", "")).strip() if isinstance(payload, dict) else ""
-        if value in ("jira", "monday", "trello"):
-            return JSONResponse(
-                {"error": f"origem {value!r} ainda não disponível "
-                          "(adaptador pronto, falta o cliente de API)"},
-                status_code=400,
-            )
         if value not in _ISSUE_PROVIDER_ACTIVE:
+            if value in _SAAS_CRED_HINT:
+                return JSONResponse(
+                    {"error": f"origem {value!r} sem credenciais configuradas — "
+                              f"{_SAAS_CRED_HINT[value]}"},
+                    status_code=400,
+                )
             return JSONResponse(
                 {"error": f"origem inválida: {value!r} (use {list(_ISSUE_PROVIDER_ACTIVE)})"},
                 status_code=400,
@@ -1682,6 +1693,7 @@ def build_console(
     live_accounts: LiveAccounts | None = None,
     engine: str = "",
     issue_provider: str = "github",
+    issue_providers_configured: Sequence[str] = ("github", "native"),
     model_catalog_get: HttpGetter | None = None,
 ) -> Starlette:
     return Starlette(
@@ -1690,6 +1702,8 @@ def build_console(
             issues=issues, default_repo=default_repo, gateway=gateway, decider=decider,
             start_session=start_session, budget_usd=budget_usd, wip_limit=wip_limit,
             live_models=live_models, live_accounts=live_accounts, engine=engine,
-            issue_provider=issue_provider, model_catalog_get=model_catalog_get,
+            issue_provider=issue_provider,
+            issue_providers_configured=issue_providers_configured,
+            model_catalog_get=model_catalog_get,
         )
     )

@@ -121,7 +121,11 @@ async def test_issue_provider_switch_persiste_e_sinaliza_restart(
     monkeypatch.setenv("ROBOTO_ISSUE_PROVIDER", "github")
     store = InMemoryStore()
     hdr = {"authorization": f"Bearer {_TOKEN}"}
-    app = build_console(store, tenant="acme", token=_TOKEN, issue_provider="github")
+    # jira CONFIGURADO (credencial presente) → selecionável; monday/trello NÃO → recusados c/ dica.
+    app = build_console(
+        store, tenant="acme", token=_TOKEN, issue_provider="github",
+        issue_providers_configured=("github", "native", "jira"),
+    )
     async with httpx.AsyncClient(
         transport=httpx.ASGITransport(app=app), base_url="http://console"
     ) as c:
@@ -130,6 +134,8 @@ async def test_issue_provider_switch_persiste_e_sinaliza_restart(
         assert got["running"] == "github" and got["saved"] == "github"
         assert got["pending_restart"] is False
         assert got["options"] == ["github", "native", "jira", "monday", "trello"]
+        # `configured` traz só as selecionáveis AGORA (jira entrou por ter credencial)
+        assert got["configured"] == ["github", "native", "jira"]
         # trocar p/ native: PERSISTE e sinaliza restart; origem EM EXECUÇÃO não muda (vale no boot)
         sw = await c.put("/issue-provider", json={"value": "native"}, headers=hdr)
         assert sw.status_code == 200
@@ -140,9 +146,14 @@ async def test_issue_provider_switch_persiste_e_sinaliza_restart(
         # github também é aceito e persiste
         back = await c.put("/issue-provider", json={"value": "github"}, headers=hdr)
         assert back.status_code == 200 and back.json()["saved"] == "github"
-        # SaaS (jira) → 400 explicativo; origem desconhecida → 400; sem token → 401
-        rej = await c.put("/issue-provider", json={"value": "jira"}, headers=hdr)
-        assert rej.status_code == 400 and "jira" in rej.json()["error"]
+        # jira CONFIGURADO → 200 (persiste)
+        ok_jira = await c.put("/issue-provider", json={"value": "jira"}, headers=hdr)
+        assert ok_jira.status_code == 200 and ok_jira.json()["saved"] == "jira"
+        # monday NÃO configurado → 400 com dica de credencial (nomeia a env var)
+        rej = await c.put("/issue-provider", json={"value": "monday"}, headers=hdr)
+        assert rej.status_code == 400
+        assert "monday" in rej.json()["error"] and "MONDAY_API_TOKEN" in rej.json()["error"]
+        # origem totalmente desconhecida → 400 genérico; sem token → 401
         assert (
             await c.put("/issue-provider", json={"value": "xpto"}, headers=hdr)
         ).status_code == 400

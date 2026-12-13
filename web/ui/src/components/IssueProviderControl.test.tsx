@@ -2,7 +2,7 @@ import { afterEach, beforeEach, expect, test, vi } from 'vitest'
 import { fireEvent, render, screen, waitFor } from '@testing-library/react'
 import { IssueProviderControl } from './IssueProviderControl'
 
-function stub(running = 'github') {
+function stub(running = 'github', configured = ['github', 'native']) {
   const put = vi.fn()
   vi.stubGlobal(
     'fetch',
@@ -14,6 +14,7 @@ function stub(running = 'github') {
           running,
           saved: running,
           options: ['github', 'native', 'jira', 'monday', 'trello'],
+          configured,
           pending_restart: false,
         }
       } else if (url.endsWith('/issue-provider') && method === 'PUT') {
@@ -23,6 +24,7 @@ function stub(running = 'github') {
           running,
           saved: value,
           options: ['github', 'native', 'jira', 'monday', 'trello'],
+          configured,
           pending_restart: value !== running,
         }
       }
@@ -54,8 +56,8 @@ test('mostra as 5 origens e troca a selecionável', async () => {
   await waitFor(() => expect(put).toHaveBeenCalledWith({ value: 'native' }))
 })
 
-test('SaaS ficam desabilitados e não disparam troca', async () => {
-  const put = stub('github')
+test('SaaS NÃO configurado fica desabilitado e não dispara troca', async () => {
+  const put = stub('github') // configured = github/native → jira sem credencial
   render(<IssueProviderControl />)
   const jira = await screen.findByRole('button', { name: /Jira/ })
   expect(jira).toBeDisabled()
@@ -63,4 +65,14 @@ test('SaaS ficam desabilitados e não disparam troca', async () => {
   fireEvent.click(jira)
   // click num disabled não chama a API
   expect(put).not.toHaveBeenCalled()
+})
+
+test('SaaS configurado fica habilitado e troca', async () => {
+  // jira em `configured` (credencial presente) → selecionável.
+  const put = stub('github', ['github', 'native', 'jira'])
+  render(<IssueProviderControl />)
+  const jira = await screen.findByRole('button', { name: /Jira/ })
+  expect(jira).toBeEnabled()
+  fireEvent.click(jira)
+  await waitFor(() => expect(put).toHaveBeenCalledWith({ value: 'jira' }))
 })

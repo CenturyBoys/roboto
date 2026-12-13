@@ -123,7 +123,8 @@ async def _run_daemon(config: Config, store: Store) -> None:
     # Seletor de backend de issue (Trilha P, #448): default "github" ⇒ EXATAMENTE os objetos de
     # hoje (GithubIssueProvider/GithubForge). "native" ⇒ issue nativa (pg + espelho git) e, pelo
     # CompositeForge, PRs AINDA no GitHub (issue⊥PR, §8.7). O `_pr_provider` (code forge) é sempre
-    # GitHub (mais abaixo, no bloco do motor). SaaS → falha-rápido no boot (falta cliente httpx).
+    # GitHub (mais abaixo, no bloco do motor). SaaS (jira/monday/trello) montam o cliente httpx
+    # das credenciais em `config.issue_backends`; sem cred → falha-rápido no boot (ValueError).
     _native_store = store.native_issue_store()
     # espelho git do backend nativo (só usado no modo "native"): grava .roboto/issues/NNNN.md sob
     # /work/<repo> e commita (push off por default, D7). O cwd do git é o checkout do repo-alvo.
@@ -136,6 +137,7 @@ async def _run_daemon(config: Config, store: Store) -> None:
         native_store=_native_store,
         tenant=config.tenant,
         mirror=_issue_mirror,
+        saas=config.issue_backends,  # credenciais dos backends SaaS (Jira/Monday/Trello)
     )
     _forge = build_forge(
         config.issue_provider,
@@ -143,6 +145,7 @@ async def _run_daemon(config: Config, store: Store) -> None:
         native_store=_native_store,
         tenant=config.tenant,
         mirror=_issue_mirror,
+        saas=config.issue_backends,
     )
     hub = SessionHub()  # sessões vivas do co-piloto (Fatia 5); o driver interativo as registra
 
