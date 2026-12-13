@@ -161,6 +161,62 @@ async def test_issue_provider_switch_persiste_e_sinaliza_restart(
         assert (await c.get("/issue-provider")).status_code == 401
 
 
+async def test_forge_switch_persiste_e_sinaliza_restart(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    # espelha EXATAMENTE o teste de /issue-provider, mas para o eixo do code forge (trilha Q, #456).
+    monkeypatch.setenv("ROBOTO_FORGE", "github")
+    store = InMemoryStore()
+    hdr = {"authorization": f"Bearer {_TOKEN}"}
+    # gitlab CONFIGURADO (credencial presente) → selecionável; o default github segue byte-idêntico.
+    app = build_console(
+        store, tenant="acme", token=_TOKEN, forge="github",
+        forges_configured=("github", "gitlab"),
+    )
+    async with httpx.AsyncClient(
+        transport=httpx.ASGITransport(app=app), base_url="http://console"
+    ) as c:
+        got = (await c.get("/forge", headers=hdr)).json()
+        assert got["running"] == "github" and got["saved"] == "github"
+        assert got["pending_restart"] is False
+        assert got["options"] == ["github", "gitlab"]
+        assert got["configured"] == ["github", "gitlab"]
+        # trocar p/ gitlab: PERSISTE e sinaliza restart; forge EM EXECUÇÃO não muda (vale no boot).
+        sw = await c.put("/forge", json={"value": "gitlab"}, headers=hdr)
+        assert sw.status_code == 200
+        body = sw.json()
+        assert body["running"] == "github" and body["saved"] == "gitlab"
+        assert body["pending_restart"] is True
+        assert (await store.get_app_config())["ROBOTO_FORGE"] == "gitlab"
+        # github também é aceito e persiste.
+        back = await c.put("/forge", json={"value": "github"}, headers=hdr)
+        assert back.status_code == 200 and back.json()["saved"] == "github"
+        # sem token → 401 em GET e PUT.
+        assert (await c.put("/forge", json={"value": "gitlab"})).status_code == 401
+        assert (await c.get("/forge")).status_code == 401
+
+
+async def test_forge_rejects_unconfigured_gitlab_with_cred_hint(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setenv("ROBOTO_FORGE", "github")
+    store = InMemoryStore()
+    hdr = {"authorization": f"Bearer {_TOKEN}"}
+    # só github configurado (default, byte-idêntico) → gitlab NÃO selecionável.
+    app = build_console(store, tenant="acme", token=_TOKEN, forge="github")
+    async with httpx.AsyncClient(
+        transport=httpx.ASGITransport(app=app), base_url="http://console"
+    ) as c:
+        got = (await c.get("/forge", headers=hdr)).json()
+        assert got["configured"] == ["github"]
+        # gitlab sem credencial → 400 com a dica das env vars (nomeia GITLAB_TOKEN/HOST).
+        rej = await c.put("/forge", json={"value": "gitlab"}, headers=hdr)
+        assert rej.status_code == 400
+        assert "gitlab" in rej.json()["error"] and "GITLAB_TOKEN" in rej.json()["error"]
+        # forge totalmente desconhecido → 400 genérico.
+        assert (await c.put("/forge", json={"value": "xpto"}, headers=hdr)).status_code == 400
+
+
 async def test_issue_status_map_edita_persiste_e_sinaliza_restart(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:

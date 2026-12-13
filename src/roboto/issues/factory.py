@@ -7,13 +7,20 @@ das credenciais em ``IssueProvidersConfig``; se o provedor escolhido NÃO tem cr
 FALHA RÁPIDO no boot (``ValueError`` nomeando as env vars), nunca cai calada no GitHub.
 
 Ortogonalidade issue⊥PR (§8.7): o ``NativeIssueProvider`` implementa SÓ ``IssueProvider`` — PRs/CI
-pertencem ao code forge (GitHub). Por isso, no modo ``native``, o ``Forge`` é o ``CompositeForge``:
-issues vão pro provedor nativo, mas os PRs continuam no ``GithubPrProvider``.
+pertencem ao code forge. Fora do caminho github×github, o ``Forge`` é o ``CompositeForge``: issues
+vão pro provedor de ``issue_name``, PRs vão pro provedor de ``forge``.
+
+Trilha Q (forge-agnóstico, #456): o code forge (PR/CI/git) também é SELECIONÁVEL (``ROBOTO_FORGE``),
+num eixo SEPARADO da origem da issue. ``build_pr_provider(forge, …)`` resolve o
+``PullRequestProvider`` (``github`` = o objeto de hoje; ``gitlab`` = ``GitlabForge`` sobre o cliente
+httpx real, se houver credencial). INVARIANTE: issue=github E forge=github → ``GithubForge``
+byte-idêntico (não passa pelo ``CompositeForge``).
 """
 
 from __future__ import annotations
 
 from collections.abc import Mapping, Sequence
+from dataclasses import dataclass
 from typing import Any
 
 from roboto.config import IssueProvidersConfig
@@ -23,6 +30,7 @@ from roboto.issues.github_provider import (
     GithubIssueProvider,
     GithubPrProvider,
 )
+from roboto.issues.gitlab_forge import GitlabForge, GitlabHttpClient
 from roboto.issues.jira_provider import JiraHttpClient, JiraIssueProvider
 from roboto.issues.monday_provider import MondayHttpClient, MondayIssueProvider
 from roboto.issues.native_mirror import IssueMirror
@@ -48,6 +56,21 @@ from roboto.result import Result
 # backends SaaS: adapter + cliente httpx real prontos; exigem credenciais (IssueProvidersConfig).
 _SAAS: frozenset[str] = frozenset({"jira", "monday", "trello"})
 _VALIDOS = ("github", "native", "jira", "monday", "trello")
+
+# code forges (eixo PR/CI, Trilha Q): github (default, byte-idêntico) | gitlab. Eixo SEPARADO da
+# origem da issue (issue⊥PR, §8.7).
+_FORGES = ("github", "gitlab")
+
+
+@dataclass(frozen=True)
+class GitlabConfig:
+    """Credenciais do code forge GitLab (Trilha Q, SEAM). Placeholder mínimo: a fiação REAL (ler
+    ``GITLAB_TOKEN``/``GITLAB_HOST`` do boot → ``Config``) é a Q5 (#460). Vazio = forge não
+    configurado (não é erro): ``build_pr_provider('gitlab', gitlab=None)`` falha-rápido no boot."""
+
+    token: str = ""  # PAT/project/OAuth token (GITLAB_TOKEN)
+    host: str = "https://gitlab.com"  # base do GitLab self-managed override (GITLAB_HOST)
+    bearer: bool = False  # True = Authorization: Bearer (OAuth); False = PRIVATE-TOKEN (PAT)
 
 
 class CompositeForge:
@@ -304,28 +327,71 @@ def build_issue_provider(
     raise AssertionError  # inatingível: _reject sempre levanta
 
 
-def build_forge(
-    name: str,
+def build_pr_provider(
+    forge: str,
     *,
+    github_client: GithubAppClient,
+    gitlab: GitlabConfig | None = None,
+) -> PullRequestProvider:
+    """``PullRequestProvider`` (code forge, eixo PR/CI) do forge ``forge`` (Trilha Q). ``github`` =
+    ``GithubPrProvider`` (EXATAMENTE o objeto de hoje); ``gitlab`` = ``GitlabForge`` sobre o cliente
+    httpx real, SE houver credencial em ``gitlab`` — senão ``ValueError`` nomeando as env vars (a
+    fiação real é a Q5 #460). Forge desconhecido → ``ValueError`` listando os válidos."""
+    if forge == "github":
+        return GithubPrProvider(github_client)
+    if forge == "gitlab":
+        if gitlab is None or not gitlab.token:
+            raise ValueError(
+                "forge 'gitlab' sem credenciais: defina GITLAB_TOKEN/GITLAB_HOST (Q5)"
+            )
+        return GitlabForge(
+            GitlabHttpClient(gitlab.token, host=gitlab.host, bearer=gitlab.bearer)
+        )
+    raise ValueError(f"ROBOTO_FORGE inválido: {forge!r}. Válidos: {', '.join(_FORGES)}.")
+
+
+def configured_forges(
+    github_client: GithubAppClient | None = None, gitlab: GitlabConfig | None = None
+) -> list[str]:
+    """Forges SELECIONÁVEIS AGORA (credencial presente). ``github`` SEMPRE (temos sempre um client
+    GitHub p/ issues/forge — o arg ``github_client`` documenta isso; é inerte pois github nunca
+    depende de credencial extra aqui); ``gitlab`` só quando há token. Espelha
+    ``configured_issue_providers`` — é o que o cockpit usa p/ habilitar/desabilitar o card
+    "Code forge"."""
+    _ = github_client  # sempre presente; mantido por simetria com a assinatura documentada (Q)
+    out = ["github"]
+    if gitlab is not None and gitlab.token:
+        out.append("gitlab")
+    return out
+
+
+def build_forge(
+    issue_name: str,
+    *,
+    forge: str = "github",
     github_client: GithubAppClient,
     native_store: NativeIssueStore,
     tenant: str,
     mirror: IssueMirror | None = None,
     saas: IssueProvidersConfig | None = None,
+    gitlab: GitlabConfig | None = None,
 ) -> Forge:
-    """``Forge`` (issue + PR na mesma superfície) do backend ``name``. ``github`` = ``GithubForge``
-    (EXATAMENTE o objeto de hoje); ``native``/SaaS = ``CompositeForge`` (issues no provedor + PRs
-    SEMPRE no GitHub, §8.7). Desconhecido ou SaaS sem credencial → ``ValueError``."""
-    if name == "github":
+    """``Forge`` (issue + PR na mesma superfície) dos DOIS eixos: ``issue_name`` (origem da issue,
+    Trilha P) e ``forge`` (code forge dos PR/CI, Trilha Q). INVARIANTE: ``issue_name == 'github'`` E
+    ``forge == 'github'`` → ``GithubForge`` (EXATAMENTE o objeto de hoje, byte-idêntico — não passa
+    pelo ``CompositeForge``). Caso contrário → ``CompositeForge`` (issues no provedor de
+    ``issue_name`` + PRs no ``build_pr_provider(forge, …)``). Desconhecido/sem cred →
+    ``ValueError``."""
+    if issue_name == "github" and forge == "github":
         return GithubForge(github_client)
-    if name == "native":
-        return CompositeForge(
-            NativeIssueProvider(native_store, tenant=tenant, mirror=mirror),
-            GithubPrProvider(github_client),
-        )
-    if name in _SAAS:
-        return CompositeForge(
-            _build_saas_provider(name, saas), GithubPrProvider(github_client)
-        )
-    _reject(name)
-    raise AssertionError  # inatingível: _reject sempre levanta
+    return CompositeForge(
+        build_issue_provider(
+            issue_name,
+            github_client=github_client,
+            native_store=native_store,
+            tenant=tenant,
+            mirror=mirror,
+            saas=saas,
+        ),
+        build_pr_provider(forge, github_client=github_client, gitlab=gitlab),
+    )

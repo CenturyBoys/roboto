@@ -16,11 +16,15 @@ from roboto.config import IssueProvidersConfig
 from roboto.github.app import IssueRef as GithubIssueRef
 from roboto.issues.factory import (
     CompositeForge,
+    GitlabConfig,
     build_forge,
     build_issue_provider,
+    build_pr_provider,
+    configured_forges,
     configured_issue_providers,
 )
 from roboto.issues.github_provider import GithubForge, GithubIssueProvider, GithubPrProvider
+from roboto.issues.gitlab_forge import GitlabForge
 from roboto.issues.jira_provider import DEFAULT_STATUS_MAP as JIRA_DEFAULT_STATUS_MAP
 from roboto.issues.jira_provider import JiraIssueProvider
 from roboto.issues.monday_provider import DEFAULT_STATUS_MAP as MONDAY_DEFAULT_STATUS_MAP
@@ -174,6 +178,78 @@ def test_configured_issue_providers_lists_github_native_plus_configured_saas() -
         "monday",
         "trello",
     ]
+
+
+# --- Trilha Q (#456): eixo do code forge (PR/CI) selecionável por ROBOTO_FORGE -------------------
+
+_GITLAB_CFG = GitlabConfig(token="glpat-xxx", host="https://gitlab.example.com")
+
+
+def test_build_forge_github_github_is_byte_identical_githubforge() -> None:
+    # INVARIANTE: issue=github E forge=github → GithubForge (EXATAMENTE o objeto de hoje), nunca
+    # CompositeForge. É o caminho que a suíte inteira exercita por default.
+    client = FakeGithubClient()
+    store = InMemoryNativeIssueStore()
+    forge = build_forge("github", forge="github", **_kwargs(client, store))  # type: ignore[arg-type]
+    assert isinstance(forge, GithubForge)
+    assert not isinstance(forge, CompositeForge)
+    # o default de `forge` é "github" → omiti-lo dá o MESMO objeto byte-idêntico.
+    assert isinstance(build_forge("github", **_kwargs(client, store)), GithubForge)  # type: ignore[arg-type]
+
+
+def test_build_pr_provider_github_is_todays_object() -> None:
+    client = FakeGithubClient()
+    prs = build_pr_provider("github", github_client=client)  # type: ignore[arg-type]
+    assert isinstance(prs, GithubPrProvider)
+    assert prs.provider == Provider.GITHUB
+
+
+def test_build_pr_provider_gitlab_with_creds_builds_gitlabforge() -> None:
+    client = FakeGithubClient()
+    prs = build_pr_provider(
+        "gitlab", github_client=client, gitlab=_GITLAB_CFG  # type: ignore[arg-type]
+    )
+    assert isinstance(prs, GitlabForge)
+    assert prs.provider == "gitlab"
+
+
+def test_build_pr_provider_gitlab_without_creds_fails_fast_naming_env_vars() -> None:
+    client = FakeGithubClient()
+    with pytest.raises(ValueError, match="GITLAB_TOKEN/GITLAB_HOST"):
+        build_pr_provider("gitlab", github_client=client, gitlab=None)  # type: ignore[arg-type]
+    # cfg presente mas SEM token = ainda sem credencial → falha-rápido.
+    with pytest.raises(ValueError, match="GITLAB_TOKEN/GITLAB_HOST"):
+        build_pr_provider(
+            "gitlab", github_client=client, gitlab=GitlabConfig()  # type: ignore[arg-type]
+        )
+
+
+def test_build_pr_provider_unknown_forge_fails_fast_listing_valids() -> None:
+    client = FakeGithubClient()
+    with pytest.raises(ValueError, match="github, gitlab"):
+        build_pr_provider("bitbucket", github_client=client)  # type: ignore[arg-type]
+
+
+async def test_build_forge_gitlab_routes_pr_to_gitlab_issue_to_github() -> None:
+    # issue=github + forge=gitlab → CompositeForge: issue no GithubIssueProvider, PR no GitlabForge.
+    client = FakeGithubClient()
+    store = InMemoryNativeIssueStore()
+    forge = build_forge(
+        "github", forge="gitlab", gitlab=_GITLAB_CFG, **_kwargs(client, store)  # type: ignore[arg-type]
+    )
+    assert isinstance(forge, CompositeForge)
+    assert isinstance(forge._prs, GitlabForge)  # o lado PR é GitLab
+    assert isinstance(forge._issues, GithubIssueProvider)  # o lado issue segue GitHub
+
+
+def test_configured_forges_lists_github_plus_gitlab_when_creds_present() -> None:
+    client = FakeGithubClient()
+    # sem credencial GitLab → só github (default, byte-idêntico).
+    assert configured_forges(client) == ["github"]  # type: ignore[arg-type]
+    assert configured_forges(client, None) == ["github"]  # type: ignore[arg-type]
+    assert configured_forges(client, GitlabConfig()) == ["github"]  # type: ignore[arg-type]
+    # token presente → gitlab entra.
+    assert configured_forges(client, _GITLAB_CFG) == ["github", "gitlab"]  # type: ignore[arg-type]
 
 
 # --- RF3: de→para de status + colunas Monday configuráveis por env --------------------------------

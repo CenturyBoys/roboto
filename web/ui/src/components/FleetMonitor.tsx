@@ -3,6 +3,7 @@ import { getOverview } from '@/lib/api'
 import type { Overview } from '@/types'
 import { AutonomyControl } from './AutonomyControl'
 import { IssueProviderControl } from './IssueProviderControl'
+import { ForgeControl } from './ForgeControl'
 import { IssueStatusMapEditor } from './IssueStatusMapEditor'
 import { MinorsToggle } from './MinorsToggle'
 import { AutoMergeToggle } from './AutoMergeToggle'
@@ -39,6 +40,7 @@ export function FleetMonitor() {
     <div className="space-y-4" data-testid="fleet-monitor">
       <AutonomyControl />
       <IssueProviderControl />
+      <ForgeControl />
       <IssueStatusMapEditor />
       <MinorsToggle />
       <AutoMergeToggle />

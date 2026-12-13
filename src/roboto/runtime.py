@@ -34,7 +34,12 @@ from roboto.app.session_hub import SessionHub
 from roboto.config import BOOTSTRAP_KEYS, Config, load_config, settable_from_env
 from roboto.engines.port import CodingEngine
 from roboto.engines.stub import StubEngine
-from roboto.issues.factory import build_forge, build_issue_provider
+from roboto.issues.factory import (
+    GitlabConfig,
+    build_forge,
+    build_issue_provider,
+    build_pr_provider,
+)
 from roboto.issues.native_mirror import (
     FsIssueMirror,
     GitIssueMirror,
@@ -140,13 +145,20 @@ async def _run_daemon(config: Config, store: Store) -> None:
         mirror=_issue_mirror,
         saas=config.issue_backends,  # credenciais dos backends SaaS (Jira/Monday/Trello)
     )
+    # code forge dos PR/CI/git (Trilha Q, #456): default "github" ⇒ byte-idêntico a hoje
+    # (GithubForge/GithubPrProvider). "gitlab" sobe o GitlabForge SE houver credencial — a fiação
+    # real do GitlabConfig (GITLAB_TOKEN/GITLAB_HOST) é a Q5 (#460); por ora passamos `gitlab=None`
+    # (sem credencial ⇒ a fábrica falha-rápido no boot se forge=gitlab, o comportamento aceitável).
+    _gitlab_cfg: GitlabConfig | None = None  # TODO(Q5 #460): montar do config/env
     _forge = build_forge(
         config.issue_provider,
+        forge=config.forge,
         github_client=adapters.github,
         native_store=_native_store,
         tenant=config.tenant,
         mirror=_issue_mirror,
         saas=config.issue_backends,
+        gitlab=_gitlab_cfg,
     )
     hub = SessionHub()  # sessões vivas do co-piloto (Fatia 5); o driver interativo as registra
 
@@ -673,13 +685,15 @@ async def _run_daemon(config: Config, store: Store) -> None:
         # projeção do estado da issue -> label `estado:*` no GitHub (#161). Estado canônico = run
         # mais recente da issue; GitHub é adapter. `_label_seen` deduplica por processo.
         from roboto.app.issue_state import project_issue_labels_tick
-        from roboto.issues.github_provider import GithubPrProvider
 
-        # portas da Trilha P: issue (status/grafo/second brain) e PR/CI (code forge, §8.7). Os ticks
-        # falam com as PORTAS, não com o client GitHub direto; o adapter traduz p/ o GitHub. O
+        # portas Trilha P/Q: issue (status/grafo/second brain) e PR/CI (code forge, §8.7). Os ticks
+        # falam com as PORTAS, não com o client direto; o adapter traduz p/ GitHub/GitLab. O
         # `_issue_provider` e o `_forge` já foram criados no topo (o `_poll`/console os usam); aqui
-        # só o `_pr_provider` (code forge puro) que vive no bloco do motor.
-        _pr_provider = GithubPrProvider(adapters.github)
+        # só o `_pr_provider` (code forge puro) que vive no bloco do motor. Trilha Q (#456): o forge
+        # é selecionável (`config.forge`) — default github = EXATAMENTE o GithubPrProvider de hoje.
+        _pr_provider = build_pr_provider(
+            config.forge, github_client=adapters.github, gitlab=_gitlab_cfg
+        )
         _label_seen: dict[tuple[str, str], str] = {}
 
         async def _run_labels() -> None:

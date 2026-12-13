@@ -19,7 +19,7 @@ from roboto.app.live_models import LiveModels
 from roboto.app.session_hub import SessionHub
 from roboto.config import Config
 from roboto.github.webhook import handle_webhook
-from roboto.issues.factory import configured_issue_providers
+from roboto.issues.factory import GitlabConfig, configured_forges, configured_issue_providers
 from roboto.issues.port import Forge
 from roboto.llm.decide import Decider
 from roboto.llm.port import ModelGateway
@@ -31,6 +31,13 @@ from roboto.web.console import console_routes
 
 def _now_utc() -> datetime:
     return datetime.now(UTC)
+
+
+def _gitlab_cfg_for(config: Config) -> GitlabConfig | None:
+    """Placeholder do ``GitlabConfig`` (trilha Q): a fiação REAL (ler GITLAB_TOKEN/GITLAB_HOST do
+    ``config``) é a Q5 (#460). Por ora devolve ``None`` ⇒ gitlab não é selecionável no cockpit e o
+    default github segue byte-idêntico. TODO(Q5 #460)."""
+    return None
 
 
 def build_app(
@@ -77,6 +84,10 @@ def build_app(
         engine=config.engine, issue_provider=config.issue_provider,
         # origens SELECIONÁVEIS no cockpit: github/native + cada SaaS com credencial presente (P).
         issue_providers_configured=configured_issue_providers(config.issue_backends),
+        # code forge (trilha Q, #456): forge em execução + os SELECIONÁVEIS (github sempre; gitlab
+        # só com credencial — a fiação real do GitlabConfig é a Q5 #460, por ora None → só github).
+        forge=config.forge,
+        forges_configured=configured_forges(gitlab=_gitlab_cfg_for(config)),
         # config de boot dos SaaS (RF3): base do de→para editável e do pending_restart do mapa.
         issue_backends=config.issue_backends,
     )
