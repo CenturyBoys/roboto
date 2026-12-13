@@ -38,24 +38,26 @@ function stub(running = 'github') {
 beforeEach(() => localStorage.setItem('rtok', 't'))
 afterEach(() => vi.unstubAllGlobals())
 
+// NB: 'GitHub'/'Nativa' também aparecem em <b> no parágrafo explicativo — por isso consultamos por
+// ROLE de botão (nome acessível), não por texto cru, que casaria em 2 elementos.
 test('mostra as 5 origens e troca a selecionável', async () => {
   const put = stub('github')
   render(<IssueProviderControl />)
-  // as 5 origens aparecem (ativas + roadmap)
-  expect(await screen.findByText('GitHub')).toBeInTheDocument()
-  expect(screen.getByText('Nativa')).toBeInTheDocument()
-  expect(screen.getByText('Jira')).toBeInTheDocument()
-  expect(screen.getByText('Monday')).toBeInTheDocument()
-  expect(screen.getByText('Trello')).toBeInTheDocument()
+  // as 5 origens aparecem como botões (ativas + roadmap)
+  expect(await screen.findByRole('button', { name: /GitHub/ })).toBeInTheDocument()
+  expect(screen.getByRole('button', { name: /Nativa/ })).toBeInTheDocument()
+  expect(screen.getByRole('button', { name: /Jira/ })).toBeInTheDocument()
+  expect(screen.getByRole('button', { name: /Monday/ })).toBeInTheDocument()
+  expect(screen.getByRole('button', { name: /Trello/ })).toBeInTheDocument()
   // clica em "Nativa" → PUT /issue-provider com o valor
-  fireEvent.click(screen.getByText('Nativa'))
+  fireEvent.click(screen.getByRole('button', { name: /Nativa/ }))
   await waitFor(() => expect(put).toHaveBeenCalledWith({ value: 'native' }))
 })
 
 test('SaaS ficam desabilitados e não disparam troca', async () => {
   const put = stub('github')
   render(<IssueProviderControl />)
-  const jira = (await screen.findByText('Jira')).closest('button')!
+  const jira = await screen.findByRole('button', { name: /Jira/ })
   expect(jira).toBeDisabled()
   expect(jira).not.toHaveAttribute('aria-pressed')
   fireEvent.click(jira)

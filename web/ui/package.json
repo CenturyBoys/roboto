@@ -4,6 +4,9 @@
   "version": "0.0.1",
   "type": "module",
   "description": "Cockpit web do fleet roboto (trilha O) — React + TS + Tailwind + shadcn",
+  "engines": {
+    "node": ">=24"
+  },
   "scripts": {
     "dev": "vite",
     "build": "tsc --noEmit && vite build",
