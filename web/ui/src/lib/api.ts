@@ -299,6 +299,30 @@ export const setIssueProvider = (value: string) =>
     headers: { 'content-type': 'application/json' },
     body: JSON.stringify({ value }),
   })
+// De→para de status por SaaS (RF3): o nome nativo do board de cada SaaS → nosso slug canônico. O
+// `map` é o SALVO (o que o próximo boot usa); `default` é o de→para embutido do adapter (native→
+// slug); `columns` (só Monday) são os ids das 4 colunas; `pending_restart` = o salvo difere do que
+// o daemon bootou. Editar PERSISTE no app_config e vale no PRÓXIMO restart (como a origem/motor).
+export type IssueStatusMapProvider = {
+  map: Record<string, string>
+  default: Record<string, string>
+  pending_restart: boolean
+  columns?: Record<string, string> // só Monday: {status, labels, people, body}
+}
+export type IssueStatusMapState = {
+  providers: Record<string, IssueStatusMapProvider>
+}
+export const getIssueStatusMap = () => api<IssueStatusMapState>('/issue-status-map')
+export const setIssueStatusMap = (
+  provider: string,
+  body: { map: Record<string, string>; columns?: Record<string, string> },
+) =>
+  api<IssueStatusMapState>('/issue-status-map', {
+    method: 'PUT',
+    headers: { 'content-type': 'application/json' },
+    body: JSON.stringify({ provider, ...body }),
+  })
+
 export const getSetupStatus = () => api<SetupStatus>('/setup/status')
 export const saveSetup = (values: Record<string, string>) =>
   api<SetupStatus & { saved: string[] }>('/setup', {

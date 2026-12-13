@@ -77,6 +77,8 @@ def build_app(
         engine=config.engine, issue_provider=config.issue_provider,
         # origens SELECIONÁVEIS no cockpit: github/native + cada SaaS com credencial presente (P).
         issue_providers_configured=configured_issue_providers(config.issue_backends),
+        # config de boot dos SaaS (RF3): base do de→para editável e do pending_restart do mapa.
+        issue_backends=config.issue_backends,
     )
     routes.append(Route("/webhook", webhook, methods=["POST"]))
     return Starlette(routes=routes)
