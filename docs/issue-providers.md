@@ -117,3 +117,34 @@ casar tanto a coluna certa quanto os rótulos dela. Também **vale no próximo r
   JIRA_EMAIL, JIRA_API_TOKEN e reinicie"*).
 - Se o daemon subir com `ROBOTO_ISSUE_PROVIDER=<saas>` **sem** as credenciais, ele **falha-rápido no
   boot** (`ValueError` nomeando as env vars) em vez de cair calado no GitHub.
+
+## 5. Segredos no banco (cifra opcional)
+
+Por padrão, os tokens persistidos no `app_config` (GitHub, Telegram, OpenRouter, Jira/Monday/Trello,
+Tavily, STT, `PROVIDER_ACCOUNTS`) ficam **em claro** no banco — o comportamento de sempre. Para
+**cifrá-los em repouso** (RNF3), defina a chave-mestra `ROBOTO_SECRET_KEY` no ambiente:
+
+- **Sem** `ROBOTO_SECRET_KEY` → nada muda (valores em claro, byte-idêntico a hoje). A cifra é
+  **opt-in**.
+- **Com** `ROBOTO_SECRET_KEY` → ao gravar, os **valores-segredo** são cifrados (prefixo `enc:v1:`);
+  ao ler, são decifrados de volta para quem consome. Status maps, ids de coluna e flags **não** são
+  segredo e seguem em claro.
+
+### Gerar a chave
+
+```bash
+python -c "from cryptography.fernet import Fernet; print(Fernet.generate_key().decode())"
+```
+
+Guarde o valor como `ROBOTO_SECRET_KEY` **apenas no ambiente** (ansible-vault em prod, `.env`/compose
+em dev). A chave-mestra **nunca** entra no `app_config` nem no git — ela protege o banco, então não
+pode viver dentro dele.
+
+### Ligar é não-quebrante
+
+Ligar a chave num banco existente é seguro: os **valores antigos em claro continuam legíveis** (a
+leitura tolera o legado sem prefixo) e as **novas gravações passam a ser cifradas**. Não há migração
+obrigatória. (Re-cifrar os valores legados é opcional e fica para uma rotina futura de rotação.)
+
+> **Atenção:** quem tem a chave decifra tudo; quem **perde** a chave **não recupera** os valores já
+> cifrados. Trate `ROBOTO_SECRET_KEY` como um segredo crítico, com backup fora do banco.

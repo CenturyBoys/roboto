@@ -46,6 +46,7 @@ from roboto.llm.decide import Decider
 from roboto.orchestrator.core import publish_outbox, sweep
 from roboto.orchestrator.model import GithubEvent, Run, RunState
 from roboto.orchestrator.pg_store import PostgresStore
+from roboto.orchestrator.secretbox import ConfigCipher
 from roboto.orchestrator.store import Store
 from roboto.result import Err, Ok
 from roboto.web.app import build_app
@@ -903,7 +904,11 @@ async def main() -> int:
         print("config inválida: defina DATABASE_URL (bootstrap)")
         return 1
 
-    store = await PostgresStore.connect(database_url)
+    # cifra opt-in dos segredos no app_config (RNF3): ROBOTO_SECRET_KEY é a chave-MESTRA, lida só do
+    # ambiente — NUNCA em SETTABLE_KEYS, nunca persistida no banco que ela protege. Ausente/vazia →
+    # cipher None → app_config em claro (byte-idêntico a hoje). O store cifra/decifra no chokepoint.
+    cipher = ConfigCipher.from_env(env)
+    store = await PostgresStore.connect(database_url, cipher=cipher)
     try:
         # migrations pendentes no boot (#276): o initdb só roda no 1º boot do volume; migration nova
         # num banco existente não se aplica sozinha. Idempotente (IF NOT EXISTS).

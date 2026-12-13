@@ -28,6 +28,7 @@ from roboto.orchestrator.model import (
     Session,
     SessionEvent,
 )
+from roboto.orchestrator.secretbox import ConfigCipher
 
 # estados em que uma issue está "sendo trabalhada" — base do concurrency-lock por entidade (#165).
 _ACTIVE_STATES = frozenset({RunState.RUNNING, RunState.WAITING, RunState.VERIFYING})
@@ -260,7 +261,10 @@ class Store(Protocol):
 class InMemoryStore:
     """Store em memória para testes tier-1 e o MVP local."""
 
-    def __init__(self) -> None:
+    def __init__(self, *, cipher: ConfigCipher | None = None) -> None:
+        # cipher opt-in (RNF3): None = app_config em claro (comportamento de hoje); não-None = cifra
+        # os valores-segredo ao gravar e decifra ao ler. O resto do store é idêntico.
+        self._cipher = cipher
         self._runs: dict[int, Run] = {}
         self._run_by_key: dict[tuple[str, str], int] = {}
         self._effects: dict[int, OutboxItem] = {}
@@ -730,10 +734,15 @@ class InMemoryStore:
         )
 
     async def get_app_config(self) -> dict[str, str]:
-        return dict(self._app_config)
+        # chokepoint da cifra (RNF3): com cipher, decifra os valores-segredo (claro p/ o chamador);
+        # valores legados em claro passam inalterados. Sem cipher, devolve como está.
+        raw = dict(self._app_config)
+        return self._cipher.unseal(raw) if self._cipher is not None else raw
 
     async def set_app_config(self, values: dict[str, str], now: datetime) -> None:
-        self._app_config.update(values)
+        # chokepoint da cifra (RNF3): com cipher, grava os valores-segredo CIFRADOS no dict.
+        to_store = self._cipher.seal(values) if self._cipher is not None else values
+        self._app_config.update(to_store)
 
     async def append_session_event(
         self,

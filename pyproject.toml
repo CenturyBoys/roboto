@@ -5,6 +5,7 @@ description = "Continuous Development — fleet de agentes cobrindo o SDLC no Gi
 requires-python = ">=3.11"
 dependencies = [
     "asyncpg>=0.29",
+    "cryptography>=42",  # Fernet p/ cifra opt-in dos segredos no app_config (RNF3)
     "httpx>=0.27",
     "pyjwt[crypto]>=2.8",
     "pyyaml>=6.0",  # ler o CI do repo-alvo (target_env) p/ subir o ambiente de teste
