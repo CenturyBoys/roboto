@@ -93,6 +93,9 @@ class Config:
     # issue (issue⊥PR, §8.7): a issue pode vir do Jira enquanto os PRs vivem no GitLab. Default
     # github ⇒ byte-idêntico a hoje (GithubForge/GithubPrProvider). ROBOTO_FORGE.
     forge: str = "github"
+    # host do code forge p/ self-hosted/Enterprise (GHE, GitLab self-managed); vazio = default do
+    # forge (github.com / gitlab.com). Usado no transporte git (clone/push). ROBOTO_FORGE_HOST.
+    forge_host: str = ""
     # credenciais dos backends SaaS (Jira/Monday/Trello); vazio = provedor não configurado (P)
     issue_backends: IssueProvidersConfig = field(default_factory=IssueProvidersConfig)
     chat_id: str = ""  # chat padrão p/ perguntas do motor (ROBOTO_CHAT_ID)
@@ -176,6 +179,7 @@ SETTABLE_KEYS: tuple[str, ...] = (
     "ROBOTO_ENGINE",
     "ROBOTO_ISSUE_PROVIDER",  # backend de issue (Trilha P): github|native|jira|monday|trello
     "ROBOTO_FORGE",  # code forge dos PR/CI/git (Trilha Q): github|gitlab — eixo separado da issue
+    "ROBOTO_FORGE_HOST",  # host do forge self-hosted/Enterprise (GHE/GitLab self-managed) — Q2
     "JIRA_BASE_URL",  # site do Jira (ex.: https://x.atlassian.net) — backend SaaS (trilha P)
     "JIRA_EMAIL",  # e-mail da conta Jira (auth Basic) — backend SaaS
     "JIRA_API_TOKEN",  # API token do Jira (id.atlassian.com) — backend SaaS
@@ -377,6 +381,7 @@ def load_config(env: Mapping[str, str]) -> Result[Config, Error]:
             engine=env.get("ROBOTO_ENGINE", ""),
             issue_provider=env.get("ROBOTO_ISSUE_PROVIDER", "github"),
             forge=env.get("ROBOTO_FORGE", "github"),  # code forge dos PR/CI/git (Trilha Q)
+            forge_host=env.get("ROBOTO_FORGE_HOST", ""),  # host self-hosted/Enterprise (Q2)
             issue_backends=IssueProvidersConfig(
                 jira_base_url=env.get("JIRA_BASE_URL", ""),
                 jira_email=env.get("JIRA_EMAIL", ""),

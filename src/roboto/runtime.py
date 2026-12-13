@@ -430,7 +430,14 @@ async def _run_daemon(config: Config, store: Store) -> None:
         from roboto.app.workspace import ensure_repo_cloned
 
         for repo_alvo in sorted(config.repos):
-            cloned = await ensure_repo_cloned(repo_alvo, token=config.github.api_token)
+            # TODO(Q5 #460): token do forge ativo — o clone do GitLab precisa do token GitLab, não
+            # do GITHUB_API_TOKEN. Por ora passa o do GitHub (default forge=github inalterado).
+            cloned = await ensure_repo_cloned(
+                repo_alvo,
+                token=config.github.api_token,
+                forge=config.forge,
+                host=config.forge_host,
+            )
             if isinstance(cloned, Err):
                 logger.warning("workspace: %s", cloned.error.message)
             else:

@@ -24,10 +24,21 @@ FLEET_GIT_NAME = "roboto fleet"
 FLEET_GIT_EMAIL = "fleet@roboto.local"
 
 
-def clone_url(repo: str, token: str) -> str:
-    """URL https com credencial embutida (``x-access-token``) p/ clonar repo privado. ``repo`` é
-    ``owner/name``. NUNCA logar o resultado (contém o token)."""
-    return f"https://x-access-token:{token}@github.com/{repo}.git"
+def clone_url(repo: str, token: str, *, forge: str = "github", host: str = "") -> str:
+    """URL https com credencial embutida p/ clonar repo privado, POR FORGE (Trilha Q). ``repo`` é
+    ``owner/name``; ``host`` vazio = host default do forge (self-hosted/Enterprise sobrescreve).
+    NUNCA logar o resultado (contém o token).
+
+    - ``github`` → ``https://x-access-token:{token}@{host|github.com}/{repo}.git`` (userinfo
+      ``x-access-token`` é específico do GitHub). Default = byte-idêntico a hoje.
+    - ``gitlab`` → ``https://oauth2:{token}@{host|gitlab.com}/{repo}.git`` (PAT do GitLab sobre
+      https usa o userinfo ``oauth2:<token>`` — ver docs.gitlab.com, clone-with-token).
+    - forge desconhecido → ``ValueError`` listando os conhecidos."""
+    if forge == "github":
+        return f"https://x-access-token:{token}@{host or 'github.com'}/{repo}.git"
+    if forge == "gitlab":
+        return f"https://oauth2:{token}@{host or 'gitlab.com'}/{repo}.git"
+    raise ValueError(f"forge desconhecido: {forge!r} (conhecidos: github, gitlab)")
 
 
 def _redact(text: str, token: str) -> str:
@@ -48,6 +59,8 @@ async def ensure_repo_cloned(
     repo: str,
     *,
     token: str,
+    forge: str = "github",
+    host: str = "",
     workdir_root: str = "/work",
     git_name: str = FLEET_GIT_NAME,
     git_email: str = FLEET_GIT_EMAIL,
@@ -64,7 +77,7 @@ async def ensure_repo_cloned(
     # branch do PR (ex.: roboto/run-1066). Com shallow+single-branch o refspec só rastreia o default
     # → `fetch origin <branch>` não cria `origin/<branch>` e o checkout falha ("not a commit").
     proc = await asyncio.create_subprocess_exec(
-        "git", "clone", clone_url(repo, token), dest,
+        "git", "clone", clone_url(repo, token, forge=forge, host=host), dest,
         stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.PIPE,
     )
     _, err = await proc.communicate()
