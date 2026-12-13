@@ -416,3 +416,312 @@ class TrelloIssueProvider:
             data: TrelloJson = raw.get("data") or {}
             texts.append(str(data.get("text", "")))
         return Ok(texts)
+
+
+# --- client HTTP REAL (httpx) ---------------------------------------------------------------------
+# ``TrelloHttpClient`` satisfaz o Protocol ``TrelloClient`` falando com a Trello REST API v1 via
+# httpx. Auth é ``key`` + ``token`` em QUERY PARAMS em TODA requisição (dict ``params`` compartilha-
+# do, mesclado com os params específicos de cada chamada). O caminho REST NÃO é exercitado no CI com
+# credencial real — é testado via ``httpx.MockTransport`` injetando respostas canônicas (ver
+# ``tests/test_trello_client.py``). Erros são VALORES: capturamos ``httpx.HTTPError`` e devolvemos
+# ``Err(Error("trello", ...))``; nunca levantamos exceção para fluxo de controle.
+
+import httpx  # noqa: E402  (import tardio: mantém o adapter puro no topo do módulo)
+
+_BASE = "https://api.trello.com/1"
+
+# campos pedidos ao Trello no ``get_card`` — o que o ``_to_issue`` do adapter consome.
+_CARD_FIELDS = "idShort,shortLink,name,desc,idList,idBoard,closed,idLabels,url"
+
+
+def _trello_status_err(label: str, exc: httpx.HTTPStatusError) -> Err[Error]:
+    """Monta o ``Err`` de um erro HTTP do Trello, embutindo status + corpo (o motivo real)."""
+    detalhe = (exc.response.text or "")[:300]
+    return Err(Error("trello", f"{label}: {exc.response.status_code} {detalhe}"))
+
+
+class TrelloHttpClient:
+    """Client HTTP concreto do Trello (satisfaz ``TrelloClient``). Auth por ``key`` + ``token`` em
+    query params em toda chamada. ``client`` injetável para teste (reusa); sem ele, abre e fecha um
+    ``httpx.AsyncClient`` por chamada (padrão ``owns``)."""
+
+    def __init__(
+        self,
+        key: str,
+        token: str,
+        *,
+        client: httpx.AsyncClient | None = None,
+        timeout: float = 30.0,
+    ) -> None:
+        self._auth_params = {"key": key, "token": token}
+        self._client = client
+        self._timeout = timeout
+
+    def _params(self, extra: Mapping[str, str] | None = None) -> dict[str, str]:
+        """``key``/``token`` SEMPRE + os params específicos da chamada."""
+        params = dict(self._auth_params)
+        if extra:
+            params.update({k: v for k, v in extra.items()})
+        return params
+
+    async def list_cards(self, board_id: str) -> Result[list[TrelloJson], Error]:
+        owns = self._client is None
+        client = (
+            self._client if self._client is not None else httpx.AsyncClient(timeout=self._timeout)
+        )
+        try:
+            resp = await client.get(
+                f"{_BASE}/boards/{board_id}/cards", params=self._params()
+            )
+            resp.raise_for_status()
+            data = resp.json()
+            return Ok([raw for raw in data if isinstance(raw, Mapping)])
+        except httpx.HTTPStatusError as exc:
+            return _trello_status_err(f"list_cards {board_id}", exc)
+        except httpx.HTTPError as exc:
+            return Err(Error("trello", f"list_cards {board_id}: {exc}"))
+        finally:
+            if owns:
+                await client.aclose()
+
+    async def get_card(self, card_id: str) -> Result[TrelloJson, Error]:
+        owns = self._client is None
+        client = (
+            self._client if self._client is not None else httpx.AsyncClient(timeout=self._timeout)
+        )
+        try:
+            # ``labels=true`` traz os objetos de label (id+name); ``idMembers`` vem nos fields.
+            resp = await client.get(
+                f"{_BASE}/cards/{card_id}",
+                params=self._params({"fields": _CARD_FIELDS, "labels": "true", "members": "false"}),
+            )
+            resp.raise_for_status()
+            data = resp.json()
+            return Ok(data if isinstance(data, Mapping) else {})
+        except httpx.HTTPStatusError as exc:
+            return _trello_status_err(f"get_card {card_id}", exc)
+        except httpx.HTTPError as exc:
+            return Err(Error("trello", f"get_card {card_id}: {exc}"))
+        finally:
+            if owns:
+                await client.aclose()
+
+    async def create_card(
+        self, list_id: str, name: str, desc: str
+    ) -> Result[TrelloJson, Error]:
+        owns = self._client is None
+        client = (
+            self._client if self._client is not None else httpx.AsyncClient(timeout=self._timeout)
+        )
+        try:
+            resp = await client.post(
+                f"{_BASE}/cards",
+                params=self._params({"idList": list_id, "name": name, "desc": desc}),
+            )
+            resp.raise_for_status()
+            data = resp.json()
+            return Ok(data if isinstance(data, Mapping) else {})
+        except httpx.HTTPStatusError as exc:
+            return _trello_status_err(f"create_card {list_id}", exc)
+        except httpx.HTTPError as exc:
+            return Err(Error("trello", f"create_card {list_id}: {exc}"))
+        finally:
+            if owns:
+                await client.aclose()
+
+    async def update_card(self, card_id: str, fields: TrelloJson) -> Result[None, Error]:
+        owns = self._client is None
+        client = (
+            self._client if self._client is not None else httpx.AsyncClient(timeout=self._timeout)
+        )
+        try:
+            # ``fields`` (name/desc/idList/closed) vão como query params; bool → "true"/"false".
+            extra = {
+                k: ("true" if v is True else "false" if v is False else str(v))
+                for k, v in fields.items()
+            }
+            resp = await client.put(f"{_BASE}/cards/{card_id}", params=self._params(extra))
+            resp.raise_for_status()
+            return Ok(None)
+        except httpx.HTTPStatusError as exc:
+            return _trello_status_err(f"update_card {card_id}", exc)
+        except httpx.HTTPError as exc:
+            return Err(Error("trello", f"update_card {card_id}: {exc}"))
+        finally:
+            if owns:
+                await client.aclose()
+
+    async def get_board_lists(self, board_id: str) -> Result[list[TrelloJson], Error]:
+        owns = self._client is None
+        client = (
+            self._client if self._client is not None else httpx.AsyncClient(timeout=self._timeout)
+        )
+        try:
+            resp = await client.get(
+                f"{_BASE}/boards/{board_id}/lists",
+                params=self._params({"fields": "id,name"}),
+            )
+            resp.raise_for_status()
+            data = resp.json()
+            return Ok([raw for raw in data if isinstance(raw, Mapping)])
+        except httpx.HTTPStatusError as exc:
+            return _trello_status_err(f"get_board_lists {board_id}", exc)
+        except httpx.HTTPError as exc:
+            return Err(Error("trello", f"get_board_lists {board_id}: {exc}"))
+        finally:
+            if owns:
+                await client.aclose()
+
+    async def add_comment(self, card_id: str, text: str) -> Result[None, Error]:
+        owns = self._client is None
+        client = (
+            self._client if self._client is not None else httpx.AsyncClient(timeout=self._timeout)
+        )
+        try:
+            resp = await client.post(
+                f"{_BASE}/cards/{card_id}/actions/comments",
+                params=self._params({"text": text}),
+            )
+            resp.raise_for_status()
+            return Ok(None)
+        except httpx.HTTPStatusError as exc:
+            return _trello_status_err(f"add_comment {card_id}", exc)
+        except httpx.HTTPError as exc:
+            return Err(Error("trello", f"add_comment {card_id}: {exc}"))
+        finally:
+            if owns:
+                await client.aclose()
+
+    async def get_comments(self, card_id: str) -> Result[list[TrelloJson], Error]:
+        owns = self._client is None
+        client = (
+            self._client if self._client is not None else httpx.AsyncClient(timeout=self._timeout)
+        )
+        try:
+            resp = await client.get(
+                f"{_BASE}/cards/{card_id}/actions",
+                params=self._params({"filter": "commentCard"}),
+            )
+            resp.raise_for_status()
+            data = resp.json()
+            return Ok([raw for raw in data if isinstance(raw, Mapping)])
+        except httpx.HTTPStatusError as exc:
+            return _trello_status_err(f"get_comments {card_id}", exc)
+        except httpx.HTTPError as exc:
+            return Err(Error("trello", f"get_comments {card_id}: {exc}"))
+        finally:
+            if owns:
+                await client.aclose()
+
+    async def add_label(self, card_id: str, label_id: str) -> Result[None, Error]:
+        owns = self._client is None
+        client = (
+            self._client if self._client is not None else httpx.AsyncClient(timeout=self._timeout)
+        )
+        try:
+            resp = await client.post(
+                f"{_BASE}/cards/{card_id}/idLabels",
+                params=self._params({"value": label_id}),
+            )
+            resp.raise_for_status()
+            return Ok(None)
+        except httpx.HTTPStatusError as exc:
+            return _trello_status_err(f"add_label {card_id}", exc)
+        except httpx.HTTPError as exc:
+            return Err(Error("trello", f"add_label {card_id}: {exc}"))
+        finally:
+            if owns:
+                await client.aclose()
+
+    async def remove_label(self, card_id: str, label_id: str) -> Result[None, Error]:
+        owns = self._client is None
+        client = (
+            self._client if self._client is not None else httpx.AsyncClient(timeout=self._timeout)
+        )
+        try:
+            resp = await client.delete(
+                f"{_BASE}/cards/{card_id}/idLabels/{label_id}", params=self._params()
+            )
+            resp.raise_for_status()
+            return Ok(None)
+        except httpx.HTTPStatusError as exc:
+            return _trello_status_err(f"remove_label {card_id}", exc)
+        except httpx.HTTPError as exc:
+            return Err(Error("trello", f"remove_label {card_id}: {exc}"))
+        finally:
+            if owns:
+                await client.aclose()
+
+    async def get_board_labels(self, board_id: str) -> Result[list[TrelloJson], Error]:
+        owns = self._client is None
+        client = (
+            self._client if self._client is not None else httpx.AsyncClient(timeout=self._timeout)
+        )
+        try:
+            resp = await client.get(
+                f"{_BASE}/boards/{board_id}/labels",
+                params=self._params({"fields": "id,name,color"}),
+            )
+            resp.raise_for_status()
+            data = resp.json()
+            return Ok([raw for raw in data if isinstance(raw, Mapping)])
+        except httpx.HTTPStatusError as exc:
+            return _trello_status_err(f"get_board_labels {board_id}", exc)
+        except httpx.HTTPError as exc:
+            return Err(Error("trello", f"get_board_labels {board_id}: {exc}"))
+        finally:
+            if owns:
+                await client.aclose()
+
+    async def add_member(self, card_id: str, member: str) -> Result[None, Error]:
+        owns = self._client is None
+        client = (
+            self._client if self._client is not None else httpx.AsyncClient(timeout=self._timeout)
+        )
+        try:
+            resp = await client.post(
+                f"{_BASE}/cards/{card_id}/idMembers",
+                params=self._params({"value": member}),
+            )
+            resp.raise_for_status()
+            return Ok(None)
+        except httpx.HTTPStatusError as exc:
+            return _trello_status_err(f"add_member {card_id}", exc)
+        except httpx.HTTPError as exc:
+            return Err(Error("trello", f"add_member {card_id}: {exc}"))
+        finally:
+            if owns:
+                await client.aclose()
+
+    async def list_recent_comments(self, board_id: str) -> Result[list[TrelloJson], Error]:
+        """``GET /boards/{id}/actions?filter=commentCard`` → ações de comentário recentes da board.
+        O adapter lê ``card_idShort`` (achatado de ``data.card.idShort``), ``id`` e ``data.text``;
+        achatamos o ``idShort`` do card aninhado para o topo do dict de cada ação."""
+        owns = self._client is None
+        client = (
+            self._client if self._client is not None else httpx.AsyncClient(timeout=self._timeout)
+        )
+        try:
+            resp = await client.get(
+                f"{_BASE}/boards/{board_id}/actions",
+                params=self._params({"filter": "commentCard"}),
+            )
+            resp.raise_for_status()
+            out: list[TrelloJson] = []
+            for raw in resp.json():
+                if not isinstance(raw, Mapping):
+                    continue
+                action = dict(raw)
+                data = action.get("data")
+                card = data.get("card") if isinstance(data, Mapping) else None
+                if isinstance(card, Mapping) and isinstance(card.get("idShort"), int):
+                    action["card_idShort"] = card["idShort"]  # achata p/ a forma do adapter
+                out.append(action)
+            return Ok(out)
+        except httpx.HTTPStatusError as exc:
+            return _trello_status_err(f"list_recent_comments {board_id}", exc)
+        except httpx.HTTPError as exc:
+            return Err(Error("trello", f"list_recent_comments {board_id}: {exc}"))
+        finally:
+            if owns:
+                await client.aclose()

@@ -392,3 +392,279 @@ class JiraIssueProvider:
         if isinstance(result, Err):
             return result
         return Ok([adf_to_text(raw.get("body")) for raw in result.value])
+
+
+# --- client HTTP REAL (httpx) ---------------------------------------------------------------------
+# ``JiraHttpClient`` satisfaz o Protocol ``JiraClient`` falando com a Jira Cloud REST API v3 via
+# httpx. Auth é HTTP Basic (e-mail + API token). O caminho REST NÃO é exercitado no CI com
+# credencial real — é testado via ``httpx.MockTransport`` injetando respostas canônicas (ver
+# ``tests/test_jira_client.py``). Erros são VALORES: capturamos ``httpx.HTTPError`` e devolvemos
+# ``Err(Error("jira", ...))``; nunca levantamos exceção para fluxo de controle.
+
+import httpx  # noqa: E402  (import tardio: mantém o adapter puro no topo do módulo)
+
+# campos pedidos ao Jira em ``search``/``get`` — o que o ``_to_issue`` do adapter consome.
+_ISSUE_FIELDS = ["summary", "description", "status", "labels", "assignee", "issuelinks"]
+
+
+def _jira_status_err(label: str, exc: httpx.HTTPStatusError) -> Err[Error]:
+    """Monta o ``Err`` de um erro HTTP do Jira, embutindo status + corpo (o motivo real)."""
+    detalhe = (exc.response.text or "")[:300]
+    return Err(Error("jira", f"{label}: {exc.response.status_code} {detalhe}"))
+
+
+class JiraHttpClient:
+    """Client HTTP concreto do Jira Cloud (satisfaz ``JiraClient``). ``base_url`` é o site do Jira
+    (ex.: ``https://x.atlassian.net``); o prefixo REST ``/rest/api/3`` é cravado aqui. Auth Basic
+    (``email`` + ``api_token``). ``client`` injetável para teste (reusa); sem ele, abre e fecha um
+    ``httpx.AsyncClient`` por chamada (padrão ``owns`` do ``GithubAppClient``)."""
+
+    def __init__(
+        self,
+        base_url: str,
+        email: str,
+        api_token: str,
+        *,
+        client: httpx.AsyncClient | None = None,
+        timeout: float = 30.0,
+    ) -> None:
+        self._base = base_url.rstrip("/")
+        self._auth = httpx.BasicAuth(email, api_token)
+        self._client = client
+        self._timeout = timeout
+
+    def _url(self, path: str) -> str:
+        return f"{self._base}/rest/api/3{path}"
+
+    async def search_issues(
+        self, project: str, jql: str, limit: int
+    ) -> Result[list[JiraJson], Error]:
+        owns = self._client is None
+        client = (
+            self._client if self._client is not None else httpx.AsyncClient(timeout=self._timeout)
+        )
+        try:
+            resp = await client.post(
+                self._url("/search/jql"),
+                auth=self._auth,
+                headers={"Accept": "application/json"},
+                json={"jql": jql, "maxResults": limit, "fields": _ISSUE_FIELDS},
+            )
+            resp.raise_for_status()
+            # a API devolve ``{issues: [...], ...}``; o adapter itera a LISTA de issues.
+            issues = resp.json().get("issues") or []
+            return Ok([raw for raw in issues if isinstance(raw, Mapping)])
+        except httpx.HTTPStatusError as exc:
+            return _jira_status_err(f"search_issues {project}", exc)
+        except httpx.HTTPError as exc:
+            return Err(Error("jira", f"search_issues {project}: {exc}"))
+        finally:
+            if owns:
+                await client.aclose()
+
+    async def get_issue(self, key: str) -> Result[JiraJson, Error]:
+        owns = self._client is None
+        client = (
+            self._client if self._client is not None else httpx.AsyncClient(timeout=self._timeout)
+        )
+        try:
+            resp = await client.get(
+                self._url(f"/issue/{key}"),
+                auth=self._auth,
+                headers={"Accept": "application/json"},
+                params={"fields": ",".join(_ISSUE_FIELDS)},
+            )
+            resp.raise_for_status()
+            data = resp.json()
+            return Ok(data if isinstance(data, Mapping) else {})
+        except httpx.HTTPStatusError as exc:
+            return _jira_status_err(f"get_issue {key}", exc)
+        except httpx.HTTPError as exc:
+            return Err(Error("jira", f"get_issue {key}: {exc}"))
+        finally:
+            if owns:
+                await client.aclose()
+
+    async def create_issue(self, project: str, fields: JiraJson) -> Result[JiraJson, Error]:
+        # o adapter já passa o dict completo ``{"fields": {...}}`` — repassamos como corpo.
+        owns = self._client is None
+        client = (
+            self._client if self._client is not None else httpx.AsyncClient(timeout=self._timeout)
+        )
+        try:
+            resp = await client.post(
+                self._url("/issue"),
+                auth=self._auth,
+                headers={"Accept": "application/json"},
+                json=dict(fields),
+            )
+            resp.raise_for_status()
+            data = resp.json()
+            return Ok(data if isinstance(data, Mapping) else {})
+        except httpx.HTTPStatusError as exc:
+            return _jira_status_err(f"create_issue {project}", exc)
+        except httpx.HTTPError as exc:
+            return Err(Error("jira", f"create_issue {project}: {exc}"))
+        finally:
+            if owns:
+                await client.aclose()
+
+    async def update_issue(self, key: str, fields: JiraJson) -> Result[None, Error]:
+        # o adapter passa o dict COMPLETO (``{"fields":...}`` OU ``{"update":...}``) — é o corpo.
+        owns = self._client is None
+        client = (
+            self._client if self._client is not None else httpx.AsyncClient(timeout=self._timeout)
+        )
+        try:
+            resp = await client.put(
+                self._url(f"/issue/{key}"),
+                auth=self._auth,
+                headers={"Accept": "application/json"},
+                json=dict(fields),
+            )
+            resp.raise_for_status()
+            return Ok(None)
+        except httpx.HTTPStatusError as exc:
+            return _jira_status_err(f"update_issue {key}", exc)
+        except httpx.HTTPError as exc:
+            return Err(Error("jira", f"update_issue {key}: {exc}"))
+        finally:
+            if owns:
+                await client.aclose()
+
+    async def get_transitions(self, key: str) -> Result[list[JiraJson], Error]:
+        owns = self._client is None
+        client = (
+            self._client if self._client is not None else httpx.AsyncClient(timeout=self._timeout)
+        )
+        try:
+            resp = await client.get(
+                self._url(f"/issue/{key}/transitions"),
+                auth=self._auth,
+                headers={"Accept": "application/json"},
+            )
+            resp.raise_for_status()
+            # a API devolve ``{transitions: [...]}``; o adapter itera a LISTA de transições.
+            transitions = resp.json().get("transitions") or []
+            return Ok([raw for raw in transitions if isinstance(raw, Mapping)])
+        except httpx.HTTPStatusError as exc:
+            return _jira_status_err(f"get_transitions {key}", exc)
+        except httpx.HTTPError as exc:
+            return Err(Error("jira", f"get_transitions {key}: {exc}"))
+        finally:
+            if owns:
+                await client.aclose()
+
+    async def transition_issue(self, key: str, transition_id: str) -> Result[None, Error]:
+        owns = self._client is None
+        client = (
+            self._client if self._client is not None else httpx.AsyncClient(timeout=self._timeout)
+        )
+        try:
+            resp = await client.post(
+                self._url(f"/issue/{key}/transitions"),
+                auth=self._auth,
+                headers={"Accept": "application/json"},
+                json={"transition": {"id": transition_id}},
+            )
+            resp.raise_for_status()
+            return Ok(None)
+        except httpx.HTTPStatusError as exc:
+            return _jira_status_err(f"transition_issue {key}", exc)
+        except httpx.HTTPError as exc:
+            return Err(Error("jira", f"transition_issue {key}: {exc}"))
+        finally:
+            if owns:
+                await client.aclose()
+
+    async def add_comment(self, key: str, body: JiraJson) -> Result[None, Error]:
+        # ``body`` já é ``{"body": <ADF>}`` montado pelo adapter — é o corpo do POST.
+        owns = self._client is None
+        client = (
+            self._client if self._client is not None else httpx.AsyncClient(timeout=self._timeout)
+        )
+        try:
+            resp = await client.post(
+                self._url(f"/issue/{key}/comment"),
+                auth=self._auth,
+                headers={"Accept": "application/json"},
+                json=dict(body),
+            )
+            resp.raise_for_status()
+            return Ok(None)
+        except httpx.HTTPStatusError as exc:
+            return _jira_status_err(f"add_comment {key}", exc)
+        except httpx.HTTPError as exc:
+            return Err(Error("jira", f"add_comment {key}: {exc}"))
+        finally:
+            if owns:
+                await client.aclose()
+
+    async def get_comments(self, key: str) -> Result[list[JiraJson], Error]:
+        owns = self._client is None
+        client = (
+            self._client if self._client is not None else httpx.AsyncClient(timeout=self._timeout)
+        )
+        try:
+            resp = await client.get(
+                self._url(f"/issue/{key}/comment"),
+                auth=self._auth,
+                headers={"Accept": "application/json"},
+            )
+            resp.raise_for_status()
+            # a API devolve ``{comments: [...]}``; o adapter itera a LISTA de comentários.
+            comments = resp.json().get("comments") or []
+            return Ok([raw for raw in comments if isinstance(raw, Mapping)])
+        except httpx.HTTPStatusError as exc:
+            return _jira_status_err(f"get_comments {key}", exc)
+        except httpx.HTTPError as exc:
+            return Err(Error("jira", f"get_comments {key}: {exc}"))
+        finally:
+            if owns:
+                await client.aclose()
+
+    async def assign(self, key: str, account: str) -> Result[None, Error]:
+        owns = self._client is None
+        client = (
+            self._client if self._client is not None else httpx.AsyncClient(timeout=self._timeout)
+        )
+        try:
+            resp = await client.put(
+                self._url(f"/issue/{key}/assignee"),
+                auth=self._auth,
+                headers={"Accept": "application/json"},
+                json={"accountId": account},
+            )
+            resp.raise_for_status()
+            return Ok(None)
+        except httpx.HTTPStatusError as exc:
+            return _jira_status_err(f"assign {key}", exc)
+        except httpx.HTTPError as exc:
+            return Err(Error("jira", f"assign {key}: {exc}"))
+        finally:
+            if owns:
+                await client.aclose()
+
+    async def list_recent_comments(self, project: str) -> Result[list[JiraJson], Error]:
+        """Não há endpoint único de "comentários do projeto": buscamos as issues recentes do
+        projeto (``ORDER BY updated DESC``) e agregamos os comentários de cada uma, carimbando o
+        ``issueKey`` em cada comentário (o adapter lê ``id``/``issueKey``/``body`` de cada). Impl
+        mínima e correta; paginação/janela fina é follow-up (ver relatório)."""
+        search = await self.search_issues(
+            project, _JQL_OPEN.format(project=project), limit=20
+        )
+        if isinstance(search, Err):
+            return search
+        out: list[JiraJson] = []
+        for issue in search.value:
+            key = str(issue.get("key", ""))
+            if not key:
+                continue
+            comments = await self.get_comments(key)
+            if isinstance(comments, Err):
+                return comments
+            for raw in comments.value:
+                tagged = dict(raw)
+                tagged["issueKey"] = key  # o adapter deriva o número da issue da chave
+                out.append(tagged)
+        return Ok(out)
