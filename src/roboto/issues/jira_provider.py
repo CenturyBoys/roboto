@@ -32,7 +32,9 @@ HTTP concreto, NÃO aqui; nenhum segredo vive neste módulo.
 
 from __future__ import annotations
 
-from collections.abc import Callable, Mapping, Sequence
+import asyncio
+import logging
+from collections.abc import Awaitable, Callable, Mapping, Sequence
 from typing import Any, Protocol
 
 from roboto.issues.port import (
@@ -403,8 +405,16 @@ class JiraIssueProvider:
 
 import httpx  # noqa: E402  (import tardio: mantém o adapter puro no topo do módulo)
 
+from roboto.issues._http import request_with_retry  # noqa: E402
+
+_LOG = logging.getLogger(__name__)
+
 # campos pedidos ao Jira em ``search``/``get`` — o que o ``_to_issue`` do adapter consome.
 _ISSUE_FIELDS = ["summary", "description", "status", "labels", "assignee", "issuelinks"]
+
+# teto DURO de páginas que ``search_issues`` segue por ``nextPageToken`` (anti-loop/anti-abuso). Se
+# bater nele antes de esgotar o token, logamos um aviso (RNF7: nunca truncar em silêncio).
+_JIRA_MAX_PAGES = 20
 
 
 def _jira_status_err(label: str, exc: httpx.HTTPStatusError) -> Err[Error]:
@@ -427,11 +437,13 @@ class JiraHttpClient:
         *,
         client: httpx.AsyncClient | None = None,
         timeout: float = 30.0,
+        sleep: Callable[[float], Awaitable[None]] = asyncio.sleep,
     ) -> None:
         self._base = base_url.rstrip("/")
         self._auth = httpx.BasicAuth(email, api_token)
         self._client = client
         self._timeout = timeout
+        self._sleep = sleep
 
     def _url(self, path: str) -> str:
         return f"{self._base}/rest/api/3{path}"
@@ -439,21 +451,43 @@ class JiraHttpClient:
     async def search_issues(
         self, project: str, jql: str, limit: int
     ) -> Result[list[JiraJson], Error]:
+        """``POST /rest/api/3/search/jql`` com PAGINAÇÃO por ``nextPageToken`` (RNF7): acumula as
+        issues de cada página até acabar o token, bater o ``limit`` pedido ou o teto duro de páginas
+        (``_JIRA_MAX_PAGES``). Mantém o SHAPE que o adapter consome (a lista de issues). Se truncar
+        no teto antes de esgotar o token, loga um aviso (nunca descarta em silêncio além da pág. 1).
+        """
         owns = self._client is None
         client = (
             self._client if self._client is not None else httpx.AsyncClient(timeout=self._timeout)
         )
         try:
-            resp = await client.post(
-                self._url("/search/jql"),
-                auth=self._auth,
-                headers={"Accept": "application/json"},
-                json={"jql": jql, "maxResults": limit, "fields": _ISSUE_FIELDS},
-            )
-            resp.raise_for_status()
-            # a API devolve ``{issues: [...], ...}``; o adapter itera a LISTA de issues.
-            issues = resp.json().get("issues") or []
-            return Ok([raw for raw in issues if isinstance(raw, Mapping)])
+            issues: list[JiraJson] = []
+            next_token: str | None = None
+            page = 0
+            while True:
+                token_now = next_token
+
+                async def _thunk(tok: str | None = token_now) -> httpx.Response:
+                    return await self._post_search(client, jql, limit, tok)
+
+                resp = await request_with_retry(_thunk, sleep=self._sleep)
+                resp.raise_for_status()
+                body = resp.json()
+                page_issues = body.get("issues") or []
+                issues.extend(raw for raw in page_issues if isinstance(raw, Mapping))
+                page += 1
+                next_token = body.get("nextPageToken")
+                if not next_token or len(issues) >= limit or page >= _JIRA_MAX_PAGES:
+                    if next_token and len(issues) < limit:
+                        _LOG.warning(
+                            "search_issues %s: teto de %d páginas atingido com %d issues; "
+                            "há MAIS resultados (nextPageToken presente)",
+                            project,
+                            _JIRA_MAX_PAGES,
+                            len(issues),
+                        )
+                    break
+            return Ok(issues)
         except httpx.HTTPStatusError as exc:
             return _jira_status_err(f"search_issues {project}", exc)
         except httpx.HTTPError as exc:
@@ -462,17 +496,35 @@ class JiraHttpClient:
             if owns:
                 await client.aclose()
 
+    async def _post_search(
+        self, client: httpx.AsyncClient, jql: str, limit: int, next_token: str | None
+    ) -> httpx.Response:
+        """Faz UM POST de ``/search/jql`` (uma página). Nas páginas seguintes anexa o
+        ``nextPageToken`` ao corpo. Thunk do retry — não trata erro aqui (o caller mapeia)."""
+        body: dict[str, Any] = {"jql": jql, "maxResults": limit, "fields": _ISSUE_FIELDS}
+        if next_token:
+            body["nextPageToken"] = next_token
+        return await client.post(
+            self._url("/search/jql"),
+            auth=self._auth,
+            headers={"Accept": "application/json"},
+            json=body,
+        )
+
     async def get_issue(self, key: str) -> Result[JiraJson, Error]:
         owns = self._client is None
         client = (
             self._client if self._client is not None else httpx.AsyncClient(timeout=self._timeout)
         )
         try:
-            resp = await client.get(
-                self._url(f"/issue/{key}"),
-                auth=self._auth,
-                headers={"Accept": "application/json"},
-                params={"fields": ",".join(_ISSUE_FIELDS)},
+            resp = await request_with_retry(
+                lambda: client.get(
+                    self._url(f"/issue/{key}"),
+                    auth=self._auth,
+                    headers={"Accept": "application/json"},
+                    params={"fields": ",".join(_ISSUE_FIELDS)},
+                ),
+                sleep=self._sleep,
             )
             resp.raise_for_status()
             data = resp.json()
@@ -492,11 +544,14 @@ class JiraHttpClient:
             self._client if self._client is not None else httpx.AsyncClient(timeout=self._timeout)
         )
         try:
-            resp = await client.post(
-                self._url("/issue"),
-                auth=self._auth,
-                headers={"Accept": "application/json"},
-                json=dict(fields),
+            resp = await request_with_retry(
+                lambda: client.post(
+                    self._url("/issue"),
+                    auth=self._auth,
+                    headers={"Accept": "application/json"},
+                    json=dict(fields),
+                ),
+                sleep=self._sleep,
             )
             resp.raise_for_status()
             data = resp.json()
@@ -516,11 +571,14 @@ class JiraHttpClient:
             self._client if self._client is not None else httpx.AsyncClient(timeout=self._timeout)
         )
         try:
-            resp = await client.put(
-                self._url(f"/issue/{key}"),
-                auth=self._auth,
-                headers={"Accept": "application/json"},
-                json=dict(fields),
+            resp = await request_with_retry(
+                lambda: client.put(
+                    self._url(f"/issue/{key}"),
+                    auth=self._auth,
+                    headers={"Accept": "application/json"},
+                    json=dict(fields),
+                ),
+                sleep=self._sleep,
             )
             resp.raise_for_status()
             return Ok(None)
@@ -538,10 +596,13 @@ class JiraHttpClient:
             self._client if self._client is not None else httpx.AsyncClient(timeout=self._timeout)
         )
         try:
-            resp = await client.get(
-                self._url(f"/issue/{key}/transitions"),
-                auth=self._auth,
-                headers={"Accept": "application/json"},
+            resp = await request_with_retry(
+                lambda: client.get(
+                    self._url(f"/issue/{key}/transitions"),
+                    auth=self._auth,
+                    headers={"Accept": "application/json"},
+                ),
+                sleep=self._sleep,
             )
             resp.raise_for_status()
             # a API devolve ``{transitions: [...]}``; o adapter itera a LISTA de transições.
@@ -561,11 +622,14 @@ class JiraHttpClient:
             self._client if self._client is not None else httpx.AsyncClient(timeout=self._timeout)
         )
         try:
-            resp = await client.post(
-                self._url(f"/issue/{key}/transitions"),
-                auth=self._auth,
-                headers={"Accept": "application/json"},
-                json={"transition": {"id": transition_id}},
+            resp = await request_with_retry(
+                lambda: client.post(
+                    self._url(f"/issue/{key}/transitions"),
+                    auth=self._auth,
+                    headers={"Accept": "application/json"},
+                    json={"transition": {"id": transition_id}},
+                ),
+                sleep=self._sleep,
             )
             resp.raise_for_status()
             return Ok(None)
@@ -584,11 +648,14 @@ class JiraHttpClient:
             self._client if self._client is not None else httpx.AsyncClient(timeout=self._timeout)
         )
         try:
-            resp = await client.post(
-                self._url(f"/issue/{key}/comment"),
-                auth=self._auth,
-                headers={"Accept": "application/json"},
-                json=dict(body),
+            resp = await request_with_retry(
+                lambda: client.post(
+                    self._url(f"/issue/{key}/comment"),
+                    auth=self._auth,
+                    headers={"Accept": "application/json"},
+                    json=dict(body),
+                ),
+                sleep=self._sleep,
             )
             resp.raise_for_status()
             return Ok(None)
@@ -606,10 +673,13 @@ class JiraHttpClient:
             self._client if self._client is not None else httpx.AsyncClient(timeout=self._timeout)
         )
         try:
-            resp = await client.get(
-                self._url(f"/issue/{key}/comment"),
-                auth=self._auth,
-                headers={"Accept": "application/json"},
+            resp = await request_with_retry(
+                lambda: client.get(
+                    self._url(f"/issue/{key}/comment"),
+                    auth=self._auth,
+                    headers={"Accept": "application/json"},
+                ),
+                sleep=self._sleep,
             )
             resp.raise_for_status()
             # a API devolve ``{comments: [...]}``; o adapter itera a LISTA de comentários.
@@ -629,11 +699,14 @@ class JiraHttpClient:
             self._client if self._client is not None else httpx.AsyncClient(timeout=self._timeout)
         )
         try:
-            resp = await client.put(
-                self._url(f"/issue/{key}/assignee"),
-                auth=self._auth,
-                headers={"Accept": "application/json"},
-                json={"accountId": account},
+            resp = await request_with_retry(
+                lambda: client.put(
+                    self._url(f"/issue/{key}/assignee"),
+                    auth=self._auth,
+                    headers={"Accept": "application/json"},
+                    json={"accountId": account},
+                ),
+                sleep=self._sleep,
             )
             resp.raise_for_status()
             return Ok(None)

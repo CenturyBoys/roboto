@@ -44,8 +44,10 @@ Auth (token/header) vive no client HTTP concreto, NÃO aqui; nenhum segredo nest
 
 from __future__ import annotations
 
+import asyncio
 import json
-from collections.abc import Mapping, Sequence
+import logging
+from collections.abc import Awaitable, Callable, Mapping, Sequence
 from typing import Any, Protocol
 
 from roboto.issues.port import (
@@ -417,7 +419,20 @@ class MondayIssueProvider:
 
 import httpx  # noqa: E402  (import tardio: mantém o adapter puro no topo do módulo)
 
+from roboto.issues._http import request_with_retry  # noqa: E402
+
+_LOG = logging.getLogger(__name__)
+
 _ENDPOINT = "https://api.monday.com/v2"
+
+# teto DURO de páginas que ``items_page`` segue por ``cursor`` (anti-loop). Ao bater nele com cursor
+# ainda presente, logamos um aviso (RNF7: nunca truncar em silêncio além da primeira página).
+_MONDAY_MAX_PAGES = 20
+
+# janela FIXA de ``list_recent_updates``: lê os 25 itens mais recentes da board e seus updates. É
+# deliberadamente uma janela (não paginação completa): o gatilho por comentário (#166) só precisa
+# dos updates RECENTES; varrer a board inteira seria caro e desnecessário. Documentado no método.
+_MONDAY_UPDATES_WINDOW = 25
 
 
 class MondayHttpClient:
@@ -432,11 +447,13 @@ class MondayHttpClient:
         client: httpx.AsyncClient | None = None,
         timeout: float = 30.0,
         api_version: str = "2024-10",
+        sleep: Callable[[float], Awaitable[None]] = asyncio.sleep,
     ) -> None:
         self._token = api_token
         self._client = client
         self._timeout = timeout
         self._api_version = api_version
+        self._sleep = sleep
 
     async def _gql(self, query: str, variables: MondayJson) -> Result[MondayJson, Error]:
         """POSTa uma operação GraphQL e devolve o ``data`` (ou ``Err`` se houver erro HTTP OU
@@ -446,14 +463,17 @@ class MondayHttpClient:
             self._client if self._client is not None else httpx.AsyncClient(timeout=self._timeout)
         )
         try:
-            resp = await client.post(
-                _ENDPOINT,
-                headers={
-                    "Authorization": self._token,
-                    "API-Version": self._api_version,
-                    "Content-Type": "application/json",
-                },
-                json={"query": query, "variables": dict(variables)},
+            resp = await request_with_retry(
+                lambda: client.post(
+                    _ENDPOINT,
+                    headers={
+                        "Authorization": self._token,
+                        "API-Version": self._api_version,
+                        "Content-Type": "application/json",
+                    },
+                    json={"query": query, "variables": dict(variables)},
+                ),
+                sleep=self._sleep,
             )
             resp.raise_for_status()
             payload = resp.json()
@@ -473,6 +493,10 @@ class MondayHttpClient:
     async def items_page(
         self, board_id: str, limit: int, query_params: MondayJson | None
     ) -> Result[list[MondayJson], Error]:
+        """``boards(ids){items_page(limit){cursor items}}`` com PAGINAÇÃO por ``cursor`` (RNF7):
+        após a primeira página, segue com ``next_items_page(limit, cursor)`` até o cursor ser nulo,
+        bater o ``limit`` pedido ou o teto duro de páginas (``_MONDAY_MAX_PAGES``). Mantém o SHAPE
+        que o adapter consome (a lista de itens). Se truncar no teto com cursor, loga um aviso."""
         query = (
             "query($board:ID!,$limit:Int!){boards(ids:[$board]){"
             "items_page(limit:$limit){cursor items{id name "
@@ -485,8 +509,43 @@ class MondayHttpClient:
         if not boards or not isinstance(boards[0], Mapping):
             return Ok([])
         page = boards[0].get("items_page") or {}
-        items = page.get("items") or []
-        return Ok([raw for raw in items if isinstance(raw, Mapping)])
+        items: list[MondayJson] = [
+            raw for raw in (page.get("items") or []) if isinstance(raw, Mapping)
+        ]
+        cursor = page.get("cursor")
+        pages = 1
+        while cursor and len(items) < limit and pages < _MONDAY_MAX_PAGES:
+            nxt = await self._next_items_page(str(cursor), limit)
+            if isinstance(nxt, Err):
+                return nxt
+            next_page = nxt.value
+            items.extend(
+                raw for raw in (next_page.get("items") or []) if isinstance(raw, Mapping)
+            )
+            cursor = next_page.get("cursor")
+            pages += 1
+        if cursor and len(items) < limit:
+            _LOG.warning(
+                "items_page %s: teto de %d páginas atingido com %d itens; há MAIS (cursor)",
+                board_id,
+                _MONDAY_MAX_PAGES,
+                len(items),
+            )
+        return Ok(items)
+
+    async def _next_items_page(self, cursor: str, limit: int) -> Result[MondayJson, Error]:
+        """``next_items_page(limit, cursor){cursor items}`` — segue a paginação do monday a partir
+        de um ``cursor`` (privado; NÃO é método do Protocol). Devolve o page-object
+        (``cursor``+``items``) ou ``Err`` em falha de transporte/GraphQL."""
+        query = (
+            "query($cursor:String!,$limit:Int!){next_items_page(limit:$limit,cursor:$cursor){"
+            "cursor items{id name column_values{id text value type}}}}"
+        )
+        result = await self._gql(query, {"cursor": cursor, "limit": limit})
+        if isinstance(result, Err):
+            return result
+        page = result.value.get("next_items_page")
+        return Ok(page if isinstance(page, Mapping) else {})
 
     async def get_item(self, item_id: str) -> Result[MondayJson | None, Error]:
         query = (
@@ -579,13 +638,15 @@ class MondayHttpClient:
 
     async def list_recent_updates(self, board_id: str) -> Result[list[MondayJson], Error]:
         """Updates recentes da board: lista os itens da board e, para cada update, devolve ``id``,
-        ``item_id`` (carimbado) e ``text_body`` — a forma que o adapter consome. Impl mínima e
-        correta; janela/ordenação fina é follow-up (ver relatório)."""
+        ``item_id`` (carimbado) e ``text_body`` — a forma que o adapter consome. Usa uma JANELA FIXA
+        dos ``_MONDAY_UPDATES_WINDOW`` itens mais recentes (não paginação completa): o gatilho por
+        comentário (#166) só precisa dos updates RECENTES — varrer a board inteira seria caro e não
+        traria valor. Retry de 429/5xx herdado do ``_gql``."""
         query = (
-            "query($board:ID!){boards(ids:[$board]){items_page(limit:25){items{id "
+            "query($board:ID!,$limit:Int!){boards(ids:[$board]){items_page(limit:$limit){items{id "
             "updates{id body text_body}}}}}"
         )
-        result = await self._gql(query, {"board": board_id})
+        result = await self._gql(query, {"board": board_id, "limit": _MONDAY_UPDATES_WINDOW})
         if isinstance(result, Err):
             return result
         boards = result.value.get("boards") or []

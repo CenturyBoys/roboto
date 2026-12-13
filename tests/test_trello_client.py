@@ -237,3 +237,71 @@ async def test_http_error_is_err_with_trello_domain() -> None:
         assert result.error.kind == "trello"
     finally:
         await http.aclose()
+
+
+# --- RNF7: paginação por before + backoff/retry (sleep no-op, nada dorme) -------------------------
+async def _nosleep(_: float) -> None:
+    """Sleep injetável no-op — garante que os testes de retry não durmam de verdade."""
+
+
+async def test_list_cards_follows_before_pagination() -> None:
+    # 1ª página CHEIA (1000 cards dummy) → segue com before=<id do último>; 2ª página curta → fim.
+    full_page = [{"id": f"c{i}"} for i in range(1000)]
+    calls = {"n": 0}
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        calls["n"] += 1
+        if calls["n"] == 1:
+            assert "before" not in request.url.params  # 1ª página sem cursor
+            return httpx.Response(200, json=full_page)
+        assert request.url.params["before"] == "c999"  # carrega o id do último da pág. anterior
+        return httpx.Response(200, json=[{"id": "tail"}])  # página curta → fim
+
+    http = httpx.AsyncClient(transport=httpx.MockTransport(handler))
+    try:
+        trello = TrelloHttpClient(KEY, TOKEN, client=http, sleep=_nosleep)
+        result = await trello.list_cards("b1")
+        assert isinstance(result, Ok)
+        assert len(result.value) == 1001  # 1000 + 1: as duas páginas concatenadas
+        assert result.value[-1]["id"] == "tail"
+        assert calls["n"] == 2
+    finally:
+        await http.aclose()
+
+
+async def test_list_cards_retries_on_503_then_ok() -> None:
+    calls = {"n": 0}
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        calls["n"] += 1
+        if calls["n"] == 1:
+            return httpx.Response(503, text="indisponível")  # transitório → retenta
+        return httpx.Response(200, json=[{"id": "card1"}])  # página curta → 1 página só
+
+    http = httpx.AsyncClient(transport=httpx.MockTransport(handler))
+    try:
+        trello = TrelloHttpClient(KEY, TOKEN, client=http, sleep=_nosleep)
+        result = await trello.list_cards("b1")
+        assert isinstance(result, Ok)
+        assert [c["id"] for c in result.value] == ["card1"]
+        assert calls["n"] == 2  # retry funcionou
+    finally:
+        await http.aclose()
+
+
+async def test_list_cards_gives_up_after_bounded_attempts() -> None:
+    calls = {"n": 0}
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        calls["n"] += 1
+        return httpx.Response(503, text="boom")  # sempre 5xx transitório
+
+    http = httpx.AsyncClient(transport=httpx.MockTransport(handler))
+    try:
+        trello = TrelloHttpClient(KEY, TOKEN, client=http, sleep=_nosleep)
+        result = await trello.list_cards("b1")
+        assert isinstance(result, Err)
+        assert result.error.kind == "trello"
+        assert calls["n"] == 4  # 1 original + 3 retries, então desiste
+    finally:
+        await http.aclose()

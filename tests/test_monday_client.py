@@ -197,3 +197,83 @@ async def test_http_error_is_err_with_monday_domain() -> None:
         assert result.error.kind == "monday"
     finally:
         await http.aclose()
+
+
+# --- RNF7: paginação por cursor (next_items_page) + backoff/retry (sleep no-op) -------------------
+async def _nosleep(_: float) -> None:
+    """Sleep injetável no-op — garante que os testes de retry não durmam de verdade."""
+
+
+async def test_items_page_follows_cursor() -> None:
+    calls = {"n": 0}
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        calls["n"] += 1
+        body = json.loads(request.content)
+        if calls["n"] == 1:
+            assert "items_page" in body["query"]  # 1ª página via items_page
+            return httpx.Response(
+                200,
+                json={
+                    "data": {
+                        "boards": [{"items_page": {"cursor": "CUR2", "items": [{"id": "1"}]}}]
+                    }
+                },
+            )
+        # 2ª página via next_items_page carregando o cursor
+        assert "next_items_page" in body["query"]
+        assert body["variables"]["cursor"] == "CUR2"
+        return httpx.Response(
+            200, json={"data": {"next_items_page": {"cursor": None, "items": [{"id": "2"}]}}}
+        )
+
+    http = httpx.AsyncClient(transport=httpx.MockTransport(handler))
+    try:
+        monday = MondayHttpClient(TOKEN, client=http, sleep=_nosleep)
+        result = await monday.items_page("123", 100, None)
+        assert isinstance(result, Ok)
+        assert [i["id"] for i in result.value] == ["1", "2"]  # as duas páginas concatenadas
+        assert calls["n"] == 2
+    finally:
+        await http.aclose()
+
+
+async def test_items_page_retries_on_429_with_retry_after_zero() -> None:
+    calls = {"n": 0}
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        calls["n"] += 1
+        if calls["n"] == 1:
+            return httpx.Response(429, headers={"Retry-After": "0"}, text="rate limit")
+        return httpx.Response(
+            200,
+            json={"data": {"boards": [{"items_page": {"cursor": None, "items": [{"id": "9"}]}}]}},
+        )
+
+    http = httpx.AsyncClient(transport=httpx.MockTransport(handler))
+    try:
+        monday = MondayHttpClient(TOKEN, client=http, sleep=_nosleep)
+        result = await monday.items_page("123", 25, None)
+        assert isinstance(result, Ok)
+        assert result.value[0]["id"] == "9"
+        assert calls["n"] == 2  # retry após 429 honrando Retry-After: 0
+    finally:
+        await http.aclose()
+
+
+async def test_items_page_gives_up_after_bounded_attempts() -> None:
+    calls = {"n": 0}
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        calls["n"] += 1
+        return httpx.Response(503, text="boom")  # sempre 5xx transitório
+
+    http = httpx.AsyncClient(transport=httpx.MockTransport(handler))
+    try:
+        monday = MondayHttpClient(TOKEN, client=http, sleep=_nosleep)
+        result = await monday.items_page("123", 25, None)
+        assert isinstance(result, Err)
+        assert result.error.kind == "monday"
+        assert calls["n"] == 4  # 1 original + 3 retries, então desiste
+    finally:
+        await http.aclose()

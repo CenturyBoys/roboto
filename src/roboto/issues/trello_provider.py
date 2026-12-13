@@ -55,7 +55,9 @@ concreto, NÃO aqui; nenhum segredo vive neste módulo.
 
 from __future__ import annotations
 
-from collections.abc import Mapping, Sequence
+import asyncio
+import logging
+from collections.abc import Awaitable, Callable, Mapping, Sequence
 from typing import Any, Protocol
 
 from roboto.issues.port import (
@@ -428,10 +430,23 @@ class TrelloIssueProvider:
 
 import httpx  # noqa: E402  (import tardio: mantém o adapter puro no topo do módulo)
 
+from roboto.issues._http import request_with_retry  # noqa: E402
+
+_LOG = logging.getLogger(__name__)
+
 _BASE = "https://api.trello.com/1"
 
 # campos pedidos ao Trello no ``get_card`` — o que o ``_to_issue`` do adapter consome.
 _CARD_FIELDS = "idShort,shortLink,name,desc,idList,idBoard,closed,idLabels,url"
+
+# o Trello CAPA o tamanho da página em 1000; pedimos ``_TRELLO_PAGE`` e, quando a página vem cheia,
+# seguimos com ``before=<id do último>`` até uma página curta ou o teto DURO de páginas/itens.
+_TRELLO_PAGE = 1000
+_TRELLO_MAX_PAGES = 20
+# janela FIXA de labels da board (o Trello capa labels em 1000; uma board jamais chega perto).
+_TRELLO_LABELS_LIMIT = 1000
+# janela FIXA de comentários recentes da board (gatilho por comentário #166 só quer os RECENTES).
+_TRELLO_COMMENTS_LIMIT = 1000
 
 
 def _trello_status_err(label: str, exc: httpx.HTTPStatusError) -> Err[Error]:
@@ -452,10 +467,12 @@ class TrelloHttpClient:
         *,
         client: httpx.AsyncClient | None = None,
         timeout: float = 30.0,
+        sleep: Callable[[float], Awaitable[None]] = asyncio.sleep,
     ) -> None:
         self._auth_params = {"key": key, "token": token}
         self._client = client
         self._timeout = timeout
+        self._sleep = sleep
 
     def _params(self, extra: Mapping[str, str] | None = None) -> dict[str, str]:
         """``key``/``token`` SEMPRE + os params específicos da chamada."""
@@ -465,17 +482,46 @@ class TrelloHttpClient:
         return params
 
     async def list_cards(self, board_id: str) -> Result[list[TrelloJson], Error]:
+        """``GET /boards/{id}/cards?limit=1000`` com PAGINAÇÃO por ``before=<id do último>`` (RNF7):
+        o Trello CAPA o tamanho da página, então seguimos páginas até uma vir CURTA (< limite =
+        acabou) ou bater o teto duro (``_TRELLO_MAX_PAGES``). Mantém o SHAPE que o adapter consome
+        (array de cards). Se truncar no teto com página cheia, loga um aviso (nunca em silêncio)."""
         owns = self._client is None
         client = (
             self._client if self._client is not None else httpx.AsyncClient(timeout=self._timeout)
         )
         try:
-            resp = await client.get(
-                f"{_BASE}/boards/{board_id}/cards", params=self._params()
-            )
-            resp.raise_for_status()
-            data = resp.json()
-            return Ok([raw for raw in data if isinstance(raw, Mapping)])
+            cards: list[TrelloJson] = []
+            before: str | None = None
+            pages = 0
+            while True:
+                extra = {"limit": str(_TRELLO_PAGE)}
+                if before:
+                    extra["before"] = before
+
+                async def _thunk(e: dict[str, str] = extra) -> httpx.Response:
+                    return await client.get(
+                        f"{_BASE}/boards/{board_id}/cards", params=self._params(e)
+                    )
+
+                resp = await request_with_retry(_thunk, sleep=self._sleep)
+                resp.raise_for_status()
+                page = [raw for raw in resp.json() if isinstance(raw, Mapping)]
+                cards.extend(page)
+                pages += 1
+                if len(page) < _TRELLO_PAGE or pages >= _TRELLO_MAX_PAGES:
+                    if len(page) >= _TRELLO_PAGE and pages >= _TRELLO_MAX_PAGES:
+                        _LOG.warning(
+                            "list_cards %s: teto de %d páginas atingido com %d cards; há MAIS",
+                            board_id,
+                            _TRELLO_MAX_PAGES,
+                            len(cards),
+                        )
+                    break
+                before = str(page[-1].get("id", "")) or None
+                if before is None:
+                    break
+            return Ok(cards)
         except httpx.HTTPStatusError as exc:
             return _trello_status_err(f"list_cards {board_id}", exc)
         except httpx.HTTPError as exc:
@@ -491,9 +537,14 @@ class TrelloHttpClient:
         )
         try:
             # ``labels=true`` traz os objetos de label (id+name); ``idMembers`` vem nos fields.
-            resp = await client.get(
-                f"{_BASE}/cards/{card_id}",
-                params=self._params({"fields": _CARD_FIELDS, "labels": "true", "members": "false"}),
+            resp = await request_with_retry(
+                lambda: client.get(
+                    f"{_BASE}/cards/{card_id}",
+                    params=self._params(
+                        {"fields": _CARD_FIELDS, "labels": "true", "members": "false"}
+                    ),
+                ),
+                sleep=self._sleep,
             )
             resp.raise_for_status()
             data = resp.json()
@@ -514,9 +565,12 @@ class TrelloHttpClient:
             self._client if self._client is not None else httpx.AsyncClient(timeout=self._timeout)
         )
         try:
-            resp = await client.post(
-                f"{_BASE}/cards",
-                params=self._params({"idList": list_id, "name": name, "desc": desc}),
+            resp = await request_with_retry(
+                lambda: client.post(
+                    f"{_BASE}/cards",
+                    params=self._params({"idList": list_id, "name": name, "desc": desc}),
+                ),
+                sleep=self._sleep,
             )
             resp.raise_for_status()
             data = resp.json()
@@ -540,7 +594,10 @@ class TrelloHttpClient:
                 k: ("true" if v is True else "false" if v is False else str(v))
                 for k, v in fields.items()
             }
-            resp = await client.put(f"{_BASE}/cards/{card_id}", params=self._params(extra))
+            resp = await request_with_retry(
+                lambda: client.put(f"{_BASE}/cards/{card_id}", params=self._params(extra)),
+                sleep=self._sleep,
+            )
             resp.raise_for_status()
             return Ok(None)
         except httpx.HTTPStatusError as exc:
@@ -557,9 +614,12 @@ class TrelloHttpClient:
             self._client if self._client is not None else httpx.AsyncClient(timeout=self._timeout)
         )
         try:
-            resp = await client.get(
-                f"{_BASE}/boards/{board_id}/lists",
-                params=self._params({"fields": "id,name"}),
+            resp = await request_with_retry(
+                lambda: client.get(
+                    f"{_BASE}/boards/{board_id}/lists",
+                    params=self._params({"fields": "id,name"}),
+                ),
+                sleep=self._sleep,
             )
             resp.raise_for_status()
             data = resp.json()
@@ -578,9 +638,12 @@ class TrelloHttpClient:
             self._client if self._client is not None else httpx.AsyncClient(timeout=self._timeout)
         )
         try:
-            resp = await client.post(
-                f"{_BASE}/cards/{card_id}/actions/comments",
-                params=self._params({"text": text}),
+            resp = await request_with_retry(
+                lambda: client.post(
+                    f"{_BASE}/cards/{card_id}/actions/comments",
+                    params=self._params({"text": text}),
+                ),
+                sleep=self._sleep,
             )
             resp.raise_for_status()
             return Ok(None)
@@ -598,9 +661,12 @@ class TrelloHttpClient:
             self._client if self._client is not None else httpx.AsyncClient(timeout=self._timeout)
         )
         try:
-            resp = await client.get(
-                f"{_BASE}/cards/{card_id}/actions",
-                params=self._params({"filter": "commentCard"}),
+            resp = await request_with_retry(
+                lambda: client.get(
+                    f"{_BASE}/cards/{card_id}/actions",
+                    params=self._params({"filter": "commentCard"}),
+                ),
+                sleep=self._sleep,
             )
             resp.raise_for_status()
             data = resp.json()
@@ -619,9 +685,12 @@ class TrelloHttpClient:
             self._client if self._client is not None else httpx.AsyncClient(timeout=self._timeout)
         )
         try:
-            resp = await client.post(
-                f"{_BASE}/cards/{card_id}/idLabels",
-                params=self._params({"value": label_id}),
+            resp = await request_with_retry(
+                lambda: client.post(
+                    f"{_BASE}/cards/{card_id}/idLabels",
+                    params=self._params({"value": label_id}),
+                ),
+                sleep=self._sleep,
             )
             resp.raise_for_status()
             return Ok(None)
@@ -639,8 +708,11 @@ class TrelloHttpClient:
             self._client if self._client is not None else httpx.AsyncClient(timeout=self._timeout)
         )
         try:
-            resp = await client.delete(
-                f"{_BASE}/cards/{card_id}/idLabels/{label_id}", params=self._params()
+            resp = await request_with_retry(
+                lambda: client.delete(
+                    f"{_BASE}/cards/{card_id}/idLabels/{label_id}", params=self._params()
+                ),
+                sleep=self._sleep,
             )
             resp.raise_for_status()
             return Ok(None)
@@ -653,14 +725,23 @@ class TrelloHttpClient:
                 await client.aclose()
 
     async def get_board_labels(self, board_id: str) -> Result[list[TrelloJson], Error]:
+        """``GET /boards/{id}/labels?limit=1000`` — passa um ``limit`` EXPLÍCITO (RNF7: sem cap
+        silencioso). Uma board jamais tem mais labels que o teto do Trello (1000), então não há
+        paginação por ``before`` aqui — o ``limit`` explícito já cobre a completude. Retry 429/5xx.
+        """
         owns = self._client is None
         client = (
             self._client if self._client is not None else httpx.AsyncClient(timeout=self._timeout)
         )
         try:
-            resp = await client.get(
-                f"{_BASE}/boards/{board_id}/labels",
-                params=self._params({"fields": "id,name,color"}),
+            resp = await request_with_retry(
+                lambda: client.get(
+                    f"{_BASE}/boards/{board_id}/labels",
+                    params=self._params(
+                        {"fields": "id,name,color", "limit": str(_TRELLO_LABELS_LIMIT)}
+                    ),
+                ),
+                sleep=self._sleep,
             )
             resp.raise_for_status()
             data = resp.json()
@@ -679,9 +760,12 @@ class TrelloHttpClient:
             self._client if self._client is not None else httpx.AsyncClient(timeout=self._timeout)
         )
         try:
-            resp = await client.post(
-                f"{_BASE}/cards/{card_id}/idMembers",
-                params=self._params({"value": member}),
+            resp = await request_with_retry(
+                lambda: client.post(
+                    f"{_BASE}/cards/{card_id}/idMembers",
+                    params=self._params({"value": member}),
+                ),
+                sleep=self._sleep,
             )
             resp.raise_for_status()
             return Ok(None)
@@ -694,29 +778,53 @@ class TrelloHttpClient:
                 await client.aclose()
 
     async def list_recent_comments(self, board_id: str) -> Result[list[TrelloJson], Error]:
-        """``GET /boards/{id}/actions?filter=commentCard`` → ações de comentário recentes da board.
-        O adapter lê ``card_idShort`` (achatado de ``data.card.idShort``), ``id`` e ``data.text``;
-        achatamos o ``idShort`` do card aninhado para o topo do dict de cada ação."""
+        """``GET /boards/{id}/actions?filter=commentCard&limit=1000`` com PAGINAÇÃO por
+        ``before=<id da última ação>`` (RNF7): o Trello CAPA actions por página, então seguimos
+        páginas até uma vir CURTA (acabou) ou bater o teto duro (``_TRELLO_MAX_PAGES``). O adapter
+        lê ``card_idShort`` (achatado de ``data.card.idShort``), ``id`` e ``data.text``; achatamos o
+        ``idShort`` do card aninhado para o topo do dict de cada ação. Se truncar, loga. Retry."""
         owns = self._client is None
         client = (
             self._client if self._client is not None else httpx.AsyncClient(timeout=self._timeout)
         )
         try:
-            resp = await client.get(
-                f"{_BASE}/boards/{board_id}/actions",
-                params=self._params({"filter": "commentCard"}),
-            )
-            resp.raise_for_status()
             out: list[TrelloJson] = []
-            for raw in resp.json():
-                if not isinstance(raw, Mapping):
-                    continue
-                action = dict(raw)
-                data = action.get("data")
-                card = data.get("card") if isinstance(data, Mapping) else None
-                if isinstance(card, Mapping) and isinstance(card.get("idShort"), int):
-                    action["card_idShort"] = card["idShort"]  # achata p/ a forma do adapter
-                out.append(action)
+            before: str | None = None
+            pages = 0
+            while True:
+                extra = {"filter": "commentCard", "limit": str(_TRELLO_COMMENTS_LIMIT)}
+                if before:
+                    extra["before"] = before
+
+                async def _thunk(e: dict[str, str] = extra) -> httpx.Response:
+                    return await client.get(
+                        f"{_BASE}/boards/{board_id}/actions", params=self._params(e)
+                    )
+
+                resp = await request_with_retry(_thunk, sleep=self._sleep)
+                resp.raise_for_status()
+                page = [raw for raw in resp.json() if isinstance(raw, Mapping)]
+                for raw in page:
+                    action = dict(raw)
+                    data = action.get("data")
+                    card = data.get("card") if isinstance(data, Mapping) else None
+                    if isinstance(card, Mapping) and isinstance(card.get("idShort"), int):
+                        action["card_idShort"] = card["idShort"]  # achata p/ a forma do adapter
+                    out.append(action)
+                pages += 1
+                if len(page) < _TRELLO_COMMENTS_LIMIT or pages >= _TRELLO_MAX_PAGES:
+                    if len(page) >= _TRELLO_COMMENTS_LIMIT and pages >= _TRELLO_MAX_PAGES:
+                        _LOG.warning(
+                            "list_recent_comments %s: teto de %d páginas atingido com %d ações; "
+                            "há MAIS",
+                            board_id,
+                            _TRELLO_MAX_PAGES,
+                            len(out),
+                        )
+                    break
+                before = str(page[-1].get("id", "")) or None
+                if before is None:
+                    break
             return Ok(out)
         except httpx.HTTPStatusError as exc:
             return _trello_status_err(f"list_recent_comments {board_id}", exc)

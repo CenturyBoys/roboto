@@ -10,6 +10,7 @@ criação (devolve o ref JSON), transições/comentários/assignee (``Ok(None)``
 from __future__ import annotations
 
 import base64
+import json
 
 import httpx
 
@@ -163,5 +164,91 @@ async def test_http_error_is_err_with_jira_domain() -> None:
         result = await jira.get_issue("PROJ-404")
         assert isinstance(result, Err)
         assert result.error.kind == "jira"
+    finally:
+        await http.aclose()
+
+
+# --- RNF7: paginação por nextPageToken + backoff/retry (sleep injetado no-op, nada dorme) ---------
+async def _nosleep(_: float) -> None:
+    """Sleep injetável no-op — garante que os testes de retry não durmam de verdade."""
+
+
+async def test_search_issues_follows_next_page_token() -> None:
+    calls = {"n": 0}
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        calls["n"] += 1
+        body = json.loads(request.content)
+        if calls["n"] == 1:
+            assert "nextPageToken" not in body  # 1ª página não leva token
+            return httpx.Response(
+                200, json={"issues": [{"key": "PROJ-1"}], "nextPageToken": "TK2"}
+            )
+        assert body["nextPageToken"] == "TK2"  # 2ª página carrega o token
+        return httpx.Response(200, json={"issues": [{"key": "PROJ-2"}]})  # sem token → fim
+
+    http = httpx.AsyncClient(transport=httpx.MockTransport(handler))
+    try:
+        jira = JiraHttpClient(SITE, EMAIL, TOKEN, client=http, sleep=_nosleep)
+        result = await jira.search_issues("PROJ", "project = PROJ", 50)
+        assert isinstance(result, Ok)
+        assert [i["key"] for i in result.value] == ["PROJ-1", "PROJ-2"]  # ambas as páginas
+        assert calls["n"] == 2
+    finally:
+        await http.aclose()
+
+
+async def test_search_issues_retries_on_503_then_ok() -> None:
+    calls = {"n": 0}
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        calls["n"] += 1
+        if calls["n"] == 1:
+            return httpx.Response(503, text="indisponível")  # transitório → retenta
+        return httpx.Response(200, json={"issues": [{"key": "PROJ-9"}]})
+
+    http = httpx.AsyncClient(transport=httpx.MockTransport(handler))
+    try:
+        jira = JiraHttpClient(SITE, EMAIL, TOKEN, client=http, sleep=_nosleep)
+        result = await jira.search_issues("PROJ", "jql", 50)
+        assert isinstance(result, Ok)
+        assert [i["key"] for i in result.value] == ["PROJ-9"]
+        assert calls["n"] == 2  # retry funcionou
+    finally:
+        await http.aclose()
+
+
+async def test_search_issues_gives_up_after_bounded_attempts() -> None:
+    calls = {"n": 0}
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        calls["n"] += 1
+        return httpx.Response(503, text="boom")  # sempre 5xx transitório → esgota tentativas
+
+    http = httpx.AsyncClient(transport=httpx.MockTransport(handler))
+    try:
+        jira = JiraHttpClient(SITE, EMAIL, TOKEN, client=http, sleep=_nosleep)
+        result = await jira.search_issues("PROJ", "jql", 50)
+        assert isinstance(result, Err)
+        assert result.error.kind == "jira"
+        assert calls["n"] == 4  # 1 original + 3 retries = teto de tentativas, então desiste
+    finally:
+        await http.aclose()
+
+
+async def test_non_retryable_500_is_err_without_retry() -> None:
+    """500 NÃO está no conjunto retentável (só 502/503/504 e 429) → vira Err na 1ª tentativa."""
+    calls = {"n": 0}
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        calls["n"] += 1
+        return httpx.Response(500, text="erro real")
+
+    http = httpx.AsyncClient(transport=httpx.MockTransport(handler))
+    try:
+        jira = JiraHttpClient(SITE, EMAIL, TOKEN, client=http, sleep=_nosleep)
+        result = await jira.get_issue("PROJ-1")
+        assert isinstance(result, Err)
+        assert calls["n"] == 1  # sem retry em status não-transitório
     finally:
         await http.aclose()
