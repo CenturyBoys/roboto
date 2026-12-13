@@ -33,8 +33,15 @@
 > `configured`; o card habilita/desabilita por credencial (selo "falta credencial" + dica), e a
 > troca de um SaaS sem credencial é recusada com `400`. Guia de teste humano em
 > **`docs/issue-providers.md`** (env vars por provedor + como testar ao vivo + o que é `workspace`).
-> **Follow-ups restantes:** de-para de status por projeto/board validado no setup (R2); se o provider
-> nativo rodar dentro de um `run`, o commit do espelho pode virar efeito de outbox.
+> **Hardening (branch `feat/P-hardening-provedores`):** **RNF7** paginação + backoff/rate-limit nos
+> clientes SaaS ✓ (já na `main` via #453); **RF3** de→para de status + colunas Monday configuráveis
+> por env **e** editor visual no cockpit (`/issue-status-map`, card "Status do board → nosso fluxo") ✓;
+> **RNF3** cifra opt-in dos segredos no `app_config` via `ROBOTO_SECRET_KEY` (Fernet, sem chave =
+> plaintext como hoje, unseal tolerante a legado) ✓.
+> **Follow-ups restantes:** **RNF4** (escrita externa via outbox exactly-once) — NÃO feito: é refactor
+> arquitetural cross-cutting, não follow-up; o retry/backoff do RNF7 já cobre a falha transitória na
+> prática; tratar como design próprio quando houver necessidade. Rotação de chave/re-seal (RNF3) e
+> secret-store externo (Vault/KMS) ficam como evolução.
 >
 > **Princípio-âncora:** *determinismo primeiro* — o mapeamento entre o modelo de cada provedor e o
 > nosso **modelo canônico** é feito por **código**, nunca por decisão de LLM. A issue continua sendo

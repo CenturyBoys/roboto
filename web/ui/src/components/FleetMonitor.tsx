@@ -3,6 +3,7 @@ import { getOverview } from '@/lib/api'
 import type { Overview } from '@/types'
 import { AutonomyControl } from './AutonomyControl'
 import { IssueProviderControl } from './IssueProviderControl'
+import { IssueStatusMapEditor } from './IssueStatusMapEditor'
 import { MinorsToggle } from './MinorsToggle'
 import { AutoMergeToggle } from './AutoMergeToggle'
 import { Card } from './ui/card'
@@ -38,6 +39,7 @@ export function FleetMonitor() {
     <div className="space-y-4" data-testid="fleet-monitor">
       <AutonomyControl />
       <IssueProviderControl />
+      <IssueStatusMapEditor />
       <MinorsToggle />
       <AutoMergeToggle />
       {/* saúde num golpe: ativos / fila / falhas / dead-letters */}

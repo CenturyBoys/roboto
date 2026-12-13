@@ -60,7 +60,11 @@ from roboto.app.session_hub import SessionHub
 from roboto.app.task_class import TaskType, classificar_task, is_single_deliverable
 from roboto.app.tmux_copilot import session_name
 from roboto.app.tool_usage import ToolUsage, summarize
-from roboto.issues.port import Forge, IssueId, PrId
+from roboto.config import IssueProvidersConfig
+from roboto.issues.jira_provider import DEFAULT_STATUS_MAP as JIRA_DEFAULT_STATUS_MAP
+from roboto.issues.monday_provider import DEFAULT_STATUS_MAP as MONDAY_DEFAULT_STATUS_MAP
+from roboto.issues.port import Forge, IssueId, PrId, StatusCanonico
+from roboto.issues.trello_provider import DEFAULT_STATUS_MAP as TRELLO_DEFAULT_STATUS_MAP
 from roboto.llm.decide import Decider
 from roboto.llm.port import ModelGateway
 from roboto.orchestrator.model import (
@@ -295,6 +299,9 @@ def console_routes(
     issue_provider: str = "github",  # ROBOTO_ISSUE_PROVIDER: origem das issues (trilha P)
     # origens SELECIONÁVEIS (credencial presente): github/native sempre; SaaS só com cred (P)
     issue_providers_configured: Sequence[str] = ("github", "native"),
+    # config de issue-backends com que o daemon BOOTOU (RF3): base do de→para que o cockpit edita e
+    # do cálculo de `pending_restart` (salvo ≠ o que subiu no boot). None = sem SaaS configurado.
+    issue_backends: IssueProvidersConfig | None = None,
     # getter HTTP do catálogo de modelos (injetável p/ teste); None = httpx real (lazy no boot).
     model_catalog_get: HttpGetter | None = None,
 ) -> list[BaseRoute]:
@@ -441,6 +448,145 @@ def console_routes(
         os.environ["ROBOTO_ISSUE_PROVIDER"] = value
         await store.set_app_config({"ROBOTO_ISSUE_PROVIDER": value}, datetime.now(UTC))
         return JSONResponse(_issue_provider_state())
+
+    # de→para de status POR-SaaS (RF3): o board de cada SaaS nomeia seus status à sua maneira
+    # (ex.: "Working on it" no Monday) e o cockpit mapeia nome-nativo → slug canônico do fleet. O
+    # SALVO (``<PROVIDER>_STATUS_MAP`` no os.environ) é o que o PRÓXIMO boot usa; o daemon EM
+    # EXECUÇÃO já instanciou o adapter com o mapa do boot (``issue_backends``) — por isso mudar aqui
+    # PERSISTE e vale no restart (mesmo padrão do motor/origem). GitHub/native não têm de→para
+    # configurável (labels canônicas), então só jira/monday/trello aparecem.
+    _STATUS_MAP_SAAS = ("jira", "monday", "trello")
+    _STATUS_MAP_ENV = {
+        "jira": "JIRA_STATUS_MAP",
+        "monday": "MONDAY_STATUS_MAP",
+        "trello": "TRELLO_STATUS_MAP",
+    }
+    _STATUS_MAP_DEFAULT = {
+        "jira": JIRA_DEFAULT_STATUS_MAP,
+        "monday": MONDAY_DEFAULT_STATUS_MAP,
+        "trello": TRELLO_DEFAULT_STATUS_MAP,
+    }
+    # colunas do Monday (ids do board): env key → campo de `issue_backends` (base do restart).
+    _MONDAY_COLUMN_ENV = {
+        "status": "MONDAY_STATUS_COLUMN",
+        "labels": "MONDAY_LABELS_COLUMN",
+        "people": "MONDAY_PEOPLE_COLUMN",
+        "body": "MONDAY_BODY_COLUMN",
+    }
+    _VALID_SLUGS = frozenset(s.value for s in StatusCanonico)
+    # SaaS com de→para editável = configurados ∩ {jira,monday,trello}, preservando a ordem canônica.
+    _configured_status_saas = tuple(
+        s for s in _STATUS_MAP_SAAS if s in set(issue_providers_configured)
+    )
+
+    def _saved_status_map(provider: str) -> dict[str, str]:
+        """Mapa SALVO (native→slug) = JSON do os.environ da chave do provedor (vazio → {})."""
+        raw = os.environ.get(_STATUS_MAP_ENV[provider], "")
+        if not raw.strip():
+            return {}
+        try:
+            parsed = json.loads(raw)
+        except ValueError:
+            return {}
+        return {str(k): str(v) for k, v in parsed.items()} if isinstance(parsed, dict) else {}
+
+    def _booted_status_map(provider: str) -> dict[str, str]:
+        """Mapa com que o daemon BOOTOU (de `issue_backends`), já como native→slug (str)."""
+        if issue_backends is None:
+            return {}
+        booted = getattr(issue_backends, f"{provider}_status_map", {})
+        return {str(k): str(v) for k, v in dict(booted).items()}
+
+    def _monday_saved_columns() -> dict[str, str]:
+        return {field: os.environ.get(env, "") for field, env in _MONDAY_COLUMN_ENV.items()}
+
+    def _monday_booted_columns() -> dict[str, str]:
+        if issue_backends is None:
+            return {field: "" for field in _MONDAY_COLUMN_ENV}
+        return {
+            "status": issue_backends.monday_status_column,
+            "labels": issue_backends.monday_labels_column,
+            "people": issue_backends.monday_people_column,
+            "body": issue_backends.monday_body_column,
+        }
+
+    def _issue_status_map_state() -> dict[str, object]:
+        providers: dict[str, object] = {}
+        for provider in _configured_status_saas:
+            saved = _saved_status_map(provider)
+            default = {k: v.value for k, v in _STATUS_MAP_DEFAULT[provider].items()}
+            pending = saved != _booted_status_map(provider)
+            entry: dict[str, object] = {
+                "map": saved,
+                "default": default,
+                "pending_restart": pending,
+            }
+            if provider == "monday":
+                columns = _monday_saved_columns()
+                entry["columns"] = columns
+                # pending se o mapa OU qualquer coluna divergir do boot
+                entry["pending_restart"] = pending or columns != _monday_booted_columns()
+            providers[provider] = entry
+        return {"providers": providers}
+
+    async def issue_status_map_get(request: Request) -> JSONResponse:
+        if _unauthorized(request):
+            return JSONResponse({"error": "unauthorized"}, status_code=401)
+        return JSONResponse(_issue_status_map_state())
+
+    async def issue_status_map_set(request: Request) -> JSONResponse:
+        # persiste no app_config + os.environ; vale no RESTART (o adapter em execução já tem o
+        # mapa do boot). Validação dura: provedor configurado; VALORES do mapa = slugs canônicos;
+        # nativas não-vazias e únicas (mapa vazio é permitido = "zero regras", cai no default).
+        if _unauthorized(request):
+            return JSONResponse({"error": "unauthorized"}, status_code=401)
+        payload = await request.json()
+        if not isinstance(payload, dict):
+            return JSONResponse({"error": "payload inválido"}, status_code=400)
+        provider = str(payload.get("provider", "")).strip()
+        if provider not in _configured_status_saas:
+            return JSONResponse(
+                {"error": f"provedor inválido: {provider!r} "
+                          f"(use {list(_configured_status_saas)})"},
+                status_code=400,
+            )
+        raw_map = payload.get("map", {})
+        if not isinstance(raw_map, dict):
+            return JSONResponse({"error": "map deve ser um objeto native→slug"}, status_code=400)
+        natives: list[str] = []
+        clean: dict[str, str] = {}
+        for native, slug in raw_map.items():
+            name = str(native).strip()
+            if not name:
+                return JSONResponse(
+                    {"error": "nome de status nativo vazio (toda linha precisa de um nome)"},
+                    status_code=400,
+                )
+            if name in natives:
+                return JSONResponse(
+                    {"error": f"status nativo duplicado: {name!r}"}, status_code=400
+                )
+            value = str(slug).strip()
+            if value not in _VALID_SLUGS:
+                return JSONResponse(
+                    {"error": f"slug canônico inválido: {value!r} "
+                              f"(válidos: {sorted(_VALID_SLUGS)})"},
+                    status_code=400,
+                )
+            natives.append(name)
+            clean[name] = value
+        when = datetime.now(UTC)
+        serialized = json.dumps(clean, ensure_ascii=False)
+        os.environ[_STATUS_MAP_ENV[provider]] = serialized
+        await store.set_app_config({_STATUS_MAP_ENV[provider]: serialized}, when)
+        if provider == "monday":
+            raw_cols = payload.get("columns", {})
+            cols = raw_cols if isinstance(raw_cols, dict) else {}
+            for field, env in _MONDAY_COLUMN_ENV.items():
+                col_value = str(cols.get(field, "")).strip()
+                os.environ[env] = col_value
+                await store.set_app_config({env: col_value}, when)
+        return JSONResponse(_issue_status_map_state())
 
     async def costs(request: Request) -> JSONResponse:
         if _unauthorized(request):
@@ -1666,6 +1812,8 @@ def console_routes(
         Route("/engine", engine_set, methods=["PUT"]),
         Route("/issue-provider", issue_provider_get),
         Route("/issue-provider", issue_provider_set, methods=["PUT"]),
+        Route("/issue-status-map", issue_status_map_get),
+        Route("/issue-status-map", issue_status_map_set, methods=["PUT"]),
         Route("/accounts", accounts_list),
         Route("/models/catalog", models_catalog),
         Route("/accounts", accounts_save, methods=["POST"]),
@@ -1694,6 +1842,7 @@ def build_console(
     engine: str = "",
     issue_provider: str = "github",
     issue_providers_configured: Sequence[str] = ("github", "native"),
+    issue_backends: IssueProvidersConfig | None = None,
     model_catalog_get: HttpGetter | None = None,
 ) -> Starlette:
     return Starlette(
@@ -1704,6 +1853,7 @@ def build_console(
             live_models=live_models, live_accounts=live_accounts, engine=engine,
             issue_provider=issue_provider,
             issue_providers_configured=issue_providers_configured,
+            issue_backends=issue_backends,
             model_catalog_get=model_catalog_get,
         )
     )

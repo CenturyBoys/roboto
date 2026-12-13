@@ -31,6 +31,7 @@ from roboto.orchestrator.model import (
     Session,
     SessionEvent,
 )
+from roboto.orchestrator.secretbox import ConfigCipher
 from roboto.orchestrator.store import interaction_qa_events
 
 _RUN_COLS = (
@@ -169,15 +170,18 @@ def _row_to_interaction(row: Any) -> Interaction:
 class PostgresStore:
     """Store sobre Postgres. Construa via ``await PostgresStore.connect(dsn)``."""
 
-    def __init__(self, pool: Any) -> None:
+    def __init__(self, pool: Any, *, cipher: ConfigCipher | None = None) -> None:
         self._pool = pool
+        # cipher opt-in (RNF3): None = app_config em claro (hoje); não-None = cifra os valores-
+        # segredo ao gravar e decifra ao ler. Único ponto de cifra (chokepoint no store).
+        self._cipher = cipher
         # backend nativo de issues (Trilha P, #448): construído uma vez sobre o MESMO pool.
         self._native_issue_store: PgNativeIssueStore | None = None
 
     @classmethod
-    async def connect(cls, dsn: str) -> PostgresStore:
+    async def connect(cls, dsn: str, *, cipher: ConfigCipher | None = None) -> PostgresStore:
         pool = await asyncpg.create_pool(dsn)
-        return cls(pool)
+        return cls(pool, cipher=cipher)
 
     async def close(self) -> None:
         await self._pool.close()
@@ -832,11 +836,15 @@ class PostgresStore:
     async def get_app_config(self) -> dict[str, str]:
         async with self._pool.acquire() as conn:
             rows = await conn.fetch("SELECT key, value FROM app_config")
-            return {r["key"]: r["value"] for r in rows}
+            raw = {r["key"]: r["value"] for r in rows}
+        # chokepoint da cifra (RNF3): decifra os valores-segredo; legado em claro passa inalterado.
+        return self._cipher.unseal(raw) if self._cipher is not None else raw
 
     async def set_app_config(self, values: dict[str, str], now: datetime) -> None:
+        # chokepoint da cifra (RNF3): grava os valores-segredo CIFRADOS no banco.
+        to_store = self._cipher.seal(values) if self._cipher is not None else values
         async with self._pool.acquire() as conn, conn.transaction():
-            for key, value in values.items():
+            for key, value in to_store.items():
                 await conn.execute(
                     """
                     INSERT INTO app_config (key, value, updated_at)

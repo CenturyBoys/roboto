@@ -9,7 +9,7 @@ import { useToast } from './ui/toast'
 // continuam SEMPRE no GitHub: origem da issue e Pull Request são coisas separadas.
 // `enabled` NÃO é estático: um backend é SELECIONÁVEL sse está em `state.configured` (github/native
 // sempre; cada SaaS só quando as credenciais estão configuradas). Este mapa é só ícone/label/hint.
-const ISSUE_PROVIDERS: Record<string, { icon: string; label: string; hint: string }> = {
+export const ISSUE_PROVIDERS: Record<string, { icon: string; label: string; hint: string }> = {
   github: { icon: '🐙', label: 'GitHub', hint: 'Issues no GitHub (padrão).' },
   native: { icon: '🗂️', label: 'Nativa', hint: 'Postgres + espelho em .roboto/issues.' },
   jira: { icon: '🟦', label: 'Jira', hint: 'Issues no Jira.' },

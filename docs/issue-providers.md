@@ -63,6 +63,51 @@ escolhida no boot.
     são issues reais: para um teste ao vivo, o operador cria o próprio issue/item/card no seu
     workspace e aponta o fleet para ele.
 
+## 3.1 Ajustando o de→para de status (status real do seu board)
+
+O fleet fala um vocabulário **canônico** de status; cada adapter traduz desse vocabulário para o
+nome **nativo** do seu board (status do Jira, rótulo da coluna do Monday, nome da list do Trello).
+O de→para que vem de fábrica usa nomes em **inglês** (`To Do`, `In Progress`, `Done`, …) — um board
+real quase sempre difere disso (em português, com fases próprias). Quando os nomes não batem, o
+status cai no fallback (`backlog`) e a projeção fica errada.
+
+Para corrigir, informe o de→para do **seu** board por variável de ambiente. O valor é um **objeto
+JSON** `{"nome-no-seu-board": "slug-canônico"}` (nome nativo → slug). Vale no **próximo restart**.
+
+Os **slugs canônicos** válidos são: `backlog`, `to-do`, `in-progress`, `in-review`, `blocked`,
+`waiting`, `done`, `failed`. Um slug fora dessa lista faz o daemon **falhar-rápido no boot** (erro
+nomeando os válidos) — melhor barrar que projetar status errado em silêncio.
+
+| Env var | Provedor | O que mapeia |
+| --- | --- | --- |
+| `JIRA_STATUS_MAP` | Jira | **nome do status** do workflow → slug |
+| `MONDAY_STATUS_MAP` | Monday | **rótulo da coluna de status** → slug |
+| `TRELLO_STATUS_MAP` | Trello | **nome da list** (o Trello não tem campo "status") → slug |
+
+Exemplo (Jira em português):
+
+```bash
+JIRA_STATUS_MAP='{"A Fazer":"to-do","Em andamento":"in-progress","Concluído":"done"}'
+```
+
+Omitir a env var (ou deixá-la vazia) mantém o **default** em inglês do adapter — o comportamento de
+hoje, intocado.
+
+### Colunas do Monday
+
+O Monday é **orientado a colunas**, e os **ids** das colunas de um board real raramente são os
+ids-default (`status`/`tags`/`person`/`long_text`). Aponte os ids reais com:
+
+| Env var | Coluna | Default |
+| --- | --- | --- |
+| `MONDAY_STATUS_COLUMN` | status | `status` |
+| `MONDAY_LABELS_COLUMN` | tags/labels | `tags` |
+| `MONDAY_PEOPLE_COLUMN` | pessoas (assignee) | `person` |
+| `MONDAY_BODY_COLUMN` | long-text (corpo da issue) | `long_text` |
+
+Cada uma é **opcional**: vazia = usa o default do adapter. Combine-as com o `MONDAY_STATUS_MAP` para
+casar tanto a coluna certa quanto os rótulos dela. Também **vale no próximo restart**.
+
 ## 4. Como a troca se comporta
 
 - A troca **persiste** no `app_config` e **vale no próximo restart** — ela **não** troca a origem
@@ -72,3 +117,34 @@ escolhida no boot.
   JIRA_EMAIL, JIRA_API_TOKEN e reinicie"*).
 - Se o daemon subir com `ROBOTO_ISSUE_PROVIDER=<saas>` **sem** as credenciais, ele **falha-rápido no
   boot** (`ValueError` nomeando as env vars) em vez de cair calado no GitHub.
+
+## 5. Segredos no banco (cifra opcional)
+
+Por padrão, os tokens persistidos no `app_config` (GitHub, Telegram, OpenRouter, Jira/Monday/Trello,
+Tavily, STT, `PROVIDER_ACCOUNTS`) ficam **em claro** no banco — o comportamento de sempre. Para
+**cifrá-los em repouso** (RNF3), defina a chave-mestra `ROBOTO_SECRET_KEY` no ambiente:
+
+- **Sem** `ROBOTO_SECRET_KEY` → nada muda (valores em claro, byte-idêntico a hoje). A cifra é
+  **opt-in**.
+- **Com** `ROBOTO_SECRET_KEY` → ao gravar, os **valores-segredo** são cifrados (prefixo `enc:v1:`);
+  ao ler, são decifrados de volta para quem consome. Status maps, ids de coluna e flags **não** são
+  segredo e seguem em claro.
+
+### Gerar a chave
+
+```bash
+python -c "from cryptography.fernet import Fernet; print(Fernet.generate_key().decode())"
+```
+
+Guarde o valor como `ROBOTO_SECRET_KEY` **apenas no ambiente** (ansible-vault em prod, `.env`/compose
+em dev). A chave-mestra **nunca** entra no `app_config` nem no git — ela protege o banco, então não
+pode viver dentro dele.
+
+### Ligar é não-quebrante
+
+Ligar a chave num banco existente é seguro: os **valores antigos em claro continuam legíveis** (a
+leitura tolera o legado sem prefixo) e as **novas gravações passam a ser cifradas**. Não há migração
+obrigatória. (Re-cifrar os valores legados é opcional e fica para uma rotina futura de rotação.)
+
+> **Atenção:** quem tem a chave decifra tudo; quem **perde** a chave **não recupera** os valores já
+> cifrados. Trate `ROBOTO_SECRET_KEY` como um segredo crítico, com backup fora do banco.

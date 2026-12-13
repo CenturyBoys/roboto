@@ -8,6 +8,7 @@ código; aqui só lemos e validamos. Carregamento retorna `Result` (D1): faltou 
 
 from __future__ import annotations
 
+import json
 from collections.abc import Mapping
 from dataclasses import dataclass, field
 
@@ -48,6 +49,18 @@ class IssueProvidersConfig:
     monday_api_token: str = ""  # token da monday API (admin → API) (MONDAY_API_TOKEN)
     trello_key: str = ""  # app key do Trello (trello.com/app-key) (TRELLO_KEY)
     trello_token: str = ""  # token do Trello (trello.com/app-key) (TRELLO_TOKEN)
+    # de→para de status POR-PROVEDOR (RF3): nome-nativo-do-board → slug canônico (string). Vazio =
+    # usa o default (em inglês) do adapter. Guardamos como ``Mapping[str, str]`` (desacoplado do
+    # domínio de issues); a fábrica converte o slug p/ ``StatusCanonico`` (falha se inválido).
+    jira_status_map: Mapping[str, str] = field(default_factory=dict)  # JIRA_STATUS_MAP (JSON)
+    monday_status_map: Mapping[str, str] = field(default_factory=dict)  # MONDAY_STATUS_MAP (JSON)
+    trello_status_map: Mapping[str, str] = field(default_factory=dict)  # TRELLO_STATUS_MAP (JSON)
+    # ids das colunas do Monday (board real raramente usa os ids-default). "" = usa o default do
+    # adapter (status/tags/person/long_text). RF3.
+    monday_status_column: str = ""  # MONDAY_STATUS_COLUMN (coluna de status)
+    monday_labels_column: str = ""  # MONDAY_LABELS_COLUMN (coluna de tags/labels)
+    monday_people_column: str = ""  # MONDAY_PEOPLE_COLUMN (coluna de pessoas/assignee)
+    monday_body_column: str = ""  # MONDAY_BODY_COLUMN (coluna long-text do corpo)
 
 
 @dataclass(frozen=True)
@@ -164,6 +177,13 @@ SETTABLE_KEYS: tuple[str, ...] = (
     "MONDAY_API_TOKEN",  # token da monday API (admin → API) — backend SaaS
     "TRELLO_KEY",  # app key do Trello (trello.com/app-key) — backend SaaS
     "TRELLO_TOKEN",  # token do Trello (trello.com/app-key) — backend SaaS
+    "JIRA_STATUS_MAP",  # de→para de status do Jira (JSON nome-nativo→slug) — RF3
+    "MONDAY_STATUS_MAP",  # de→para de status do Monday (JSON nome-nativo→slug) — RF3
+    "MONDAY_STATUS_COLUMN",  # id da coluna de status do Monday (override do default) — RF3
+    "MONDAY_LABELS_COLUMN",  # id da coluna de tags/labels do Monday (override) — RF3
+    "MONDAY_PEOPLE_COLUMN",  # id da coluna de pessoas/assignee do Monday (override) — RF3
+    "MONDAY_BODY_COLUMN",  # id da coluna long-text do corpo do Monday (override) — RF3
+    "TRELLO_STATUS_MAP",  # de→para de status do Trello (JSON nome-da-list→slug) — RF3
     "ROBOTO_CHAT_ID",
     "ROBOTO_BASE_BRANCH",
     "ROBOTO_REPO_BASES",  # base POR-REPO (#331): "org/be:main,org/fe:develop"
@@ -252,6 +272,28 @@ def _parse_repo_bases(raw: str) -> dict[str, str]:
     return _parse_repo_map(raw, ",")
 
 
+def _parse_status_map(raw: str) -> Mapping[str, str] | None:
+    """Parseia um de→para de status (RF3): JSON objeto ``{nome-nativo: slug-canônico}``, ambos
+    strings. Vazio/ausente → ``{}``. ``None`` sinaliza INVÁLIDO (JSON malformado, ou não-objeto, ou
+    valor/chave que não seja string) — o chamador (``load_config``) transforma em ``Err`` falando o
+    nome da env var. Guardamos o slug como texto (desacoplado do domínio); a fábrica o valida."""
+    text = (raw or "").strip()
+    if not text:
+        return {}
+    try:
+        parsed = json.loads(text)
+    except (ValueError, TypeError):
+        return None
+    if not isinstance(parsed, dict):
+        return None
+    out: dict[str, str] = {}
+    for key, value in parsed.items():
+        if not isinstance(key, str) or not isinstance(value, str):
+            return None
+        out[key] = value
+    return out
+
+
 def load_config(env: Mapping[str, str]) -> Result[Config, Error]:
     """Monta o `Config` a partir de um mapa de ambiente (injetável em teste)."""
     missing = [k for k in _REQUIRED if not env.get(k)]
@@ -275,6 +317,19 @@ def load_config(env: Mapping[str, str]) -> Result[Config, Error]:
     maxtok_raw = env.get("ROBOTO_MAX_TOKENS", "0")
     if not maxtok_raw.isdigit():
         return Err(Error("config", f"ROBOTO_MAX_TOKENS inválido: {maxtok_raw!r}"))
+
+    # de→para de status POR-PROVEDOR (RF3): JSON objeto nome-nativo→slug. Malformado = falha-rápido.
+    jira_status_map = _parse_status_map(env.get("JIRA_STATUS_MAP", ""))
+    if jira_status_map is None:
+        return Err(Error("config", "JIRA_STATUS_MAP inválido: espere um objeto JSON string→string"))
+    monday_status_map = _parse_status_map(env.get("MONDAY_STATUS_MAP", ""))
+    if monday_status_map is None:
+        msg = "MONDAY_STATUS_MAP inválido: espere um objeto JSON string→string"
+        return Err(Error("config", msg))
+    trello_status_map = _parse_status_map(env.get("TRELLO_STATUS_MAP", ""))
+    if trello_status_map is None:
+        msg = "TRELLO_STATUS_MAP inválido: espere um objeto JSON string→string"
+        return Err(Error("config", msg))
 
     # auth do GitHub: modo PAT (GITHUB_API_TOKEN) OU GitHub App completo (D27/N3)
     has_app = bool(
@@ -323,6 +378,13 @@ def load_config(env: Mapping[str, str]) -> Result[Config, Error]:
                 monday_api_token=env.get("MONDAY_API_TOKEN", ""),
                 trello_key=env.get("TRELLO_KEY", ""),
                 trello_token=env.get("TRELLO_TOKEN", ""),
+                jira_status_map=jira_status_map,
+                monday_status_map=monday_status_map,
+                trello_status_map=trello_status_map,
+                monday_status_column=env.get("MONDAY_STATUS_COLUMN", ""),
+                monday_labels_column=env.get("MONDAY_LABELS_COLUMN", ""),
+                monday_people_column=env.get("MONDAY_PEOPLE_COLUMN", ""),
+                monday_body_column=env.get("MONDAY_BODY_COLUMN", ""),
             ),
             chat_id=env.get("ROBOTO_CHAT_ID", ""),
             base_branch=env.get("ROBOTO_BASE_BRANCH", "main"),

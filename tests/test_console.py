@@ -161,6 +161,100 @@ async def test_issue_provider_switch_persiste_e_sinaliza_restart(
         assert (await c.get("/issue-provider")).status_code == 401
 
 
+async def test_issue_status_map_edita_persiste_e_sinaliza_restart(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from roboto.config import IssueProvidersConfig
+
+    # AUTO-RESTAURA no teardown (os handlers mutam os.environ direto).
+    for k in (
+        "JIRA_STATUS_MAP", "MONDAY_STATUS_MAP",
+        "MONDAY_STATUS_COLUMN", "MONDAY_LABELS_COLUMN",
+        "MONDAY_PEOPLE_COLUMN", "MONDAY_BODY_COLUMN",
+    ):
+        monkeypatch.delenv(k, raising=False)
+    store = InMemoryStore()
+    hdr = {"authorization": f"Bearer {_TOKEN}"}
+    # jira + monday CONFIGURADOS (github/native/trello não entram no de→para editável);
+    # bootou com um status_map do jira → trocar o SALVO sinaliza restart.
+    backends = IssueProvidersConfig(jira_status_map={"Backlog": "backlog"})
+    app = build_console(
+        store, tenant="acme", token=_TOKEN,
+        issue_providers_configured=("github", "native", "jira", "monday"),
+        issue_backends=backends,
+    )
+    async with httpx.AsyncClient(
+        transport=httpx.ASGITransport(app=app), base_url="http://console"
+    ) as c:
+        got = (await c.get("/issue-status-map", headers=hdr)).json()
+        provs = got["providers"]
+        # só jira + monday (github/native sem de→para; trello não configurado)
+        assert set(provs) == {"jira", "monday"}
+        # jira: map SALVO vazio (nada no env) ≠ bootado ({Backlog:backlog}) → pending_restart
+        assert provs["jira"]["map"] == {}
+        assert provs["jira"]["default"]["To Do"] == "to-do"  # default do adapter (slug canônico)
+        assert provs["jira"]["pending_restart"] is True
+        # monday traz as 4 colunas; sem de→para ainda; bootou vazio → nada pendente
+        assert set(provs["monday"]["columns"]) == {"status", "labels", "people", "body"}
+        assert provs["monday"]["pending_restart"] is False
+        assert "columns" not in provs["jira"]
+        # PUT jira com um mapa VÁLIDO → persiste (os.environ + app_config) e ecoa o estado
+        ok = await c.put(
+            "/issue-status-map",
+            json={"provider": "jira", "map": {"Backlog": "backlog", "Em teste": "in-review"}},
+            headers=hdr,
+        )
+        assert ok.status_code == 200
+        import json as _json
+
+        saved = _json.loads((await store.get_app_config())["JIRA_STATUS_MAP"])
+        assert saved == {"Backlog": "backlog", "Em teste": "in-review"}
+        echoed = ok.json()["providers"]["jira"]["map"]
+        assert echoed == {"Backlog": "backlog", "Em teste": "in-review"}
+        # PUT monday com colunas → persiste as 4 chaves
+        okm = await c.put(
+            "/issue-status-map",
+            json={
+                "provider": "monday",
+                "map": {"Working on it": "in-progress"},
+                "columns": {"status": "status5", "labels": "tags", "people": "pessoa",
+                            "body": "texto"},
+            },
+            headers=hdr,
+        )
+        assert okm.status_code == 200
+        cfg = await store.get_app_config()
+        assert cfg["MONDAY_STATUS_COLUMN"] == "status5" and cfg["MONDAY_BODY_COLUMN"] == "texto"
+        assert okm.json()["providers"]["monday"]["columns"]["labels"] == "tags"
+        # slug inválido → 400 nomeando o slug ruim
+        bad = await c.put(
+            "/issue-status-map",
+            json={"provider": "jira", "map": {"X": "nope"}}, headers=hdr,
+        )
+        assert bad.status_code == 400 and "nope" in bad.json()["error"]
+        # native vazio → 400
+        empty = await c.put(
+            "/issue-status-map",
+            json={"provider": "jira", "map": {"  ": "backlog"}}, headers=hdr,
+        )
+        assert empty.status_code == 400
+        # provedor não configurado (trello) → 400
+        nope = await c.put(
+            "/issue-status-map",
+            json={"provider": "trello", "map": {}}, headers=hdr,
+        )
+        assert nope.status_code == 400
+        # provedor desconhecido → 400
+        assert (
+            await c.put("/issue-status-map", json={"provider": "xpto", "map": {}}, headers=hdr)
+        ).status_code == 400
+        # 401 guards
+        assert (await c.get("/issue-status-map")).status_code == 401
+        assert (
+            await c.put("/issue-status-map", json={"provider": "jira", "map": {}})
+        ).status_code == 401
+
+
 async def test_healthz_reports_engine() -> None:
     store = InMemoryStore()
     app = build_console(store, tenant="acme", token=_TOKEN, engine="claude_code")

@@ -21,11 +21,13 @@ from roboto.issues.factory import (
     configured_issue_providers,
 )
 from roboto.issues.github_provider import GithubForge, GithubIssueProvider, GithubPrProvider
+from roboto.issues.jira_provider import DEFAULT_STATUS_MAP as JIRA_DEFAULT_STATUS_MAP
 from roboto.issues.jira_provider import JiraIssueProvider
+from roboto.issues.monday_provider import DEFAULT_STATUS_MAP as MONDAY_DEFAULT_STATUS_MAP
 from roboto.issues.monday_provider import MondayIssueProvider
 from roboto.issues.native_provider import NativeIssueProvider
 from roboto.issues.native_store import InMemoryNativeIssueStore
-from roboto.issues.port import PrId, Provider, PrRef
+from roboto.issues.port import PrId, Provider, PrRef, StatusCanonico
 from roboto.issues.trello_provider import TrelloIssueProvider
 from roboto.result import Ok, Result
 
@@ -172,6 +174,89 @@ def test_configured_issue_providers_lists_github_native_plus_configured_saas() -
         "monday",
         "trello",
     ]
+
+
+# --- RF3: de→para de status + colunas Monday configuráveis por env --------------------------------
+
+
+def test_jira_status_map_override_flows_to_adapter() -> None:
+    client = FakeGithubClient()
+    store = InMemoryNativeIssueStore()
+    saas = IssueProvidersConfig(
+        jira_base_url="x", jira_email="e", jira_api_token="t",
+        jira_status_map={"Em andamento": "in-progress"},
+    )
+    provider = build_issue_provider("jira", **_kwargs(client, store), saas=saas)  # type: ignore[arg-type]
+    assert isinstance(provider, JiraIssueProvider)
+    # o override chega ao adapter: o nome nativo do board mapeia para o slug canônico.
+    assert provider._status_map["Em andamento"] == StatusCanonico.IN_PROGRESS
+
+
+def test_empty_status_map_keeps_adapter_default() -> None:
+    client = FakeGithubClient()
+    store = InMemoryNativeIssueStore()
+    saas = IssueProvidersConfig(jira_base_url="x", jira_email="e", jira_api_token="t")
+    provider = build_issue_provider("jira", **_kwargs(client, store), saas=saas)  # type: ignore[arg-type]
+    assert isinstance(provider, JiraIssueProvider)
+    # sem override → o adapter mantém seu DEFAULT_STATUS_MAP (caminho de hoje, byte-a-byte).
+    assert provider._status_map == dict(JIRA_DEFAULT_STATUS_MAP)
+
+
+def test_invalid_slug_fails_fast_naming_valid_slugs() -> None:
+    client = FakeGithubClient()
+    store = InMemoryNativeIssueStore()
+    saas = IssueProvidersConfig(
+        jira_base_url="x", jira_email="e", jira_api_token="t",
+        jira_status_map={"X": "nope"},
+    )
+    with pytest.raises(ValueError, match="StatusCanonico") as exc:
+        build_issue_provider("jira", **_kwargs(client, store), saas=saas)  # type: ignore[arg-type]
+    # nomeia os slugs válidos (ao menos um canônico conhecido aparece).
+    assert "in-progress" in str(exc.value)
+
+
+def test_monday_column_and_status_overrides_flow_to_adapter() -> None:
+    client = FakeGithubClient()
+    store = InMemoryNativeIssueStore()
+    saas = IssueProvidersConfig(
+        monday_api_token="t",
+        monday_status_map={"Em andamento": "in-progress"},
+        monday_status_column="status5",
+        monday_body_column="long_text_3",
+    )
+    provider = build_issue_provider("monday", **_kwargs(client, store), saas=saas)  # type: ignore[arg-type]
+    assert isinstance(provider, MondayIssueProvider)
+    assert provider._status_map["Em andamento"] == StatusCanonico.IN_PROGRESS
+    assert provider._status_column_id == "status5"  # override aplicado
+    assert provider._body_column_id == "long_text_3"
+    # colunas NÃO sobrescritas mantêm o default do adapter.
+    assert provider._labels_column_id == "tags"
+    assert provider._people_column_id == "person"
+
+
+def test_monday_empty_config_keeps_all_defaults() -> None:
+    client = FakeGithubClient()
+    store = InMemoryNativeIssueStore()
+    saas = IssueProvidersConfig(monday_api_token="t")
+    provider = build_issue_provider("monday", **_kwargs(client, store), saas=saas)  # type: ignore[arg-type]
+    assert isinstance(provider, MondayIssueProvider)
+    assert provider._status_map == dict(MONDAY_DEFAULT_STATUS_MAP)
+    assert provider._status_column_id == "status"
+    assert provider._labels_column_id == "tags"
+    assert provider._people_column_id == "person"
+    assert provider._body_column_id == "long_text"
+
+
+def test_trello_status_map_override_flows_to_adapter() -> None:
+    client = FakeGithubClient()
+    store = InMemoryNativeIssueStore()
+    saas = IssueProvidersConfig(
+        trello_key="k", trello_token="t",
+        trello_status_map={"Fazendo": "in-progress"},
+    )
+    provider = build_issue_provider("trello", **_kwargs(client, store), saas=saas)  # type: ignore[arg-type]
+    assert isinstance(provider, TrelloIssueProvider)
+    assert provider._status_map["Fazendo"] == StatusCanonico.IN_PROGRESS
 
 
 def test_unknown_fails_fast() -> None:
