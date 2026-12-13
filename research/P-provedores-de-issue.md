@@ -21,9 +21,13 @@
 > **P3 #449** — cockpit/console cross-provider (`IssueSource`→`Forge`, breakdown, árvore) ✓;
 > **P4 #450** `JiraIssueProvider`, **P5 #451** `MondayIssueProvider`, **P6 #452** `TrelloIssueProvider`
 > — a partir dos docs oficiais + cliente estrutural mockado + 1 issue de teste cada ✓.
-> **Follow-ups restantes:** clientes httpx reais dos 3 SaaS (factory rejeita com erro claro até lá);
-> UI do cockpit p/ mostrar/trocar o provedor ativo (`ROBOTO_ISSUE_PROVIDER` já é `SETTABLE_KEY`);
-> se o provider nativo um dia rodar dentro de um `run`, o commit do espelho pode virar efeito de outbox.
+> **UI do cockpit** ✓ — card "Origem das issues" no Monitor (`IssueProviderControl`): github/native
+> selecionáveis, Jira/Monday/Trello visíveis como "em breve"; endpoint `/issue-provider` GET/PUT
+> espelha o switcher de motor (persiste no `app_config`, vale no restart). Parecer de UX via sub-agente.
+> **Follow-ups restantes:** clientes httpx reais dos 3 SaaS (factory + endpoint rejeitam com erro
+> claro até lá; ao chegar o cliente, adicionar o slug a `_ISSUE_PROVIDER_ACTIVE` + `enabled` no front);
+> rodar o vitest novo quando o toolchain subir p/ Node 24; se o provider nativo rodar dentro de um
+> `run`, o commit do espelho pode virar efeito de outbox.
 >
 > **Princípio-âncora:** *determinismo primeiro* — o mapeamento entre o modelo de cada provedor e o
 > nosso **modelo canônico** é feito por **código**, nunca por decisão de LLM. A issue continua sendo
