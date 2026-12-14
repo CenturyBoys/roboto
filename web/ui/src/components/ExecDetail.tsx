@@ -225,25 +225,26 @@ export function ExecDetail({
           </button>
         </div>
       )}
-      {/* Balcão GUIADO de DoR (#455): na fase de REFINO, os botões soltos "Aplicar/Implementar" dão
-          lugar ao fluxo ESCALONADO gateado pela prontidão da issue — a mesma peça do IssueRefine.
-          Standalone aqui: passamos o `dor` que o card de cabeçalho já carregou (evita re-fetch) e
-          deixamos o DorGate auto-buscar a autonomia. onDispatchRun abre o run novo nesta própria view;
-          onRefreshIssue recarrega a issue (corpo pós-aplicar) + o feed contínuo. */}
-      {e.agent === 'refine' && issueNum !== null && (
-        <DorGate
-          number={issueNum}
-          dor={issue?.dor}
-          onDispatchRun={onOpenRun}
-          onRefreshIssue={() => {
-            getIssue(issueNum).then(setIssue).catch(() => {})
-            void loadIssueFeed()
-          }}
-        />
-      )}
       {applyMsg && <p className="text-xs text-accent">{applyMsg}</p>}
     </div>
   )
+
+  // Balcão GUIADO de DoR (#455): vai como o ÚLTIMO BALÃO do feed (footer do Timeline), dentro da
+  // conversa — não como bloco solto no topo. A conversa "termina" nas opções (Refinar/Aplicar/
+  // Implementar, gateadas pela prontidão). `dor` já carregado no cabeçalho (evita re-fetch); a
+  // autonomia o DorGate auto-busca. onDispatchRun abre o run novo aqui; onRefreshIssue recarrega.
+  const dorFooter =
+    e.agent === 'refine' && issueNum !== null ? (
+      <DorGate
+        number={issueNum}
+        dor={issue?.dor}
+        onDispatchRun={onOpenRun}
+        onRefreshIssue={() => {
+          getIssue(issueNum).then(setIssue).catch(() => {})
+          void loadIssueFeed()
+        }}
+      />
+    ) : null
 
   return (
     <div className="flex min-h-0 flex-1 flex-col gap-2">
@@ -324,6 +325,7 @@ export function ExecDetail({
           }}
           fill
           header={threadHeader}
+          footer={dorFooter}
           issueEvents={issueFeed?.events}
           phases={issueFeed?.phases}
         />

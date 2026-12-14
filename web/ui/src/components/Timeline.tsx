@@ -68,6 +68,7 @@ export function Timeline({
   onChange,
   fill = false,
   header,
+  footer,
   issueEvents,
   phases,
 }: {
@@ -79,6 +80,7 @@ export function Timeline({
   onChange: () => void
   fill?: boolean // chat-first: ocupa a altura toda (feed rola internamente) em vez de max-h-60vh
   header?: React.ReactNode // conteúdo extra no topo (ex.: tira de capítulos / ações da issue)
+  footer?: React.ReactNode // balão FINAL do feed, dentro da conversa (ex.: balcão de DoR/ações)
   // thread-por-issue (fatia 7): quando vem, a thread é o feed CONTÍNUO da issue (todos os runs),
   // agrupado por fase (refino→impl→…) com SUAS mensagens em cada fase — em vez do feed de 1 run.
   issueEvents?: FeedEvent[]
@@ -360,6 +362,9 @@ export function Timeline({
             ))}
           </div>
         )}
+        {/* balão FINAL (dentro da conversa): o balcão de ações/DoR assenta como a última bolha do
+            feed, não como um bloco solto no topo — a conversa "termina" nas opções do que fazer. */}
+        {footer && <div className="w-full max-w-[72ch] self-center">{footer}</div>}
         </div>
       </div>
 
