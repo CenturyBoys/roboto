@@ -216,3 +216,28 @@ def test_write_e_read_roundtrip(tmp_path: Path) -> None:
     dest = tmp_path / "sub" / "cache.json"  # cria o diretório
     assert write_credentials(str(dest), c) is True
     assert read_credentials(str(dest)) == c
+
+
+def test_write_preserva_campos_do_cli(tmp_path: Path) -> None:
+    # seat dedicado (A): o CLI escreve scopes/subscriptionType; ao regravar a linhagem, o container
+    # só atualiza os 3 campos OAuth e PRESERVA o resto — senão o credentials.json do bot quebraria.
+    dest = tmp_path / ".credentials.json"
+    dest.write_text(json.dumps({
+        "claudeAiOauth": {
+            "accessToken": "sk-ant-oat01-OLD",
+            "refreshToken": "rt-OLD",
+            "expiresAt": 1,
+            "scopes": ["user:inference"],
+            "subscriptionType": "max",
+        },
+        "outraChave": {"mantida": True},
+    }))
+    assert write_credentials(str(dest), Credentials("sk-ant-oat01-NEW", "rt-NEW", 9999)) is True
+    data = json.loads(dest.read_text())
+    o = data["claudeAiOauth"]
+    assert o["accessToken"] == "sk-ant-oat01-NEW"  # 3 campos OAuth atualizados
+    assert o["refreshToken"] == "rt-NEW"
+    assert o["expiresAt"] == 9999
+    assert o["scopes"] == ["user:inference"]  # extras do CLI preservados
+    assert o["subscriptionType"] == "max"
+    assert data["outraChave"] == {"mantida": True}  # chaves top-level preservadas
