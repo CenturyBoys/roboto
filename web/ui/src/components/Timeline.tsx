@@ -164,6 +164,18 @@ export function Timeline({
     const el = scrollRef.current
     if (el) el.scrollTop = el.scrollHeight
   }, [id])
+  // CONTEÚDO que cresce DEPOIS do scroll (footer do balcão de DoR que busca async, markdown, imagens)
+  // deixava a view acima da última mensagem. Enquanto GRUDADO, reancora no fim quando a altura muda.
+  useEffect(() => {
+    const el = scrollRef.current
+    const content = el?.firstElementChild
+    if (!el || !content || typeof ResizeObserver === 'undefined') return
+    const ro = new ResizeObserver(() => {
+      if (stuck) el.scrollTop = el.scrollHeight
+    })
+    ro.observe(content)
+    return () => ro.disconnect()
+  }, [stuck])
 
   async function decide(i: Interaction, answer: string) {
     if (!answer.trim()) return
