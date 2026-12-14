@@ -128,6 +128,22 @@ export interface IssueDetail {
   dor: Dor
 }
 
+// Balcão guiado de DoR (#455): veredito determinístico de prontidão da issue (GET /issues/{n}/
+// readiness). `blockers` = o MESMO gate por label que barra o implementar (ex.: status:blocked);
+// `has_pending_proposal`/`pending_execution_id` = há um refino COMPLETO aguardando o OK humano (D30).
+export interface ReadinessBlocker {
+  label: string
+  detail?: string
+}
+
+export interface Readiness {
+  ready: boolean
+  missing: string[]
+  blockers: ReadinessBlocker[]
+  has_pending_proposal: boolean
+  pending_execution_id?: number | null
+}
+
 export interface RefineStep {
   question: string | null
   draft: { title: string; body: string } | null

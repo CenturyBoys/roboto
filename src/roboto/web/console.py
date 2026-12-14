@@ -1267,6 +1267,59 @@ def console_routes(
             }
         )
 
+    async def issue_readiness(request: Request) -> JSONResponse:
+        # Balcão guiado de DoR (#455): veredito DETERMINÍSTICO de prontidão p/ o front gatear o
+        # Implementar sem adivinhar. Sem LLM: reusa `check_issue_readiness` (mesma base do
+        # `issue_detail`), os bloqueadores por label (#1046, gate do implementar) e detecta se há
+        # uma proposta de refino COMPLETA aguardando o OK do humano (D30).
+        if _unauthorized(request):
+            return JSONResponse({"error": "unauthorized"}, status_code=401)
+        repo = request.query_params.get("repo") or default_repo
+        number = int(request.path_params["number"])
+        if issues is None or not repo:
+            return JSONResponse({"error": "GitHub não configurado"}, status_code=409)
+        got = await issues.get_issue(IssueId.github(repo, number))
+        if isinstance(got, Err):
+            return JSONResponse({"error": got.error.message}, status_code=502)
+        title, body = got.value.title, got.value.body
+        v = check_issue_readiness(IssueDraft(title=title, body=body))
+        # blockers: MESMO gate por label que barra o implementar (`status:blocked` etc., #1046).
+        blockers: list[dict[str, str]] = []
+        labs = await issues.get_issue_labels(IssueId.github(repo, number))
+        if isinstance(labs, Ok):
+            for bl in blocking_labels(labs.value):
+                blockers.append({"label": bl, "detail": "issue marcada como bloqueada"})
+        # proposta pendente: refino COMPLETO (DONE) desta issue cujo corpo proposto ainda difere do
+        # corpo atual (≠ já aplicado). Pega o run de refine mais RECENTE com proposta não-vazia.
+        has_pending = False
+        pending_id: int | None = None
+        current = body.strip()
+        for r in sorted(
+            await store.list_runs(tenant, 200), key=lambda x: x.id, reverse=True
+        ):
+            if (
+                r.agent == "refine"
+                and r.repo == repo
+                and r.issue_id == str(number)
+                and r.state is RunState.DONE
+            ):
+                events = await store.session_events(r.id, 0, 500)
+                msgs = [e.text for e in events if e.kind == "message" and e.text.strip()]
+                proposed = _extract_proposal(msgs).strip()
+                if proposed and proposed != current:
+                    has_pending = True
+                    pending_id = r.id
+                break  # só o refino mais recente importa (o front re-checa após aplicar)
+        return JSONResponse(
+            {
+                "ready": v.ready,
+                "missing": v.missing,
+                "blockers": blockers,
+                "has_pending_proposal": has_pending,
+                "pending_execution_id": pending_id,
+            }
+        )
+
     async def issue_refine(request: Request) -> JSONResponse:
         # Conversa de refino (refiner/OpenRouter): transcript -> pergunta OU rascunho (Fatia 6).
         if _unauthorized(request):
@@ -2044,6 +2097,7 @@ def console_routes(
         Route("/issues/tree", issues_tree),
         Route("/issues/titles", issue_titles),
         Route("/issues/{number:int}", issue_detail),
+        Route("/issues/{number:int}/readiness", issue_readiness),
         Route("/issues/{number:int}/events", issue_events),
         Route("/issues/{number:int}/refine", issue_refine, methods=["POST"]),
         Route("/issues/{number:int}/refine-engine", refine_with_engine, methods=["POST"]),

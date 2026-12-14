@@ -923,6 +923,44 @@ async def test_issue_detail_with_dor() -> None:
         assert d["dor"]["ready"] is False and d["dor"]["missing"]  # DoR incompleto
 
 
+# corpo que passa o DoR estrutural: as 4 seções + 1 critério verificável sob 'Critérios de aceite'.
+_DOR_OK = (
+    "## Contexto\nblá\n## Escopo\nblá\n"
+    "## Critérios de aceite\n- [ ] faz X\n## DoD\nblá"
+)
+
+
+async def test_readiness_issue_pronta() -> None:
+    # balcão guiado de DoR (#455): issue completa → ready:true, missing:[] (determinístico).
+    store = InMemoryStore()
+    src = _FakeIssues([], body=_DOR_OK)
+    async with _console(store, issues=src, default_repo="acme/app") as c:
+        r = await c.get("/issues/180/readiness", headers=_AUTH)
+        assert r.status_code == 200
+        d = r.json()
+        assert d["ready"] is True and d["missing"] == []
+        assert d["blockers"] == []
+        assert d["has_pending_proposal"] is False and d["pending_execution_id"] is None
+
+
+async def test_readiness_issue_incompleta() -> None:
+    # issue vazia → ready:false com as seções que faltam (Contexto/Escopo/Critérios/DoD).
+    store = InMemoryStore()
+    src = _FakeIssues([], body="corpo sem seções nem critérios")
+    async with _console(store, issues=src, default_repo="acme/app") as c:
+        d = (await c.get("/issues/180/readiness", headers=_AUTH)).json()
+        assert d["ready"] is False
+        assert any("Contexto" in m for m in d["missing"])
+        assert any("DoD" in m for m in d["missing"])
+
+
+async def test_readiness_requires_token() -> None:
+    store = InMemoryStore()
+    src = _FakeIssues([], body=_DOR_OK)
+    async with _console(store, issues=src, default_repo="acme/app") as c:
+        assert (await c.get("/issues/180/readiness")).status_code == 401
+
+
 async def test_issue_refine_returns_question() -> None:
     store = InMemoryStore()
     async with _console(store, gateway=_FakeGateway("PERGUNTA: qual o DoD?")) as c:

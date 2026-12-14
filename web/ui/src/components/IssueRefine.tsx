@@ -1,11 +1,12 @@
 import { useEffect, useRef, useState } from 'react'
-import { dispatchEngineRefine, dispatchImplement, getIssue, refineIssue } from '@/lib/api'
+import { getHealth, getIssue, refineIssue } from '@/lib/api'
+import type { AutonomyLevel } from '@/lib/autonomy'
 import type { IssueDetail } from '@/types'
 import { BreakdownPanel } from './BreakdownPanel'
+import { DorGate } from './DorGate'
 import { MarkdownView } from './MarkdownView'
 import { Button } from './ui/button'
 import { Card, CardLabel, CardTitle } from './ui/card'
-import { useToast } from './ui/toast'
 
 type Bubble = { role: 'você' | 'refiner'; text: string }
 
@@ -22,48 +23,25 @@ export function IssueRefine({
 }) {
   const [detail, setDetail] = useState<IssueDetail | null>(null)
   const [error, setError] = useState<string | null>(null)
+  const [autonomy, setAutonomy] = useState<AutonomyLevel>('free')
   const [bubbles, setBubbles] = useState<Bubble[]>([])
   const [input, setInput] = useState('')
   const [busy, setBusy] = useState(false)
-  const [action, setAction] = useState<null | 'refine' | 'impl'>(null)
   const transcript = useRef<[string, string][]>([])
-  const toast = useToast()
 
   // só carrega o detalhe da issue — NÃO dispara o chat cego (era isso que incomodava)
-  useEffect(() => {
+  function loadIssue() {
     getIssue(number)
       .then(setDetail)
       .catch(() => setError('erro ao carregar a issue (token/GitHub?)'))
-  }, [number])
-
-  async function runWithEngine() {
-    if (action) return
-    setAction('refine')
-    try {
-      const { run_id } = await dispatchEngineRefine(number)
-      toast(`Refino disparado — execução #${run_id} ⚡`, 'success')
-      onOpenRun(run_id)
-    } catch {
-      toast('Erro ao disparar o motor (engine ligado no stack do PoC?)', 'error')
-    } finally {
-      setAction(null)
-    }
   }
-
-  // Executar PELO cockpit: enfileira a implementação (coda + abre PR). Só habilita com DoR pronta.
-  async function runImplement() {
-    if (action) return
-    setAction('impl')
-    try {
-      const { run_id } = await dispatchImplement(number)
-      toast(`Implementação disparada — execução #${run_id} ▶`, 'success')
-      onOpenRun(run_id)
-    } catch {
-      toast('Não deu p/ executar — a issue está pronta (DoR)? Aplique o refino antes.', 'error')
-    } finally {
-      setAction(null)
-    }
-  }
+  useEffect(loadIssue, [number])
+  // autonomia (careful/normal/free) p/ o balcão de DoR — só afeta o passo de APLICAR a proposta (D30).
+  useEffect(() => {
+    getHealth()
+      .then((h) => setAutonomy(((h.autonomy as AutonomyLevel) ?? 'free') || 'free'))
+      .catch(() => setAutonomy('free'))
+  }, [])
 
   async function sendQuick() {
     const t = input.trim()
@@ -94,40 +72,22 @@ export function IssueRefine({
         <CardTitle>{detail ? `#${detail.number} ${detail.title}` : `Issue #${number}`}</CardTitle>
         {error && <p className="text-xs text-destructive">{error}</p>}
         {detail && (
-          <>
-            <span
-              className={
-                detail.dor.ready
-                  ? 'text-xs font-bold text-success'
-                  : 'text-xs font-bold text-warning'
-              }
-            >
-              DoR: {detail.dor.ready ? 'pronta ✓' : `falta ${detail.dor.missing.join(', ')}`}
-            </span>
-            <div className="markdown-body mt-2 max-h-96 overflow-auto rounded border border-border bg-surface/40 p-3 text-sm">
-              <MarkdownView>{detail.body || '(sem corpo)'}</MarkdownView>
-            </div>
-          </>
+          <div className="markdown-body mt-2 max-h-96 overflow-auto rounded border border-border bg-surface/40 p-3 text-sm">
+            <MarkdownView>{detail.body || '(sem corpo)'}</MarkdownView>
+          </div>
         )}
-        <div className="mt-3 flex flex-wrap gap-2">
-          <Button variant="default" disabled={action !== null} onClick={() => void runWithEngine()}>
-            {action === 'refine' ? 'disparando…' : 'Refinar com o motor (lê o repo) ⚡'}
-          </Button>
-          <Button
-            variant="outline"
-            disabled={!detail?.dor.ready || action !== null}
-            title={detail?.dor.ready ? 'enfileira a implementação (coda + abre PR)' : 'issue precisa estar pronta (DoR)'}
-            onClick={() => void runImplement()}
-          >
-            {action === 'impl' ? 'disparando…' : '▶ Implementar (coda + PR)'}
-          </Button>
-        </div>
-        <p className="mt-1 text-xs text-muted">
-          <b>Refinar</b>: o Claude lê o repo (e pesquisa a web quando o tema é crítico) e propõe a
-          issue (acompanhe no feed). <b>Implementar</b>: só com a issue pronta (DoR) — o motor coda e
-          abre um PR (merge é seu, gate humano).
-        </p>
       </Card>
+
+      {/* Balcão GUIADO de DoR (#455): tira de status + botões CONTEXTUAIS gateados pela prontidão. */}
+      {detail && (
+        <DorGate
+          number={number}
+          dor={detail.dor}
+          autonomy={autonomy}
+          onDispatchRun={onOpenRun}
+          onRefreshIssue={loadIssue}
+        />
+      )}
 
       <BreakdownPanel number={number} />
 

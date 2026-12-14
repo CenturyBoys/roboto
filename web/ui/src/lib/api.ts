@@ -14,6 +14,7 @@ import type {
   Overview,
   PrDiff,
   ProviderAccountPublic,
+  Readiness,
   RefineStep,
   SetupStatus,
   StageModel,
@@ -74,6 +75,9 @@ export const getCosts = () => api<Costs>('/costs')
 export const getOverview = () => api<Overview>('/overview')
 export const listIssues = () => api<IssueList>('/issues')
 export const getIssue = (n: number) => api<IssueDetail>(`/issues/${n}`)
+// Balcão guiado de DoR (#455): veredito DETERMINÍSTICO de prontidão (sem LLM). Gateia o Implementar
+// no cockpit — DoR + bloqueadores por label + se há proposta de refino aguardando o OK humano (D30).
+export const getReadiness = (n: number) => api<Readiness>(`/issues/${n}/readiness`)
 // Mapa de issues (árvore/DAG): grafo que cruza as NOSSAS deps com as NATIVAS do GitHub.
 export const getIssueTree = () => api<IssueGraph>('/issues/tree')
 // Títulos por número (p/ a Frota): o tree só traz issues ABERTAS; isto resolve o título das FECHADAS
