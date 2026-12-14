@@ -36,6 +36,28 @@ Todas opcionais; só precisam estar presentes para habilitar o GitLab. Persistem
 O clone do GitLab usa o esquema `https://oauth2:<GITLAB_TOKEN>@<host>/<repo>.git` (o GitHub usa
 `x-access-token`). O token do forge ativo é escolhido automaticamente (`active_forge_token`).
 
+## Gerenciar repositórios & token pelo cockpit
+
+O card **"Repositórios do fleet"** no Monitor (logo abaixo de "Code forge") controla **quais
+repositórios** o fleet acompanha (poll, refino, PRs) e a **credencial git do forge** (token HTTPS).
+
+- **Adicionar repos por origin (vários):** cole a origin no campo — aceita a URL do repo
+  (`https://github.com/owner/repo`, com ou sem `.git`), a forma SSH (`git@github.com:owner/repo.git`)
+  ou `owner/nome`. Clique **Adicionar** (ou Enter). O backend normaliza tudo para `owner/repo`
+  canônico (grupos aninhados do GitLab — `group/sub/project` — são preservados). Dá pra adicionar
+  quantos quiser; remova pelo **✕** de cada linha.
+- **Repositório padrão:** marque **um** repo como padrão (★) — é o alvo default do refino.
+- **Token do GitHub (PAT):** campo de senha para **setar ou rotacionar** o token git/API. Deixe **em
+  branco para manter** o atual; quando há um configurado, o card mostra **"✓ definido"** (o segredo
+  **nunca** é exibido de volta). O token persiste em `GITHUB_API_TOKEN` no `app_config`, cifrado em
+  repouso quando `ROBOTO_SECRET_KEY` está setada.
+- **Vale no próximo restart:** salvar persiste `ROBOTO_REPOS`/`ROBOTO_DEFAULT_REPO` (e o token) e
+  sinaliza **"· exige restart"**; use o botão **Reiniciar para aplicar** — o daemon relê os repos no
+  boot.
+
+> **SSH (deploy key) é um próximo corte.** Nesta parte o transporte git segue **HTTPS/token**; o card
+> deixa só a dica "SSH (deploy key): em breve".
+
 ## Testar um forge GitLab ao vivo (passo a passo)
 
 1. Crie um projeto de teste no GitLab e um MR simples.

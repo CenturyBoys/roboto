@@ -83,6 +83,41 @@ from roboto.result import Err, Ok
 from roboto.web.viewer import VIEWER_HTML
 
 
+def normalize_repo(origin: str) -> str:
+    """Canoniza uma ORIGIN de repo em ``owner/repo`` (ou grupo aninhado do GitLab). HOST-AGNÓSTICO.
+
+    Aceita (e normaliza para o caminho DEPOIS do host, sem ``.git`` nem barras sobrando):
+      - ``https://github.com/owner/repo`` / ``…repo.git`` (qualquer host) → ``owner/repo``
+      - ``git@github.com:owner/repo.git`` (forma SSH) → ``owner/repo``
+      - ``owner/repo`` (já canônico; trim + tira ``.git``/barras) → ``owner/repo``
+      - grupos aninhados do GitLab (``group/sub/project``) são válidos (2+ segmentos).
+    Inválido (vazio, sem ``/``, menos de 2 segmentos) → ``ValueError`` nomeando a origin."""
+    raw = (origin or "").strip()
+
+    def _invalid() -> ValueError:
+        return ValueError(f"origin inválido: {raw!r} — use owner/repo ou a URL do repo")
+
+    if not raw:
+        raise _invalid()
+    path = raw
+    # URL com esquema (https://host/..., ssh://host/...): fica com o que vem depois do host.
+    if "://" in path:
+        after_scheme = path.split("://", 1)[1]
+        path = after_scheme.split("/", 1)[1] if "/" in after_scheme else ""
+    elif path.startswith("git@") or (":" in path and "/" not in path.split(":", 1)[0]):
+        # forma SSH scp-like: git@host:owner/repo(.git) → o caminho é o que vem depois do ":".
+        path = path.split(":", 1)[1] if ":" in path else path
+    # normaliza bordas: barras sobrando e sufixo .git.
+    path = path.strip().strip("/")
+    if path.endswith(".git"):
+        path = path[: -len(".git")]
+    path = path.strip("/")
+    segments = [s for s in path.split("/") if s]
+    if len(segments) < 2:
+        raise _invalid()
+    return "/".join(segments)
+
+
 def _extract_proposal(msgs: list[str]) -> str:
     """Corpo LIMPO da issue a partir das mensagens do motor (pré-preenche o "📝 Aplicar na issue").
 
@@ -313,6 +348,11 @@ def console_routes(
     forge_host: str = "",  # ROBOTO_FORGE_HOST: host self-hosted/Enterprise (Q2); "" = default forge
     # forges SELECIONÁVEIS (credencial presente): github sempre; gitlab só com token (Q5)
     forges_configured: Sequence[str] = ("github",),
+    # repos do fleet (card "Repositórios do fleet", #455): valores BOOTADOS p/ o cálculo de
+    # pending_restart (salvo no app_config ≠ o que subiu). `github_token_set` = há token do forge
+    # configurado (a UI mostra "✓ definido" sem o segredo). PART 1 = HTTPS/token; SSH é depois.
+    repos: Sequence[str] = (),
+    github_token_set: bool = False,
     # config de issue-backends com que o daemon BOOTOU (RF3): base do de→para que o cockpit edita e
     # do cálculo de `pending_restart` (salvo ≠ o que subiu no boot). None = sem SaaS configurado.
     issue_backends: IssueProvidersConfig | None = None,
@@ -522,6 +562,89 @@ def console_routes(
         os.environ["ROBOTO_FORGE"] = value
         await store.set_app_config({"ROBOTO_FORGE": value}, datetime.now(UTC))
         return JSONResponse(_forge_state())
+
+    # repositórios do fleet (card "Repositórios do fleet", #455): QUAIS repos o fleet acompanha
+    # (poll/refino/PRs) + a credencial git do forge (token HTTPS, PART 1). Mesmo padrão do motor/
+    # forge: o daemon lê ROBOTO_REPOS/ROBOTO_DEFAULT_REPO no BOOT, então editar aqui PERSISTE no
+    # app_config e vale no PRÓXIMO restart (`repos`/`default_repo` = os valores bootados). O token
+    # (GITHUB_API_TOKEN) é selado em repouso pela store (SECRET_KEYS) — NUNCA ecoamos de volta.
+    # SSH (deploy key) é um PRÓXIMO corte: o transporte segue HTTPS/token aqui.
+
+    def _saved_repos() -> list[str]:
+        """Repos SALVOS = ROBOTO_REPOS do os.environ (vírgula, trim, não-vazios). Vazio → o default
+        (espelha o fallback do config: ``repos or {default_repo}``)."""
+        raw = os.environ.get("ROBOTO_REPOS", "")
+        parsed = [p.strip() for p in raw.split(",") if p.strip()]
+        if parsed:
+            return parsed
+        default = os.environ.get("ROBOTO_DEFAULT_REPO", default_repo).strip()
+        return [default] if default else []
+
+    def _repos_state() -> dict[str, object]:
+        saved_default = os.environ.get("ROBOTO_DEFAULT_REPO", default_repo).strip()
+        saved = _saved_repos()
+        # pending se o conjunto salvo OU o default divergir do que o daemon bootou (compara como set
+        # p/ repos — a ordem não importa p/ o fleet; o default é comparado direto).
+        pending = set(saved) != set(repos) or saved_default != default_repo
+        return {
+            "repos": saved,
+            "default": saved_default,
+            "options_source": "manual",  # origem da lista: manual (futuro: descoberta via forge)
+            "token_set": bool(os.environ.get("GITHUB_API_TOKEN")),
+            "pending_restart": pending,
+        }
+
+    async def repos_get(request: Request) -> JSONResponse:
+        if _unauthorized(request):
+            return JSONResponse({"error": "unauthorized"}, status_code=401)
+        return JSONResponse(_repos_state())
+
+    async def repos_set(request: Request) -> JSONResponse:
+        # persiste no app_config + os.environ; vale no RESTART (o daemon leu os repos no boot).
+        # Validação dura: cada origin normaliza via normalize_repo (inválida → 400 nomeando-a);
+        # ≥1 repo e o default ∈ conjunto normalizado. Token OPCIONAL: só grava se não-vazio; NUNCA
+        # é ecoado de volta (a store sela GITHUB_API_TOKEN em repouso).
+        if _unauthorized(request):
+            return JSONResponse({"error": "unauthorized"}, status_code=401)
+        payload = await request.json()
+        if not isinstance(payload, dict):
+            return JSONResponse({"error": "payload inválido"}, status_code=400)
+        raw_repos = payload.get("repos", [])
+        if not isinstance(raw_repos, list):
+            return JSONResponse({"error": "repos deve ser uma lista de origins"}, status_code=400)
+        normalized: list[str] = []
+        for origin in raw_repos:
+            try:
+                canon = normalize_repo(str(origin))
+            except ValueError as exc:
+                return JSONResponse({"error": str(exc)}, status_code=400)
+            if canon not in normalized:  # dedupe preservando a ordem
+                normalized.append(canon)
+        if not normalized:
+            return JSONResponse(
+                {"error": "informe ao menos 1 repositório"}, status_code=400
+            )
+        try:
+            default_canon = normalize_repo(str(payload.get("default", "")))
+        except ValueError as exc:
+            return JSONResponse({"error": str(exc)}, status_code=400)
+        if default_canon not in normalized:
+            return JSONResponse(
+                {"error": f"o padrão {default_canon!r} precisa estar na lista de repositórios"},
+                status_code=400,
+            )
+        when = datetime.now(UTC)
+        config_patch: dict[str, str] = {
+            "ROBOTO_REPOS": ",".join(normalized),
+            "ROBOTO_DEFAULT_REPO": default_canon,
+        }
+        token = payload.get("token")
+        if isinstance(token, str) and token.strip():
+            config_patch["GITHUB_API_TOKEN"] = token
+        for key, value in config_patch.items():
+            os.environ[key] = value
+        await store.set_app_config(config_patch, when)
+        return JSONResponse(_repos_state())  # nunca ecoa o token
 
     # de→para de status POR-SaaS (RF3): o board de cada SaaS nomeia seus status à sua maneira
     # (ex.: "Working on it" no Monday) e o cockpit mapeia nome-nativo → slug canônico do fleet. O
@@ -1891,6 +2014,8 @@ def console_routes(
         Route("/issue-provider", issue_provider_set, methods=["PUT"]),
         Route("/forge", forge_get),
         Route("/forge", forge_set, methods=["PUT"]),
+        Route("/repos", repos_get),
+        Route("/repos", repos_set, methods=["PUT"]),
         Route("/issue-status-map", issue_status_map_get),
         Route("/issue-status-map", issue_status_map_set, methods=["PUT"]),
         Route("/accounts", accounts_list),
@@ -1924,6 +2049,8 @@ def build_console(
     forge: str = "github",
     forge_host: str = "",
     forges_configured: Sequence[str] = ("github",),
+    repos: Sequence[str] = (),
+    github_token_set: bool = False,
     issue_backends: IssueProvidersConfig | None = None,
     model_catalog_get: HttpGetter | None = None,
     restart_daemon: Callable[[], None] | None = None,
@@ -1939,6 +2066,8 @@ def build_console(
             forge=forge,
             forge_host=forge_host,
             forges_configured=forges_configured,
+            repos=repos,
+            github_token_set=github_token_set,
             issue_backends=issue_backends,
             model_catalog_get=model_catalog_get,
             restart_daemon=restart_daemon,

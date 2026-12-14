@@ -114,6 +114,10 @@ def build_app(
         forge=config.forge,
         forge_host=config.forge_host,  # host self-hosted/Enterprise p/ a URL de display (Q6)
         forges_configured=configured_forges(gitlab=_gitlab_cfg_for(config)),
+        # repos do fleet + credencial git (card "Repositórios do fleet", #455): os valores BOOTADOS
+        # (base do pending_restart) + se há token do forge configurado (UI mostra "✓ definido").
+        repos=sorted(config.repos),
+        github_token_set=bool(config.github.api_token),
         # config de boot dos SaaS (RF3): base do de→para editável e do pending_restart do mapa.
         issue_backends=config.issue_backends,
     )

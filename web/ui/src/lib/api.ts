@@ -322,6 +322,24 @@ export const setForge = (value: string) =>
     headers: { 'content-type': 'application/json' },
     body: JSON.stringify({ value }),
   })
+// Repositórios do fleet (#455): QUAIS repos o fleet acompanha (poll/refino/PRs) + a credencial git
+// do forge (token HTTPS — PART 1; SSH é um próximo corte). `repos` = o conjunto SALVO; `default` =
+// o repo-alvo padrão; `token_set` = há token configurado (UI mostra "✓ definido" SEM o segredo);
+// `pending_restart` = o salvo difere do que o daemon bootou. Editar PERSISTE no app_config e vale
+// no PRÓXIMO restart. O PUT envia `token` só quando o campo foi preenchido (em branco = mantém).
+export type ReposState = {
+  repos: string[]
+  default: string
+  token_set: boolean
+  pending_restart: boolean
+}
+export const getRepos = () => api<ReposState>('/repos')
+export const setRepos = (body: { repos: string[]; default: string; token?: string }) =>
+  api<ReposState>('/repos', {
+    method: 'PUT',
+    headers: { 'content-type': 'application/json' },
+    body: JSON.stringify(body),
+  })
 // De→para de status por SaaS (RF3): o nome nativo do board de cada SaaS → nosso slug canônico. O
 // `map` é o SALVO (o que o próximo boot usa); `default` é o de→para embutido do adapter (native→
 // slug); `columns` (só Monday) são os ids das 4 colunas; `pending_restart` = o salvo difere do que

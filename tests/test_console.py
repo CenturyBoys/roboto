@@ -17,7 +17,7 @@ from roboto.llm.port import ChatMessage, Completion, Tier
 from roboto.orchestrator.model import Engine, Error, GithubEvent, InteractionKind, Run, RunState
 from roboto.orchestrator.store import InMemoryStore
 from roboto.result import Ok, Result
-from roboto.web.console import build_console
+from roboto.web.console import build_console, normalize_repo
 
 _T0 = datetime(2026, 1, 1, tzinfo=UTC)
 _TOKEN = "console-secret"
@@ -236,6 +236,104 @@ async def test_forge_rejects_unconfigured_gitlab_with_cred_hint(
         assert "gitlab" in rej.json()["error"] and "GITLAB_TOKEN" in rej.json()["error"]
         # forge totalmente desconhecido → 400 genérico.
         assert (await c.put("/forge", json={"value": "xpto"}, headers=hdr)).status_code == 400
+
+
+def test_normalize_repo_forms() -> None:
+    # as 4 formas aceitas → canônico owner/repo + grupo aninhado do GitLab.
+    assert normalize_repo("https://github.com/owner/repo") == "owner/repo"
+    assert normalize_repo("https://github.com/owner/repo.git") == "owner/repo"
+    assert normalize_repo("https://gitlab.example.com/owner/repo/") == "owner/repo"
+    assert normalize_repo("git@github.com:owner/repo.git") == "owner/repo"
+    assert normalize_repo("  owner/repo  ") == "owner/repo"
+    assert normalize_repo("owner/repo.git") == "owner/repo"
+    # grupo aninhado do GitLab (2+ segmentos) É válido → caminho completo.
+    assert normalize_repo("https://gitlab.com/group/sub/project") == "group/sub/project"
+    assert normalize_repo("group/sub/project") == "group/sub/project"
+    # inválidos: vazio, sem "/", só 1 segmento → ValueError nomeando a origin.
+    for bad in ("", "   ", "semdbarra", "https://github.com/soowner"):
+        with pytest.raises(ValueError, match="origin inválido"):
+            normalize_repo(bad)
+
+
+async def test_repos_get_e_put_normaliza_persiste_e_sinaliza_restart(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    # pré-seta via monkeypatch p/ AUTO-RESTAURAR no teardown (o handler muta os.environ direto).
+    monkeypatch.setenv("ROBOTO_REPOS", "acme/app")
+    monkeypatch.setenv("ROBOTO_DEFAULT_REPO", "acme/app")
+    monkeypatch.delenv("GITHUB_API_TOKEN", raising=False)
+    store = InMemoryStore()
+    hdr = {"authorization": f"Bearer {_TOKEN}"}
+    app = build_console(
+        store, tenant="acme", token=_TOKEN,
+        repos=["acme/app"], default_repo="acme/app", github_token_set=False,
+    )
+    async with httpx.AsyncClient(
+        transport=httpx.ASGITransport(app=app), base_url="http://console"
+    ) as c:
+        # GET: os repos/default bootados; sem token ⇒ token_set=false; sem troca ⇒ nada pendente.
+        got = (await c.get("/repos", headers=hdr)).json()
+        assert got["repos"] == ["acme/app"] and got["default"] == "acme/app"
+        assert got["options_source"] == "manual"
+        assert got["token_set"] is False and got["pending_restart"] is False
+        # PUT: a URL normaliza p/ acme/app; persiste ROBOTO_REPOS/ROBOTO_DEFAULT_REPO e ecoa.
+        put = await c.put(
+            "/repos",
+            json={
+                "repos": ["https://github.com/acme/app", "acme/api"],
+                "default": "acme/app",
+            },
+            headers=hdr,
+        )
+        assert put.status_code == 200
+        body = put.json()
+        assert body["repos"] == ["acme/app", "acme/api"] and body["default"] == "acme/app"
+        assert body["pending_restart"] is True  # conjunto salvo difere do bootado
+        cfg = await store.get_app_config()
+        assert cfg["ROBOTO_REPOS"] == "acme/app,acme/api"
+        assert cfg["ROBOTO_DEFAULT_REPO"] == "acme/app"
+        # origin inválida → 400 nomeando a origin; default fora do conjunto → 400.
+        bad = await c.put(
+            "/repos", json={"repos": ["semdbarra"], "default": "semdbarra"}, headers=hdr
+        )
+        assert bad.status_code == 400 and "origin inválido" in bad.json()["error"]
+        out = await c.put(
+            "/repos", json={"repos": ["acme/app"], "default": "acme/other"}, headers=hdr
+        )
+        assert out.status_code == 400 and "acme/other" in out.json()["error"]
+        # sem token → 401 em GET e PUT.
+        assert (await c.get("/repos")).status_code == 401
+        assert (await c.put("/repos", json={"repos": ["a/b"], "default": "a/b"})).status_code == 401
+
+
+async def test_repos_put_token_persiste_e_marca_definido(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setenv("ROBOTO_REPOS", "acme/app")
+    monkeypatch.setenv("ROBOTO_DEFAULT_REPO", "acme/app")
+    monkeypatch.delenv("GITHUB_API_TOKEN", raising=False)
+    store = InMemoryStore()
+    hdr = {"authorization": f"Bearer {_TOKEN}"}
+    app = build_console(
+        store, tenant="acme", token=_TOKEN,
+        repos=["acme/app"], default_repo="acme/app", github_token_set=False,
+    )
+    async with httpx.AsyncClient(
+        transport=httpx.ASGITransport(app=app), base_url="http://console"
+    ) as c:
+        assert (await c.get("/repos", headers=hdr)).json()["token_set"] is False
+        put = await c.put(
+            "/repos",
+            json={"repos": ["acme/app"], "default": "acme/app", "token": "ghp_x"},
+            headers=hdr,
+        )
+        assert put.status_code == 200
+        body = put.json()
+        # token NUNCA é ecoado; só o sinal token_set vira true.
+        assert body["token_set"] is True
+        assert "ghp_x" not in put.text and "token" not in body
+        # GITHUB_API_TOKEN persistiu no app_config.
+        assert (await store.get_app_config())["GITHUB_API_TOKEN"] == "ghp_x"
 
 
 async def test_issue_status_map_edita_persiste_e_sinaliza_restart(
