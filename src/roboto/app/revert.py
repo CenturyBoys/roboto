@@ -15,6 +15,7 @@ from collections.abc import Callable, Mapping
 from datetime import datetime
 
 from roboto.app.pr_cycle import GitOps
+from roboto.issues.forge_urls import pr_url
 from roboto.issues.port import Forge, IssueId, PrId
 from roboto.orchestrator.model import RunState
 from roboto.orchestrator.store import Store
@@ -32,6 +33,7 @@ async def process_revert_tick(
     base: str = "main",
     repo_bases: Mapping[str, str] | None = None,  # base POR-REPO (#331)
     lease_seconds: int = 1800,
+    forge: str = "github", forge_host: str = "",  # URL de display por forge (Q6); default = github
 ) -> None:
     """Pega o próximo run `revert` e reverte o PR ligado a ele. Sucesso -> DONE; falha -> FAILED."""
     moment = now()
@@ -85,7 +87,7 @@ async def process_revert_tick(
     )
 
     if revert_number:
-        url = f"https://github.com/{run.repo}/pull/{revert_number}"
+        url = pr_url(forge, run.repo, revert_number, host=forge_host)
         await store.set_execution_pr(run.id, revert_number, url, "", moment)
     await store.set_state(run.id, RunState.DONE, moment)
     await store.append_session_event(

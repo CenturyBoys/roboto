@@ -28,6 +28,28 @@ def test_clone_url_embute_token_x_access() -> None:
     assert url == "https://x-access-token:ghp_SEGREDO@github.com/arenavalendo/main.git"
 
 
+def test_clone_url_github_default_byte_identico() -> None:
+    # INVARIANTE Q2: forge/host default = string EXATA de hoje (byte-idêntico)
+    assert clone_url("org/app", "tok") == "https://x-access-token:tok@github.com/org/app.git"
+
+
+def test_clone_url_gitlab_usa_oauth2() -> None:
+    # PAT do GitLab sobre https → userinfo oauth2:<token>
+    url = clone_url("grp/app", "tok", forge="gitlab")
+    assert url == "https://oauth2:tok@gitlab.com/grp/app.git"
+
+
+def test_clone_url_github_host_override_enterprise() -> None:
+    # self-hosted/Enterprise (GHE): host sobrescreve github.com
+    url = clone_url("org/app", "tok", forge="github", host="ghe.acme.com")
+    assert url == "https://x-access-token:tok@ghe.acme.com/org/app.git"
+
+
+def test_clone_url_forge_desconhecido_erra() -> None:
+    with pytest.raises(ValueError, match="github, gitlab"):
+        clone_url("org/app", "tok", forge="bitbucket")
+
+
 def test_redact_remove_o_token() -> None:
     raw = "fatal: unable to access 'https://x-access-token:ghp_SEGREDO@github.com/...'"
     out = _redact(raw, "ghp_SEGREDO")

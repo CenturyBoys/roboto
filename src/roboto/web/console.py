@@ -61,6 +61,7 @@ from roboto.app.task_class import TaskType, classificar_task, is_single_delivera
 from roboto.app.tmux_copilot import session_name
 from roboto.app.tool_usage import ToolUsage, summarize
 from roboto.config import IssueProvidersConfig
+from roboto.issues.forge_urls import pr_url
 from roboto.issues.jira_provider import DEFAULT_STATUS_MAP as JIRA_DEFAULT_STATUS_MAP
 from roboto.issues.monday_provider import DEFAULT_STATUS_MAP as MONDAY_DEFAULT_STATUS_MAP
 from roboto.issues.port import Forge, IssueId, PrId, StatusCanonico
@@ -299,6 +300,10 @@ def console_routes(
     issue_provider: str = "github",  # ROBOTO_ISSUE_PROVIDER: origem das issues (trilha P)
     # origens SELECIONÁVEIS (credencial presente): github/native sempre; SaaS só com cred (P)
     issue_providers_configured: Sequence[str] = ("github", "native"),
+    forge: str = "github",  # ROBOTO_FORGE: code forge dos PR/CI/git (trilha Q) — github|gitlab
+    forge_host: str = "",  # ROBOTO_FORGE_HOST: host self-hosted/Enterprise (Q2); "" = default forge
+    # forges SELECIONÁVEIS (credencial presente): github sempre; gitlab só com token (Q5)
+    forges_configured: Sequence[str] = ("github",),
     # config de issue-backends com que o daemon BOOTOU (RF3): base do de→para que o cockpit edita e
     # do cálculo de `pending_restart` (salvo ≠ o que subiu no boot). None = sem SaaS configurado.
     issue_backends: IssueProvidersConfig | None = None,
@@ -448,6 +453,54 @@ def console_routes(
         os.environ["ROBOTO_ISSUE_PROVIDER"] = value
         await store.set_app_config({"ROBOTO_ISSUE_PROVIDER": value}, datetime.now(UTC))
         return JSONResponse(_issue_provider_state())
+
+    # code forge dos PR/CI/git (trilha Q, #456): github × gitlab. EIXO SEPARADO da origem da issue
+    # (issue⊥PR, §8.7) — espelha EXATAMENTE o controle de origem acima. Escolhido no BOOT
+    # (`config.forge`, aqui `forge`); trocar PERSISTE no app_config e vale no PRÓXIMO restart (o
+    # forge em execução já foi instanciado). `forge` = em execução; app_config = salvo.
+    # SELECIONÁVEIS = `forges_configured` (github sempre; gitlab só com credencial — fiação Q5). Um
+    # forge sem credencial aparece no roadmap mas é recusado com 400 (dica de credencial).
+    _FORGE_ACTIVE = tuple(forges_configured)  # selecionáveis AGORA (com credencial)
+    _FORGE_OPTIONS = ("github", "gitlab")  # roadmap completo (p/ renderizar todas)
+    _FORGE_CRED_HINT = {"gitlab": "defina GITLAB_TOKEN/GITLAB_HOST e reinicie (Q5)"}
+
+    def _forge_state() -> dict[str, object]:
+        saved = os.environ.get("ROBOTO_FORGE", forge)
+        return {
+            "running": forge,  # forge instanciado no boot (imutável até restart)
+            "saved": saved,  # valor persistido = o que sobe no próximo boot
+            "options": list(_FORGE_OPTIONS),  # roadmap completo (p/ renderizar todos)
+            "configured": list(_FORGE_ACTIVE),  # os que o cockpit pode SELECIONAR agora
+            "pending_restart": saved != forge,  # UI mostra "· exige restart" quando difere
+        }
+
+    async def forge_get(request: Request) -> JSONResponse:
+        if _unauthorized(request):
+            return JSONResponse({"error": "unauthorized"}, status_code=401)
+        return JSONResponse(_forge_state())
+
+    async def forge_set(request: Request) -> JSONResponse:
+        # persiste no app_config; vale no RESTART (o forge em execução já está instanciado).
+        # Validação dura: só forges COM credencial. gitlab sem credencial → 400 com a dica das env
+        # vars (Q5); slug desconhecido → 400 genérico.
+        if _unauthorized(request):
+            return JSONResponse({"error": "unauthorized"}, status_code=401)
+        payload = await request.json()
+        value = str(payload.get("value", "")).strip() if isinstance(payload, dict) else ""
+        if value not in _FORGE_ACTIVE:
+            if value in _FORGE_CRED_HINT:
+                return JSONResponse(
+                    {"error": f"forge {value!r} sem credenciais configuradas — "
+                              f"{_FORGE_CRED_HINT[value]}"},
+                    status_code=400,
+                )
+            return JSONResponse(
+                {"error": f"forge inválido: {value!r} (use {list(_FORGE_ACTIVE)})"},
+                status_code=400,
+            )
+        os.environ["ROBOTO_FORGE"] = value
+        await store.set_app_config({"ROBOTO_FORGE": value}, datetime.now(UTC))
+        return JSONResponse(_forge_state())
 
     # de→para de status POR-SaaS (RF3): o board de cada SaaS nomeia seus status à sua maneira
     # (ex.: "Working on it" no Monday) e o cockpit mapeia nome-nativo → slug canônico do fleet. O
@@ -1292,7 +1345,7 @@ def console_routes(
         await store.append_session_event(
             tenant, run.id, "message", when, text=f"Veredito do PR #{number}: {veredito}"
         )
-        url = f"https://github.com/{repo}/pull/{number}"
+        url = pr_url(forge, repo, number, host=forge_host)
         await store.set_execution_pr(run.id, number, url, diff.value, when)
         await store.set_state(run.id, RunState.DONE, when)
         return JSONResponse(
@@ -1812,6 +1865,8 @@ def console_routes(
         Route("/engine", engine_set, methods=["PUT"]),
         Route("/issue-provider", issue_provider_get),
         Route("/issue-provider", issue_provider_set, methods=["PUT"]),
+        Route("/forge", forge_get),
+        Route("/forge", forge_set, methods=["PUT"]),
         Route("/issue-status-map", issue_status_map_get),
         Route("/issue-status-map", issue_status_map_set, methods=["PUT"]),
         Route("/accounts", accounts_list),
@@ -1842,6 +1897,9 @@ def build_console(
     engine: str = "",
     issue_provider: str = "github",
     issue_providers_configured: Sequence[str] = ("github", "native"),
+    forge: str = "github",
+    forge_host: str = "",
+    forges_configured: Sequence[str] = ("github",),
     issue_backends: IssueProvidersConfig | None = None,
     model_catalog_get: HttpGetter | None = None,
 ) -> Starlette:
@@ -1853,6 +1911,9 @@ def build_console(
             live_models=live_models, live_accounts=live_accounts, engine=engine,
             issue_provider=issue_provider,
             issue_providers_configured=issue_providers_configured,
+            forge=forge,
+            forge_host=forge_host,
+            forges_configured=forges_configured,
             issue_backends=issue_backends,
             model_catalog_get=model_catalog_get,
         )

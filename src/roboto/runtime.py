@@ -31,10 +31,22 @@ from roboto.app.loops import (
 )
 from roboto.app.mcp_config import build_mcp_servers
 from roboto.app.session_hub import SessionHub
-from roboto.config import BOOTSTRAP_KEYS, Config, load_config, settable_from_env
+from roboto.config import (
+    BOOTSTRAP_KEYS,
+    Config,
+    active_forge_token,
+    load_config,
+    settable_from_env,
+)
 from roboto.engines.port import CodingEngine
 from roboto.engines.stub import StubEngine
-from roboto.issues.factory import build_forge, build_issue_provider
+from roboto.issues.factory import (
+    GitlabConfig,
+    build_forge,
+    build_issue_provider,
+    build_pr_provider,
+)
+from roboto.issues.forge_urls import pr_url
 from roboto.issues.native_mirror import (
     FsIssueMirror,
     GitIssueMirror,
@@ -140,13 +152,20 @@ async def _run_daemon(config: Config, store: Store) -> None:
         mirror=_issue_mirror,
         saas=config.issue_backends,  # credenciais dos backends SaaS (Jira/Monday/Trello)
     )
+    # code forge dos PR/CI/git (Trilha Q, #456): default "github" ⇒ byte-idêntico a hoje
+    # (GithubForge/GithubPrProvider). "gitlab" sobe o GitlabForge SE houver credencial. Credencial
+    # vem do `config.gitlab` (GITLAB_TOKEN/GITLAB_HOST, Q5 #460); sem token ⇒ None ⇒ github-only
+    # inalterado (e a fábrica falha-rápido no boot se forge=gitlab sem credencial).
+    _gitlab_cfg: GitlabConfig | None = config.gitlab if config.gitlab.token else None
     _forge = build_forge(
         config.issue_provider,
+        forge=config.forge,
         github_client=adapters.github,
         native_store=_native_store,
         tenant=config.tenant,
         mirror=_issue_mirror,
         saas=config.issue_backends,
+        gitlab=_gitlab_cfg,
     )
     hub = SessionHub()  # sessões vivas do co-piloto (Fatia 5); o driver interativo as registra
 
@@ -267,6 +286,7 @@ async def _run_daemon(config: Config, store: Store) -> None:
             github=_issue_provider,  # habilita o comando "issues" (listar) no Telegram
             tenant=config.tenant,  # persiste o cursor do Telegram (não relê no restart)
             engine_scope=(config.engine == "claude_code"),
+            forge=config.forge, forge_host=config.forge_host,  # URL de display por forge (Q6)
         )
 
     # preflight (K): valida pré-condições de infra antes de trabalhar — loga claro se faltar algo.
@@ -417,8 +437,17 @@ async def _run_daemon(config: Config, store: Store) -> None:
         # repos-alvo (idempotente) via GITHUB_API_TOKEN, com a identidade do fleet.
         from roboto.app.workspace import ensure_repo_cloned
 
+        # token do forge ATIVO p/ o transporte git (clone/push): GitLab usa o GITLAB_TOKEN, os
+        # demais (github, default) usam o GITHUB_API_TOKEN. Default forge=github ⇒ token do GitHub,
+        # inalterado.
+        _clone_token = active_forge_token(config)
         for repo_alvo in sorted(config.repos):
-            cloned = await ensure_repo_cloned(repo_alvo, token=config.github.api_token)
+            cloned = await ensure_repo_cloned(
+                repo_alvo,
+                token=_clone_token,
+                forge=config.forge,
+                host=config.forge_host,
+            )
             if isinstance(cloned, Err):
                 logger.warning("workspace: %s", cloned.error.message)
             else:
@@ -556,6 +585,7 @@ async def _run_daemon(config: Config, store: Store) -> None:
                 repo_models=config.repo_models,  # modelo do motor POR-REPO (#331 p2)
                 repo_personas=config.repo_personas,  # persona do impl POR-REPO (#331 p2)
                 ensure_token_fresh=_ensure_engine_token_fresh,  # anti-401-mid-run (pré-spawn, O)
+                forge=config.forge, forge_host=config.forge_host,  # URL de display por forge (Q6)
             )
 
         async def _run_scope() -> None:
@@ -592,6 +622,7 @@ async def _run_daemon(config: Config, store: Store) -> None:
                 tenant=config.tenant, workdir_root="/work",
                 git_factory=lambda ws: SubprocessGit(ws), now=_now, base=config.base_branch,
                 repo_bases=config.repo_bases,  # base POR-REPO (#331)
+                forge=config.forge, forge_host=config.forge_host,  # URL de display por forge (Q6)
             )
 
         # gatilho por POLLING (#166): sem webhook, o daemon detecta PR estabilizado (debounce) e
@@ -642,7 +673,7 @@ async def _run_daemon(config: Config, store: Store) -> None:
             run_pr = next((r for r in runs if r.repo == repo and r.issue_id == str(number)), None)
             if run_pr is None:
                 return
-            url = f"https://github.com/{repo}/pull/{number}"
+            url = pr_url(config.forge, repo, number, host=config.forge_host)
             texto = f"⚠️ auto-merge do PR #{number} falhou {tries}x — precisa de merge manual. {url}"
             await store.append_session_event(  # aparece no thread do cockpit, estilo ALERTA
                 config.tenant, run_pr.id, "message", _now(), text=texto, author="alert"
@@ -673,13 +704,15 @@ async def _run_daemon(config: Config, store: Store) -> None:
         # projeção do estado da issue -> label `estado:*` no GitHub (#161). Estado canônico = run
         # mais recente da issue; GitHub é adapter. `_label_seen` deduplica por processo.
         from roboto.app.issue_state import project_issue_labels_tick
-        from roboto.issues.github_provider import GithubPrProvider
 
-        # portas da Trilha P: issue (status/grafo/second brain) e PR/CI (code forge, §8.7). Os ticks
-        # falam com as PORTAS, não com o client GitHub direto; o adapter traduz p/ o GitHub. O
+        # portas Trilha P/Q: issue (status/grafo/second brain) e PR/CI (code forge, §8.7). Os ticks
+        # falam com as PORTAS, não com o client direto; o adapter traduz p/ GitHub/GitLab. O
         # `_issue_provider` e o `_forge` já foram criados no topo (o `_poll`/console os usam); aqui
-        # só o `_pr_provider` (code forge puro) que vive no bloco do motor.
-        _pr_provider = GithubPrProvider(adapters.github)
+        # só o `_pr_provider` (code forge puro) que vive no bloco do motor. Trilha Q (#456): o forge
+        # é selecionável (`config.forge`) — default github = EXATAMENTE o GithubPrProvider de hoje.
+        _pr_provider = build_pr_provider(
+            config.forge, github_client=adapters.github, gitlab=_gitlab_cfg
+        )
         _label_seen: dict[tuple[str, str], str] = {}
 
         async def _run_labels() -> None:

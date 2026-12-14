@@ -299,6 +299,25 @@ export const setIssueProvider = (value: string) =>
     headers: { 'content-type': 'application/json' },
     body: JSON.stringify({ value }),
   })
+// Code forge (trilha Q, #456): onde vivem os PRs/CI/git — github × gitlab. EIXO SEPARADO da origem
+// da issue (issue⊥PR, §8.7). Mesmo shape/semântica do IssueProviderState: `running` = em execução,
+// `saved` = o que sobe no próximo restart; `options` = roadmap completo; `configured` = os
+// SELECIONÁVEIS agora (github sempre; gitlab só com credencial — fiação Q5). gitlab sem credencial
+// vem em `options` mas não em `configured`; o backend recusa a troca com 400 (dica de credencial).
+export type ForgeState = {
+  running: string
+  saved: string
+  options: string[]
+  configured: string[]
+  pending_restart: boolean
+}
+export const getForge = () => api<ForgeState>('/forge')
+export const setForge = (value: string) =>
+  api<ForgeState>('/forge', {
+    method: 'PUT',
+    headers: { 'content-type': 'application/json' },
+    body: JSON.stringify({ value }),
+  })
 // De→para de status por SaaS (RF3): o nome nativo do board de cada SaaS → nosso slug canônico. O
 // `map` é o SALVO (o que o próximo boot usa); `default` é o de→para embutido do adapter (native→
 // slug); `columns` (só Monday) são os ids das 4 colunas; `pending_restart` = o salvo difere do que
