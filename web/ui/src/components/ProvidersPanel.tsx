@@ -136,10 +136,16 @@ const MODEL_SUGGESTIONS: Record<string, string[]> = {
   ],
 }
 
-// avatar com tint da marca + logo oficial (Simple Icons). Fallback: monograma.
+// avatar com tint da marca + logo oficial servido por CDN (não self-hosted; offline/PWA cai no
+// monograma via onError). Anthropic/OpenRouter vêm coloridos da simpleicons CDN. A OpenAI NÃO está
+// nessa CDN (removida por marca) → usamos o SVG da simple-icons via jsdelivr (preto) com `invert`
+// p/ virar branco sobre o tint. Fallback final (imagem quebrada): monograma na cor da marca.
+const OPENAI_LOGO = 'https://cdn.jsdelivr.net/npm/simple-icons@14/icons/openai.svg'
 function BrandAvatar({ slug, size = 32, logo = 18 }: { slug: string; size?: number; logo?: number }) {
   const p = providerBySlug(slug)
   const [failed, setFailed] = useState(false)
+  const isOpenAI = p.slug === 'openai'
+  const src = isOpenAI ? OPENAI_LOGO : `https://cdn.simpleicons.org/${p.slug}/${p.color}`
   return (
     <span
       style={{ backgroundColor: `#${p.color}1F`, boxShadow: `inset 0 0 0 1px #${p.color}40`, width: size, height: size }}
@@ -148,7 +154,14 @@ function BrandAvatar({ slug, size = 32, logo = 18 }: { slug: string; size?: numb
       {failed ? (
         <span style={{ color: `#${p.color}` }} className="font-semibold">{p.name[0]}</span>
       ) : (
-        <img src={`https://cdn.simpleicons.org/${p.slug}/${p.color}`} alt={p.name} width={logo} height={logo} onError={() => setFailed(true)} />
+        <img
+          src={src}
+          alt={p.name}
+          width={logo}
+          height={logo}
+          onError={() => setFailed(true)}
+          style={isOpenAI ? { filter: 'invert(1)' } : undefined}
+        />
       )}
     </span>
   )

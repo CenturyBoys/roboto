@@ -39,13 +39,18 @@ export function FleetMonitor() {
   const b = data.budget
   return (
     <div className="space-y-4" data-testid="fleet-monitor">
-      <AutonomyControl />
-      <EngineControl />
-      <IssueProviderControl />
-      <ForgeControl />
-      <IssueStatusMapEditor />
-      <MinorsToggle />
-      <AutoMergeToggle />
+      {/* cards de knob (config) capados a 75% da largura em telas grandes p/ leitura; full-width no
+          mobile (<lg) p/ usabilidade. Os dados de monitoramento (stats/orçamento/tabela) seguem
+          abaixo em largura total — não encolhem. */}
+      <div className="w-full space-y-4 lg:max-w-[75%]">
+        <AutonomyControl />
+        <EngineControl />
+        <IssueProviderControl />
+        <ForgeControl />
+        <IssueStatusMapEditor />
+        <MinorsToggle />
+        <AutoMergeToggle />
+      </div>
       {/* saúde num golpe: ativos / fila / falhas / dead-letters */}
       <div className="grid grid-cols-2 gap-2 sm:grid-cols-4 sm:max-w-2xl">
         <Stat

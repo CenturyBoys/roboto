@@ -7,6 +7,7 @@ import {
 } from '@/lib/api'
 import { STATUS_CANONICO, STATUS_LABEL } from '@/lib/issueStatus'
 import { ISSUE_PROVIDERS } from './IssueProviderControl'
+import { BrandLogo } from './ui/brand-logo'
 import { Button } from './ui/button'
 import { Card, CardTitle } from './ui/card'
 import { ConfirmDialog, useConfirm } from './ui/confirm-dialog'
@@ -214,7 +215,11 @@ export function IssueStatusMapEditor() {
           return (
             <section key={slug} className="rounded-lg border border-border bg-background/30 p-3">
               <div className="mb-2 flex flex-wrap items-center gap-2">
-                <span className="text-xl leading-none">{p?.icon ?? '🔗'}</span>
+                {p?.logo ? (
+                  <BrandLogo src={p.logo} label={saasLabel(slug)} className="h-5 w-5" />
+                ) : (
+                  <span className="text-xl leading-none">🔗</span>
+                )}
                 <span className="font-medium text-foreground">{saasLabel(slug)}</span>
                 {server.pending_restart && (
                   <span className="text-xs text-warning">· exige restart</span>
