@@ -206,6 +206,7 @@ export function DorGate({
       setRefineRunId(run_id)
       toast(`Refino disparado — execução #${run_id} ⚡`, 'success')
       dispatchRun(run_id)
+      refreshIssue() // recarrega o feed contínuo NA HORA → o novo run entra na conversa já
       // o refino roda assíncrono; como o cockpit não recebe "done" aqui, re-checa uma vez já a
       // seguir (o motor pode já ter proposto em runs curtos) — caso contrário o humano re-abre.
       void recheckAfterRefine(run_id)
@@ -275,6 +276,8 @@ export function DorGate({
       const { run_id } = await dispatchImplement(number)
       toast(`Implementação disparada — execução #${run_id} ▶`, 'success')
       dispatchRun(run_id)
+      refreshIssue() // recarrega o feed contínuo NA HORA → o chip "Implementação" + o novo run
+      // entram na conversa como registro da ação, sem esperar o poll nem refresh manual.
     } catch (e) {
       // 409 → motivo REAL do backend (DoR/impl ativa); volta pro estado reprovado p/ o humano agir.
       const msg =
