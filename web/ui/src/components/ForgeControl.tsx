@@ -60,6 +60,7 @@ export function ForgeControl() {
     const value = next ?? state.saved
     if (next && !state.configured.includes(next)) return // sem credencial: não troca o seletor
     const prev = state
+    const savedCred = !!token.trim() || !!privateKey.trim() // veio token/chave nova neste save?
     setBusy(true)
     try {
       const res = await setForge({
@@ -74,7 +75,10 @@ export function ForgeControl() {
       setToken('') // nunca retém o segredo no estado após salvar
       setPrivateKey('')
       setShowPaste(false)
-      if (res.pending_restart)
+      // feedback claro: distingue "credencial salva" (o que o usuário acabou de colar) de só trocar
+      // o seletor. Credencial salva confirma na hora; mudança de forge avisa que exige restart.
+      if (savedCred && !res.pending_restart) toast('Credencial do GitHub salva ✓', 'success')
+      else if (res.pending_restart)
         toast(`Code forge salvo: ${label(value)} — aplica no próximo restart.`, 'warning')
       else toast(`Code forge: ${label(value)}.`, 'success')
     } catch (e) {
@@ -186,6 +190,18 @@ export function ForgeControl() {
 
       {/* credencial git do forge: transporte HTTPS (token) × SSH (deploy key) — #455 */}
       <div className="mt-3 border-t border-border pt-3">
+        {/* status persistente da credencial: deixa claro se já está "conectado" (token/chave def.) */}
+        {(() => {
+          const connected = transport === 'ssh' ? state?.ssh_key_set : state?.token_set
+          const credLabel = transport === 'ssh' ? 'chave SSH' : 'token do GitHub'
+          return (
+            <p className={'mb-2 text-xs font-medium ' + (connected ? 'text-success' : 'text-muted')}>
+              {connected
+                ? `✓ Conectado — ${credLabel} definido`
+                : `○ Sem credencial — informe o ${credLabel} abaixo`}
+            </p>
+          )
+        })()}
         <p className="mb-2 text-xs font-medium text-foreground">Transporte git (clone/push)</p>
         {/* toggle segmentado https × ssh */}
         <div className="grid grid-cols-2 gap-2" role="radiogroup" aria-label="Transporte git">

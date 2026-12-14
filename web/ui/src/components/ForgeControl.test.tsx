@@ -92,11 +92,12 @@ test('GitLab configurado fica habilitado e troca', async () => {
   await waitFor(() => expect(put).toHaveBeenCalledWith({ value: 'gitlab', transport: 'https' }))
 })
 
-test('token_set exibe "✓ definido" no campo do token', async () => {
+test('token_set mostra status "Conectado" + dica no campo', async () => {
   stub('github', ['github'], { token_set: true })
   render(<ForgeControl />)
   await screen.findByRole('button', { name: /GitHub/ })
-  expect(screen.getByText(/definido/)).toBeInTheDocument()
+  // indicador persistente de credencial (feedback claro que o token está definido)
+  expect(screen.getByText(/Conectado — token do GitHub definido/)).toBeInTheDocument()
 })
 
 test('Salvar credencial envia value + transporte pelo PUT /forge', async () => {
