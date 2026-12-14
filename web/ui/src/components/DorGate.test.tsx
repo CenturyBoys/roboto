@@ -97,3 +97,19 @@ test('clicar Implementar (issue pronta) confirma e dispara POST /issues/7/implem
   )
   expect(onDispatchRun).toHaveBeenCalledWith(43)
 })
+
+// STANDALONE (ExecDetail, #455): sem `dor`/`autonomy`/callbacks — o balcão se auto-abastece pelo
+// `number` (getReadiness) e mostra o estado certo. O stub devolve ready:false → dor_reprovado.
+test('só com `number`: auto-busca a prontidão (getReadiness) e mostra o estado derivado', async () => {
+  const { calls } = stub()
+  render(<DorGate number={7} />)
+  // enquanto a prontidão não chega, mostra o estado de carregamento (sem 2ª fonte de verdade).
+  expect(screen.getByText(/Verificando a prontidão/)).toBeInTheDocument()
+  // após o self-fetch, entra em dor_reprovado com o checklist do que falta (stub: seção 'DoD').
+  expect(await screen.findByText(/DoR incompleto/)).toBeInTheDocument()
+  expect(screen.getByText(/Seção 'DoD'/)).toBeInTheDocument()
+  expect(screen.getByRole('button', { name: 'Refinar primeiro' })).toBeEnabled()
+  // de fato buscou a prontidão (GET) e a saúde (autonomia) a partir do número.
+  expect(calls.some((c) => c.url.includes('/issues/7/readiness') && c.method === 'GET')).toBe(true)
+  expect(calls.some((c) => c.url.includes('/healthz') && c.method === 'GET')).toBe(true)
+})

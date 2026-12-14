@@ -1,15 +1,11 @@
 import { useCallback, useEffect, useState } from 'react'
 import {
   allowSecret,
-  ApiError,
-  applyProposal,
   cancelExecution,
-  dispatchImplement,
   getExecution,
   getIssue,
   getIssueEvents,
   getPrDiff,
-  getProposal,
   getTerminal,
   retryExecution,
   revertExecution,
@@ -17,6 +13,7 @@ import {
 import type { ExecutionDetail, FeedEvent, IssueDetail, PrDiff, Risk, Terminal, ToolUsage } from '@/types'
 import { Button } from './ui/button'
 import { CardLabel } from './ui/card'
+import { DorGate } from './DorGate'
 import { MarkdownView } from './MarkdownView'
 import { Timeline } from './Timeline'
 import { ExecChapters } from './ExecChapters'
@@ -54,10 +51,8 @@ export function ExecDetail({
   const [error, setError] = useState<string | null>(null)
   const [drawerOpen, setDrawerOpen] = useState(false)
   const [confirm, setConfirm] = useState<Confirm | null>(null)
-  const [applyBody, setApplyBody] = useState<string | null>(null) // null = overlay fechado
-  const [applyPreview, setApplyPreview] = useState(true)
+  // mensagem curta de ação (revert / liberar secret). O aplicar/implementar agora vivem no DorGate.
   const [applyMsg, setApplyMsg] = useState<string | null>(null)
-  const [applying, setApplying] = useState(false)
   const [descOpen, setDescOpen] = useState(false) // "ver mais" da descrição da issue no card de topo
 
   const load = useCallback(async () => {
@@ -134,29 +129,6 @@ export function ExecDetail({
     }
   }
 
-  async function openApply() {
-    setApplyMsg(null)
-    try {
-      const p = await getProposal(id)
-      setApplyBody(p.body || '')
-    } catch {
-      setApplyMsg('erro ao buscar a proposta')
-    }
-  }
-  async function doApply() {
-    if (applyBody === null || !applyBody.trim()) return
-    setApplying(true)
-    try {
-      const r = await applyProposal(id, applyBody)
-      setApplyMsg(`issue #${r.number} atualizada no GitHub ✓`)
-      setApplyBody(null)
-    } catch {
-      setApplyMsg('erro ao aplicar na issue')
-    } finally {
-      setApplying(false)
-    }
-  }
-
   async function doRevert() {
     setApplyMsg(null)
     try {
@@ -165,17 +137,6 @@ export function ExecDetail({
       onOpenRun(r.run_id)
     } catch {
       setApplyMsg('não deu p/ reverter — esta execução tem um PR aberto?')
-    }
-  }
-  async function doImplement(issueId: string) {
-    setApplyMsg(null)
-    try {
-      const r = await dispatchImplement(Number(issueId))
-      setApplyMsg(`execução #${r.run_id} criada — implementando…`)
-      onOpenRun(r.run_id)
-    } catch (e) {
-      const detail = e instanceof ApiError && e.detail ? e.detail : ''
-      setApplyMsg(detail ? `não deu p/ implementar — ${detail}` : 'não deu p/ implementar')
     }
   }
   async function doAllowSecret() {
@@ -264,19 +225,21 @@ export function ExecDetail({
           </button>
         </div>
       )}
-      {/* ações da issue CONTEXTUAIS: só na fase de REFINO faz sentido aplicar a proposta / implementar
-          (numa run de impl, "aplicar" gravaria a última msg — lixo — no corpo da issue). */}
-      {e.agent === 'refine' && (
-        <div className="flex flex-wrap items-center gap-2">
-          <Button variant="outline" size="sm" onClick={() => void openApply()}>
-            📝 Aplicar na issue
-          </Button>
-          {isIssue && (
-            <Button variant="outline" size="sm" onClick={() => void doImplement(e.issue_id)}>
-              ▶ Implementar
-            </Button>
-          )}
-        </div>
+      {/* Balcão GUIADO de DoR (#455): na fase de REFINO, os botões soltos "Aplicar/Implementar" dão
+          lugar ao fluxo ESCALONADO gateado pela prontidão da issue — a mesma peça do IssueRefine.
+          Standalone aqui: passamos o `dor` que o card de cabeçalho já carregou (evita re-fetch) e
+          deixamos o DorGate auto-buscar a autonomia. onDispatchRun abre o run novo nesta própria view;
+          onRefreshIssue recarrega a issue (corpo pós-aplicar) + o feed contínuo. */}
+      {e.agent === 'refine' && issueNum !== null && (
+        <DorGate
+          number={issueNum}
+          dor={issue?.dor}
+          onDispatchRun={onOpenRun}
+          onRefreshIssue={() => {
+            getIssue(issueNum).then(setIssue).catch(() => {})
+            void loadIssueFeed()
+          }}
+        />
       )}
       {applyMsg && <p className="text-xs text-accent">{applyMsg}</p>}
     </div>
@@ -516,35 +479,6 @@ export function ExecDetail({
         </Dialog>
       )}
 
-      {applyBody !== null && (
-        <div className="fixed inset-0 z-20 flex flex-col bg-background p-4">
-          <div className="mx-auto flex min-h-0 w-full max-w-3xl flex-1 flex-col gap-2">
-            <div className="flex shrink-0 items-center gap-2">
-              <div className="flex-1 text-sm font-bold">
-                Aplicar na issue <span className="text-muted">· revise antes de salvar no GitHub</span>
-              </div>
-              <Button variant="ghost" size="sm" onClick={() => setApplyPreview((p) => !p)}>
-                {applyPreview ? '✏️ editar' : '👁 visualizar'}
-              </Button>
-              <Button variant="default" size="sm" disabled={applying} onClick={() => void doApply()}>
-                {applying ? 'aplicando…' : 'confirmar e atualizar'}
-              </Button>
-              <Button variant="ghost" size="sm" onClick={() => setApplyBody(null)}>cancelar</Button>
-            </div>
-            {applyPreview ? (
-              <div className="markdown-body min-h-0 flex-1 w-full overflow-auto rounded-lg border border-border bg-surface p-3 text-sm">
-                <MarkdownView>{applyBody || '(sem corpo)'}</MarkdownView>
-              </div>
-            ) : (
-              <textarea
-                value={applyBody}
-                onChange={(ev) => setApplyBody(ev.target.value)}
-                className="min-h-0 flex-1 w-full resize-none rounded-lg border border-border bg-surface p-3 font-mono text-xs outline-none focus:border-accent"
-              />
-            )}
-          </div>
-        </div>
-      )}
     </div>
   )
 }

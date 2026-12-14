@@ -4,6 +4,7 @@ import {
   applyProposal,
   dispatchEngineRefine,
   dispatchImplement,
+  getHealth,
   getProposal,
   getReadiness,
 } from '@/lib/api'
@@ -62,22 +63,31 @@ export function DorGate({
   pendingProposal = null,
 }: {
   number: number
-  dor: Dor
-  autonomy: AutonomyLevel
-  onDispatchRun: (runId: number) => void
-  onRefreshIssue: () => void
+  // STANDALONE (ExecDetail, #455): `dor`/`autonomy` são OPCIONAIS — se ausentes, o balcão se
+  // auto-abastece (getReadiness/getHealth) a partir do `number`. Quando VÊM (IssueRefine), usa-os
+  // direto (sem fetch redundante) — comportamento idêntico ao anterior.
+  dor?: Dor
+  autonomy?: AutonomyLevel
+  // callbacks opcionais: no-op se ausentes (standalone pode não ter o que recarregar/abrir).
+  onDispatchRun?: (runId: number) => void
+  onRefreshIssue?: () => void
   pendingProposal?: PendingProposal | null
 }) {
   const toast = useToast()
   const confirm = useConfirm()
+  const dispatchRun = onDispatchRun ?? (() => {})
+  const refreshIssue = onRefreshIssue ?? (() => {})
   // ação em voo (guarda contra duplo-clique) + id do run de refino em andamento.
   const [action, setAction] = useState<null | 'refine' | 'impl' | 'apply'>(null)
   const [refineRunId, setRefineRunId] = useState<number | null>(null)
   // proposta detectada (via endpoint ou fallback getProposal); prop externa tem prioridade inicial.
   const [pending, setPending] = useState<PendingProposal | null>(pendingProposal)
   const [loadError, setLoadError] = useState(false)
-  // DoR corrente: começa na prop (vem do getIssue) e é atualizado nos re-checks.
-  const [currentDor, setCurrentDor] = useState<Dor>(dor)
+  // DoR corrente: começa na prop (getIssue) quando ela vem; senão `null` até o self-fetch chegar.
+  const [currentDor, setCurrentDor] = useState<Dor | null>(dor ?? null)
+  // autonomia corrente: da prop se veio; senão self-fetch (getHealth) seedando aqui. Default 'free'
+  // só afeta o passo de APLICAR em modo livre (D30) — nunca o gate de implementar.
+  const [currentAutonomy, setCurrentAutonomy] = useState<AutonomyLevel | null>(autonomy ?? null)
   const confirmLabel = useRef<{
     title: string
     description: string
@@ -85,16 +95,64 @@ export function DorGate({
     cancel: string
   } | null>(null)
 
-  useEffect(() => setCurrentDor(dor), [dor])
+  useEffect(() => {
+    if (dor !== undefined) setCurrentDor(dor)
+  }, [dor])
+  useEffect(() => {
+    if (autonomy !== undefined) setCurrentAutonomy(autonomy)
+  }, [autonomy])
   useEffect(() => setPending(pendingProposal), [pendingProposal])
+
+  // self-fetch (standalone): se o `dor` não veio por prop, busca a prontidão na montagem/troca de
+  // número. Se o `autonomy` não veio, busca a régua via getHealth. No-op quando as props existem.
+  useEffect(() => {
+    if (dor !== undefined) return
+    let alive = true
+    setLoadError(false)
+    getReadiness(number)
+      .then((r) => {
+        if (!alive) return
+        setCurrentDor({ ready: r.ready, missing: r.missing })
+        if (r.has_pending_proposal && r.pending_execution_id != null) {
+          getProposal(r.pending_execution_id)
+            .then((p) => {
+              if (alive && p.body && p.body.trim())
+                setPending({ executionId: r.pending_execution_id as number, body: p.body })
+            })
+            .catch(() => {})
+        }
+      })
+      .catch(() => {
+        if (alive) setLoadError(true)
+      })
+    return () => {
+      alive = false
+    }
+  }, [number, dor])
+
+  useEffect(() => {
+    if (autonomy !== undefined) return
+    let alive = true
+    getHealth()
+      .then((h) => {
+        if (alive) setCurrentAutonomy(((h.autonomy as AutonomyLevel) ?? 'free') || 'free')
+      })
+      .catch(() => {
+        if (alive) setCurrentAutonomy('free')
+      })
+    return () => {
+      alive = false
+    }
+  }, [autonomy])
 
   const state: FlowState = useMemo<FlowState>(() => {
     if (loadError) return 'erro_carga'
     if (action === 'impl') return 'implementando'
     if (action === 'refine' || refineRunId !== null) return 'refinando'
     if (pending !== null) return 'proposta_pendente'
+    if (currentDor === null) return 'carregando'
     return currentDor.ready ? 'dor_aprovado' : 'dor_reprovado'
-  }, [loadError, action, refineRunId, pending, currentDor.ready])
+  }, [loadError, action, refineRunId, pending, currentDor])
 
   // re-check depois do refino: 1x via getReadiness (fallback getIssue já roda no pai via onRefreshIssue).
   // Procura uma proposta no run de refino que acabou; se houver, entra em proposta_pendente (mesmo que
@@ -107,7 +165,7 @@ export function DorGate({
     } catch {
       proposal = null // 404/erro ⇒ sem proposta aplicável
     }
-    let readiness: Dor = currentDor
+    let readiness: Dor = currentDor ?? { ready: false, missing: [] }
     try {
       const r = await getReadiness(number)
       readiness = { ready: r.ready, missing: r.missing }
@@ -127,7 +185,7 @@ export function DorGate({
     setRefineRunId(null)
     if (proposal) {
       setPending(proposal)
-      if (autonomy === 'free' && readiness.ready) {
+      if (currentAutonomy === 'free' && readiness.ready) {
         void autoApply(proposal, readiness)
         return
       }
@@ -137,7 +195,7 @@ export function DorGate({
     // sem proposta aplicável → volta pro DoR com o que falta atualizado.
     if (!readiness.ready)
       toast('A issue ainda não está pronta — veja o que falta no DoR.', 'default')
-    onRefreshIssue()
+    refreshIssue()
   }
 
   async function doRefine() {
@@ -147,7 +205,7 @@ export function DorGate({
       const { run_id } = await dispatchEngineRefine(number)
       setRefineRunId(run_id)
       toast(`Refino disparado — execução #${run_id} ⚡`, 'success')
-      onDispatchRun(run_id)
+      dispatchRun(run_id)
       // o refino roda assíncrono; como o cockpit não recebe "done" aqui, re-checa uma vez já a
       // seguir (o motor pode já ter proposto em runs curtos) — caso contrário o humano re-abre.
       void recheckAfterRefine(run_id)
@@ -176,7 +234,7 @@ export function DorGate({
       } catch {
         /* o pai recarrega a issue */
       }
-      onRefreshIssue()
+      refreshIssue()
     } catch (e) {
       toast(e instanceof ApiError && e.detail ? e.detail : 'Não deu p/ aplicar — tente de novo.', 'error')
     } finally {
@@ -196,7 +254,7 @@ export function DorGate({
       confirm: 'Aplicar na issue',
       cancel: 'Manter',
     }
-    confirm.ask(() => void applyNow(p, currentDor, false))
+    confirm.ask(() => void applyNow(p, currentDor ?? { ready: false, missing: [] }, false))
   }
 
   function askImplement() {
@@ -216,7 +274,7 @@ export function DorGate({
     try {
       const { run_id } = await dispatchImplement(number)
       toast(`Implementação disparada — execução #${run_id} ▶`, 'success')
-      onDispatchRun(run_id)
+      dispatchRun(run_id)
     } catch (e) {
       // 409 → motivo REAL do backend (DoR/impl ativa); volta pro estado reprovado p/ o humano agir.
       const msg =
@@ -224,7 +282,7 @@ export function DorGate({
           ? e.detail
           : 'A issue não está pronta (DoR) ou já há uma implementação ativa.'
       toast(msg, 'error')
-      setCurrentDor({ ready: false, missing: currentDor.missing })
+      setCurrentDor({ ready: false, missing: currentDor?.missing ?? [] })
     } finally {
       setAction(null)
     }
@@ -242,11 +300,11 @@ export function DorGate({
         </p>
 
         {/* checklist do que falta no DoR (não reescreve as strings do backend). */}
-        {state === 'dor_reprovado' && currentDor.missing.length > 0 && (
+        {state === 'dor_reprovado' && currentDor && currentDor.missing.length > 0 && (
           <div className="mt-2">
             <CardLabel>Falta no DoR:</CardLabel>
             <ul role="list" className="space-y-0.5 text-xs text-muted">
-              {currentDor.missing.map((m) => (
+              {currentDor!.missing.map((m) => (
                 <li key={m}>
                   <span aria-hidden="true">☐ </span>
                   {capFirst(m)}
@@ -277,7 +335,21 @@ export function DorGate({
         )}
 
         {state === 'erro_carga' && (
-          <Button variant="default" onClick={() => setLoadError(false)}>
+          <Button
+            variant="default"
+            onClick={() => {
+              setLoadError(false)
+              // standalone: re-dispara o self-fetch da prontidão (o efeito depende do loadError via
+              // o guard; forçamos relendo aqui). Com props, o pai recarrega.
+              if (dor === undefined) {
+                getReadiness(number)
+                  .then((r) => setCurrentDor({ ready: r.ready, missing: r.missing }))
+                  .catch(() => setLoadError(true))
+              } else {
+                refreshIssue()
+              }
+            }}
+          >
             Tentar de novo
           </Button>
         )}
@@ -314,7 +386,7 @@ export function DorGate({
               disabled={inFlight}
               onClick={() => {
                 setPending(null)
-                onRefreshIssue()
+                refreshIssue()
               }}
             >
               Descartar proposta
