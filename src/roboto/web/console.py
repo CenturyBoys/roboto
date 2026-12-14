@@ -529,13 +529,26 @@ def console_routes(
     _FORGE_CRED_HINT = {"gitlab": "defina GITLAB_TOKEN/GITLAB_HOST e reinicie (Q5)"}
 
     def _forge_state() -> dict[str, object]:
+        # credencial git do forge (#455): MORA neste card junto do seletor. `token_set` = há token
+        # forge configurado (GITHUB_API_TOKEN — o campo que a UI edita; selado em repouso, nunca
+        # ecoado). `transport` = https (default, token) | ssh (deploy key); `ssh_key_set` = há chave
+        # privada (segredo, nunca ecoada); `ssh_public_key` = a pública (texto, seguro de expor).
         saved = os.environ.get("ROBOTO_FORGE", forge)
+        saved_transport = os.environ.get("ROBOTO_GIT_TRANSPORT", "https")
+        saved_transport = saved_transport if saved_transport in ("https", "ssh") else "https"
+        # pending se o forge OU o transporte divergir do que o daemon bootou (transporte exige
+        # restart — a fiação do GIT_SSH_COMMAND é lida no boot).
+        pending = saved != forge or saved_transport != git_transport
         return {
             "running": forge,  # forge instanciado no boot (imutável até restart)
             "saved": saved,  # valor persistido = o que sobe no próximo boot
             "options": list(_FORGE_OPTIONS),  # roadmap completo (p/ renderizar todos)
             "configured": list(_FORGE_ACTIVE),  # os que o cockpit pode SELECIONAR agora
-            "pending_restart": saved != forge,  # UI mostra "· exige restart" quando difere
+            "token_set": bool(os.environ.get("GITHUB_API_TOKEN")),  # token do forge presente
+            "transport": saved_transport,  # https (default) | ssh (deploy key)
+            "ssh_key_set": bool(os.environ.get("ROBOTO_SSH_PRIVATE_KEY")),  # privada presente
+            "ssh_public_key": os.environ.get("ROBOTO_SSH_PUBLIC_KEY", ""),  # pública (expõe)
+            "pending_restart": pending,  # UI mostra "· exige restart" quando difere
         }
 
     async def forge_get(request: Request) -> JSONResponse:
@@ -546,11 +559,15 @@ def console_routes(
     async def forge_set(request: Request) -> JSONResponse:
         # persiste no app_config; vale no RESTART (o forge em execução já está instanciado).
         # Validação dura: só forges COM credencial. gitlab sem credencial → 400 com a dica das env
-        # vars (Q5); slug desconhecido → 400 genérico.
+        # vars (Q5); slug desconhecido → 400 genérico. GANHA a CREDENCIAL git (#455): `token`
+        # (GITHUB_API_TOKEN), `transport` (https|ssh) e `ssh_private_key` (OpenSSH sem senha) são
+        # OPCIONAIS — só gravados quando presentes; tudo num set_app_config. NUNCA ecoa o segredo.
         if _unauthorized(request):
             return JSONResponse({"error": "unauthorized"}, status_code=401)
         payload = await request.json()
-        value = str(payload.get("value", "")).strip() if isinstance(payload, dict) else ""
+        if not isinstance(payload, dict):
+            return JSONResponse({"error": "payload inválido"}, status_code=400)
+        value = str(payload.get("value", "")).strip()
         if value not in _FORGE_ACTIVE:
             if value in _FORGE_CRED_HINT:
                 return JSONResponse(
@@ -562,16 +579,64 @@ def console_routes(
                 {"error": f"forge inválido: {value!r} (use {list(_FORGE_ACTIVE)})"},
                 status_code=400,
             )
-        os.environ["ROBOTO_FORGE"] = value
-        await store.set_app_config({"ROBOTO_FORGE": value}, datetime.now(UTC))
-        return JSONResponse(_forge_state())
+        # transporte git (#455): opcional; só https|ssh. Ausente = não mexe no transporte.
+        transport = payload.get("transport")
+        if transport is not None and transport not in ("https", "ssh"):
+            return JSONResponse(
+                {"error": f"transporte inválido: {transport!r} (use https ou ssh)"},
+                status_code=400,
+            )
+        config_patch: dict[str, str] = {"ROBOTO_FORGE": value}
+        token = payload.get("token")
+        if isinstance(token, str) and token.strip():
+            config_patch["GITHUB_API_TOKEN"] = token
+        if transport is not None:
+            config_patch["ROBOTO_GIT_TRANSPORT"] = transport
+        # chave privada COLADA pelo operador (opcional): persiste selada + a pública derivada p/
+        # exibir. NUNCA ecoamos a privada. Inválida → 400 nomeando o campo.
+        ssh_private = payload.get("ssh_private_key")
+        if isinstance(ssh_private, str) and ssh_private.strip():
+            from cryptography.hazmat.primitives import serialization
+
+            try:
+                loaded = serialization.load_ssh_private_key(ssh_private.encode(), password=None)
+            except (ValueError, TypeError):
+                return JSONResponse(
+                    {"error": "chave SSH privada inválida (espere OpenSSH sem senha)"},
+                    status_code=400,
+                )
+            config_patch["ROBOTO_SSH_PRIVATE_KEY"] = ssh_private
+            # deriva a pública da própria chave (fonte de verdade) p/ exibir no cockpit.
+            pub = loaded.public_key().public_bytes(
+                serialization.Encoding.OpenSSH, serialization.PublicFormat.OpenSSH
+            ).decode()
+            config_patch["ROBOTO_SSH_PUBLIC_KEY"] = f"{pub} roboto-fleet"
+        for key, val in config_patch.items():
+            os.environ[key] = val
+        await store.set_app_config(config_patch, datetime.now(UTC))
+        return JSONResponse(_forge_state())  # nunca ecoa o token nem a chave privada
+
+    async def forge_ssh_keygen(request: Request) -> JSONResponse:
+        # Gera um par SSH Ed25519 NOVO (#455): persiste a privada (selada em repouso) + a pública no
+        # app_config E no os.environ, e devolve SÓ a pública (NUNCA a privada). O operador cadastra
+        # pública como Deploy key (escrita) no repo e escolhe o transporte SSH. MORA no card forge.
+        if _unauthorized(request):
+            return JSONResponse({"error": "unauthorized"}, status_code=401)
+        from roboto.app.ssh_key import generate_ed25519
+
+        private, public = generate_ed25519()
+        when = datetime.now(UTC)
+        patch = {"ROBOTO_SSH_PRIVATE_KEY": private, "ROBOTO_SSH_PUBLIC_KEY": public}
+        for key, value in patch.items():
+            os.environ[key] = value
+        await store.set_app_config(patch, when)
+        return JSONResponse({"public_key": public})  # a privada NUNCA sai daqui
 
     # repositórios do fleet (card "Repositórios do fleet", #455): QUAIS repos o fleet acompanha
-    # (poll/refino/PRs) + a credencial git do forge (token HTTPS, PART 1). Mesmo padrão do motor/
-    # forge: o daemon lê ROBOTO_REPOS/ROBOTO_DEFAULT_REPO no BOOT, então editar aqui PERSISTE no
-    # app_config e vale no PRÓXIMO restart (`repos`/`default_repo` = os valores bootados). O token
-    # (GITHUB_API_TOKEN) é selado em repouso pela store (SECRET_KEYS) — NUNCA ecoamos de volta.
-    # SSH (deploy key) é um PRÓXIMO corte: o transporte segue HTTPS/token aqui.
+    # (poll/refino/PRs). Mesmo padrão do motor/forge: o daemon lê ROBOTO_REPOS/ROBOTO_DEFAULT_REPO
+    # no BOOT, então editar aqui PERSISTE no app_config e vale no PRÓXIMO restart (`repos`/
+    # `default_repo` = os valores bootados). A CREDENCIAL git do forge (token + transporte + SSH)
+    # MUDOU de card: agora mora no "Code forge" (via /forge). Aqui é SÓ a lista de repos + default.
 
     def _saved_repos() -> list[str]:
         """Repos SALVOS = ROBOTO_REPOS do os.environ (vírgula, trim, não-vazios). Vazio → o default
@@ -586,25 +651,14 @@ def console_routes(
     def _repos_state() -> dict[str, object]:
         saved_default = os.environ.get("ROBOTO_DEFAULT_REPO", default_repo).strip()
         saved = _saved_repos()
-        # transporte git SALVO (#455 PART 2): https (default) | ssh. `ssh_key_set` = há chave
-        # privada (segredo, nunca ecoada); `ssh_public_key` = a pública (texto, seguro de expor).
-        saved_transport = os.environ.get("ROBOTO_GIT_TRANSPORT", "https")
-        saved_transport = saved_transport if saved_transport in ("https", "ssh") else "https"
-        # pending se o conjunto salvo OU o default OU o transporte divergir do que o daemon bootou
-        # (compara repos como set — a ordem não importa; default e transporte comparados direto).
-        pending = (
-            set(saved) != set(repos)
-            or saved_default != default_repo
-            or saved_transport != git_transport
-        )
+        # pending se o conjunto salvo OU o default divergir do que o daemon bootou (compara repos
+        # como set — a ordem não importa; default comparado direto). A credencial git (token/
+        # transporte/SSH) mudou pro card "Code forge" (/forge) — não entra mais no estado de repos.
+        pending = set(saved) != set(repos) or saved_default != default_repo
         return {
             "repos": saved,
             "default": saved_default,
             "options_source": "manual",  # origem da lista: manual (futuro: descoberta via forge)
-            "token_set": bool(os.environ.get("GITHUB_API_TOKEN")),
-            "transport": saved_transport,  # https (default) | ssh (deploy key) — PART 2
-            "ssh_key_set": bool(os.environ.get("ROBOTO_SSH_PRIVATE_KEY")),  # privada presente
-            "ssh_public_key": os.environ.get("ROBOTO_SSH_PUBLIC_KEY", ""),  # pública (expõe)
             "pending_restart": pending,
         }
 
@@ -616,8 +670,8 @@ def console_routes(
     async def repos_set(request: Request) -> JSONResponse:
         # persiste no app_config + os.environ; vale no RESTART (o daemon leu os repos no boot).
         # Validação dura: cada origin normaliza via normalize_repo (inválida → 400 nomeando-a);
-        # ≥1 repo e o default ∈ conjunto normalizado. Token OPCIONAL: só grava se não-vazio; NUNCA
-        # é ecoado de volta (a store sela GITHUB_API_TOKEN em repouso).
+        # ≥1 repo e o default ∈ conjunto normalizado. A CREDENCIAL git (token/transporte/SSH) MUDOU
+        # pro card "Code forge" (/forge) — aqui o PUT aceita SÓ {repos, default}.
         if _unauthorized(request):
             return JSONResponse({"error": "unauthorized"}, status_code=401)
         payload = await request.json()
@@ -647,62 +701,14 @@ def console_routes(
                 {"error": f"o padrão {default_canon!r} precisa estar na lista de repositórios"},
                 status_code=400,
             )
-        # transporte git (#455 PART 2): opcional; só https|ssh. Ausente = não mexe no transporte.
-        transport = payload.get("transport")
-        if transport is not None and transport not in ("https", "ssh"):
-            return JSONResponse(
-                {"error": f"transporte inválido: {transport!r} (use https ou ssh)"},
-                status_code=400,
-            )
-        when = datetime.now(UTC)
         config_patch: dict[str, str] = {
             "ROBOTO_REPOS": ",".join(normalized),
             "ROBOTO_DEFAULT_REPO": default_canon,
         }
-        token = payload.get("token")
-        if isinstance(token, str) and token.strip():
-            config_patch["GITHUB_API_TOKEN"] = token
-        if transport is not None:
-            config_patch["ROBOTO_GIT_TRANSPORT"] = transport
-        # chave privada COLADA pelo operador (opcional): persiste selada + a pública derivada (se o
-        # cliente mandar) p/ exibir. NUNCA ecoamos a privada. Inválida → 400 nomeando o campo.
-        ssh_private = payload.get("ssh_private_key")
-        if isinstance(ssh_private, str) and ssh_private.strip():
-            from cryptography.hazmat.primitives import serialization
-
-            try:
-                loaded = serialization.load_ssh_private_key(ssh_private.encode(), password=None)
-            except (ValueError, TypeError):
-                return JSONResponse(
-                    {"error": "chave SSH privada inválida (espere OpenSSH sem senha)"},
-                    status_code=400,
-                )
-            config_patch["ROBOTO_SSH_PRIVATE_KEY"] = ssh_private
-            # deriva a pública da própria chave (fonte de verdade) p/ exibir no cockpit.
-            pub = loaded.public_key().public_bytes(
-                serialization.Encoding.OpenSSH, serialization.PublicFormat.OpenSSH
-            ).decode()
-            config_patch["ROBOTO_SSH_PUBLIC_KEY"] = f"{pub} roboto-fleet"
         for key, value in config_patch.items():
             os.environ[key] = value
-        await store.set_app_config(config_patch, when)
-        return JSONResponse(_repos_state())  # nunca ecoa o token nem a chave privada
-
-    async def repos_ssh_keygen(request: Request) -> JSONResponse:
-        # Gera um par SSH Ed25519 NOVO (#455 PART 2): persiste a privada (selada em repouso) + a
-        # pública no app_config E no os.environ, e devolve SÓ a pública (NUNCA a privada). O
-        # operador cadastra a pública como Deploy key (escrita) no repo e escolhe o transporte SSH.
-        if _unauthorized(request):
-            return JSONResponse({"error": "unauthorized"}, status_code=401)
-        from roboto.app.ssh_key import generate_ed25519
-
-        private, public = generate_ed25519()
-        when = datetime.now(UTC)
-        patch = {"ROBOTO_SSH_PRIVATE_KEY": private, "ROBOTO_SSH_PUBLIC_KEY": public}
-        for key, value in patch.items():
-            os.environ[key] = value
-        await store.set_app_config(patch, when)
-        return JSONResponse({"public_key": public})  # a privada NUNCA sai daqui
+        await store.set_app_config(config_patch, datetime.now(UTC))
+        return JSONResponse(_repos_state())
 
     # de→para de status POR-SaaS (RF3): o board de cada SaaS nomeia seus status à sua maneira
     # (ex.: "Working on it" no Monday) e o cockpit mapeia nome-nativo → slug canônico do fleet. O
@@ -2072,9 +2078,9 @@ def console_routes(
         Route("/issue-provider", issue_provider_set, methods=["PUT"]),
         Route("/forge", forge_get),
         Route("/forge", forge_set, methods=["PUT"]),
+        Route("/forge/ssh-keygen", forge_ssh_keygen, methods=["POST"]),
         Route("/repos", repos_get),
         Route("/repos", repos_set, methods=["PUT"]),
-        Route("/repos/ssh-keygen", repos_ssh_keygen, methods=["POST"]),
         Route("/issue-status-map", issue_status_map_get),
         Route("/issue-status-map", issue_status_map_set, methods=["PUT"]),
         Route("/accounts", accounts_list),

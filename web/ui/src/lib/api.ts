@@ -308,53 +308,52 @@ export const setIssueProvider = (value: string) =>
 // `saved` = o que sobe no próximo restart; `options` = roadmap completo; `configured` = os
 // SELECIONÁVEIS agora (github sempre; gitlab só com credencial — fiação Q5). gitlab sem credencial
 // vem em `options` mas não em `configured`; o backend recusa a troca com 400 (dica de credencial).
+// CREDENCIAL git (#455): mora NESTE card. `token_set` = há token configurado (UI mostra "✓ definido"
+// SEM o segredo); `transport` = https (token, default) | ssh (deploy key); `ssh_key_set` = há chave
+// privada (segredo, nunca ecoada); `ssh_public_key` = a pública (texto, exibida p/ Deploy key). O PUT
+// aceita `token?`/`transport?`/`ssh_private_key?` (todos opcionais, só gravam se presentes) além do
+// `value`; o keygen gera um par e devolve SÓ a pública.
 export type ForgeState = {
   running: string
   saved: string
   options: string[]
   configured: string[]
-  pending_restart: boolean
-}
-export const getForge = () => api<ForgeState>('/forge')
-export const setForge = (value: string) =>
-  api<ForgeState>('/forge', {
-    method: 'PUT',
-    headers: { 'content-type': 'application/json' },
-    body: JSON.stringify({ value }),
-  })
-// Repositórios do fleet (#455): QUAIS repos o fleet acompanha (poll/refino/PRs) + a credencial git
-// do forge (token HTTPS — PART 1; SSH é um próximo corte). `repos` = o conjunto SALVO; `default` =
-// o repo-alvo padrão; `token_set` = há token configurado (UI mostra "✓ definido" SEM o segredo);
-// `pending_restart` = o salvo difere do que o daemon bootou. Editar PERSISTE no app_config e vale
-// no PRÓXIMO restart. O PUT envia `token` só quando o campo foi preenchido (em branco = mantém).
-// PART 2 (#455): o transporte git pode ser HTTPS (token, default) ou SSH (deploy key). `transport`
-// = o SALVO; `ssh_key_set` = há chave privada (segredo, nunca ecoada); `ssh_public_key` = a pública
-// (texto, exibida p/ cadastrar como Deploy key). O PUT aceita `transport?` e `ssh_private_key?`
-// (operador colando a própria chave); o keygen gera um par e devolve SÓ a pública.
-export type ReposState = {
-  repos: string[]
-  default: string
   token_set: boolean
   transport: string
   ssh_key_set: boolean
   ssh_public_key: string
   pending_restart: boolean
 }
-export const getRepos = () => api<ReposState>('/repos')
-export const setRepos = (body: {
-  repos: string[]
-  default: string
+export const getForge = () => api<ForgeState>('/forge')
+export const setForge = (body: {
+  value: string
   token?: string
   transport?: string
   ssh_private_key?: string
 }) =>
-  api<ReposState>('/repos', {
+  api<ForgeState>('/forge', {
     method: 'PUT',
     headers: { 'content-type': 'application/json' },
     body: JSON.stringify(body),
   })
 export const genSshKey = () =>
-  api<{ public_key: string }>('/repos/ssh-keygen', { method: 'POST' })
+  api<{ public_key: string }>('/forge/ssh-keygen', { method: 'POST' })
+// Repositórios do fleet (#455): QUAIS repos o fleet acompanha (poll/refino/PRs). `repos` = o
+// conjunto SALVO; `default` = o repo-alvo padrão; `pending_restart` = o salvo difere do que o daemon
+// bootou. Editar PERSISTE no app_config e vale no PRÓXIMO restart. A CREDENCIAL git (token + SSH)
+// MIGROU pro card "Code forge" (ForgeState/setForge) — aqui é SÓ a lista de repos + o default.
+export type ReposState = {
+  repos: string[]
+  default: string
+  pending_restart: boolean
+}
+export const getRepos = () => api<ReposState>('/repos')
+export const setRepos = (body: { repos: string[]; default: string }) =>
+  api<ReposState>('/repos', {
+    method: 'PUT',
+    headers: { 'content-type': 'application/json' },
+    body: JSON.stringify(body),
+  })
 // De→para de status por SaaS (RF3): o nome nativo do board de cada SaaS → nosso slug canônico. O
 // `map` é o SALVO (o que o próximo boot usa); `default` é o de→para embutido do adapter (native→
 // slug); `columns` (só Monday) são os ids das 4 colunas; `pending_restart` = o salvo difere do que

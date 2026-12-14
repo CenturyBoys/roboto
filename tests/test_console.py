@@ -187,6 +187,8 @@ async def test_forge_switch_persiste_e_sinaliza_restart(
 ) -> None:
     # espelha EXATAMENTE o teste de /issue-provider, mas para o eixo do code forge (trilha Q, #456).
     monkeypatch.setenv("ROBOTO_FORGE", "github")
+    monkeypatch.delenv("GITHUB_API_TOKEN", raising=False)
+    monkeypatch.delenv("ROBOTO_GIT_TRANSPORT", raising=False)
     store = InMemoryStore()
     hdr = {"authorization": f"Bearer {_TOKEN}"}
     # gitlab CONFIGURADO (credencial presente) → selecionável; o default github segue byte-idêntico.
@@ -202,6 +204,9 @@ async def test_forge_switch_persiste_e_sinaliza_restart(
         assert got["pending_restart"] is False
         assert got["options"] == ["github", "gitlab"]
         assert got["configured"] == ["github", "gitlab"]
+        # a credencial git MORA neste card (#455): sem token/chave ⇒ flags false; transporte https.
+        assert got["token_set"] is False and got["transport"] == "https"
+        assert got["ssh_key_set"] is False and got["ssh_public_key"] == ""
         # trocar p/ gitlab: PERSISTE e sinaliza restart; forge EM EXECUÇÃO não muda (vale no boot).
         sw = await c.put("/forge", json={"value": "gitlab"}, headers=hdr)
         assert sw.status_code == 200
@@ -271,11 +276,14 @@ async def test_repos_get_e_put_normaliza_persiste_e_sinaliza_restart(
     async with httpx.AsyncClient(
         transport=httpx.ASGITransport(app=app), base_url="http://console"
     ) as c:
-        # GET: os repos/default bootados; sem token ⇒ token_set=false; sem troca ⇒ nada pendente.
+        # GET: os repos/default bootados; sem troca ⇒ nada pendente. A credencial git MUDOU pro card
+        # "Code forge" (/forge) — /repos não traz mais token/transporte/ssh.
         got = (await c.get("/repos", headers=hdr)).json()
         assert got["repos"] == ["acme/app"] and got["default"] == "acme/app"
         assert got["options_source"] == "manual"
-        assert got["token_set"] is False and got["pending_restart"] is False
+        assert got["pending_restart"] is False
+        assert "token_set" not in got and "transport" not in got
+        assert "ssh_key_set" not in got and "ssh_public_key" not in got
         # PUT: a URL normaliza p/ acme/app; persiste ROBOTO_REPOS/ROBOTO_DEFAULT_REPO e ecoa.
         put = await c.put(
             "/repos",
@@ -306,25 +314,22 @@ async def test_repos_get_e_put_normaliza_persiste_e_sinaliza_restart(
         assert (await c.put("/repos", json={"repos": ["a/b"], "default": "a/b"})).status_code == 401
 
 
-async def test_repos_put_token_persiste_e_marca_definido(
+async def test_forge_put_token_persiste_e_marca_definido(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    monkeypatch.setenv("ROBOTO_REPOS", "acme/app")
-    monkeypatch.setenv("ROBOTO_DEFAULT_REPO", "acme/app")
+    # a credencial git MIGROU pro card "Code forge" (#455): o token vai pelo PUT /forge.
+    monkeypatch.setenv("ROBOTO_FORGE", "github")
     monkeypatch.delenv("GITHUB_API_TOKEN", raising=False)
     store = InMemoryStore()
     hdr = {"authorization": f"Bearer {_TOKEN}"}
-    app = build_console(
-        store, tenant="acme", token=_TOKEN,
-        repos=["acme/app"], default_repo="acme/app", github_token_set=False,
-    )
+    app = build_console(store, tenant="acme", token=_TOKEN, forge="github")
     async with httpx.AsyncClient(
         transport=httpx.ASGITransport(app=app), base_url="http://console"
     ) as c:
-        assert (await c.get("/repos", headers=hdr)).json()["token_set"] is False
+        assert (await c.get("/forge", headers=hdr)).json()["token_set"] is False
         put = await c.put(
-            "/repos",
-            json={"repos": ["acme/app"], "default": "acme/app", "token": "ghp_x"},
+            "/forge",
+            json={"value": "github", "token": "ghp_x"},
             headers=hdr,
         )
         assert put.status_code == 200
@@ -336,24 +341,20 @@ async def test_repos_put_token_persiste_e_marca_definido(
         assert (await store.get_app_config())["GITHUB_API_TOKEN"] == "ghp_x"
 
 
-async def test_repos_ssh_keygen_gera_persiste_e_nao_ecoa_privada(
+async def test_forge_ssh_keygen_gera_persiste_e_nao_ecoa_privada(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    # AUTO-RESTAURA no teardown (o handler muta os.environ direto).
+    # keygen MIGROU pro card "Code forge" (#455): POST /forge/ssh-keygen (não mais /repos/...).
+    monkeypatch.setenv("ROBOTO_FORGE", "github")
     monkeypatch.delenv("ROBOTO_SSH_PRIVATE_KEY", raising=False)
     monkeypatch.delenv("ROBOTO_SSH_PUBLIC_KEY", raising=False)
-    monkeypatch.setenv("ROBOTO_REPOS", "acme/app")
-    monkeypatch.setenv("ROBOTO_DEFAULT_REPO", "acme/app")
     store = InMemoryStore()
     hdr = {"authorization": f"Bearer {_TOKEN}"}
-    app = build_console(
-        store, tenant="acme", token=_TOKEN,
-        repos=["acme/app"], default_repo="acme/app",
-    )
+    app = build_console(store, tenant="acme", token=_TOKEN, forge="github")
     async with httpx.AsyncClient(
         transport=httpx.ASGITransport(app=app), base_url="http://console"
     ) as c:
-        resp = await c.post("/repos/ssh-keygen", headers=hdr)
+        resp = await c.post("/forge/ssh-keygen", headers=hdr)
         assert resp.status_code == 200
         body = resp.json()
         # devolve a PÚBLICA (ssh-ed25519 …) e SÓ ela — nada de privada no JSON.
@@ -364,40 +365,38 @@ async def test_repos_ssh_keygen_gera_persiste_e_nao_ecoa_privada(
         cfg = await store.get_app_config()
         assert "PRIVATE KEY" in cfg["ROBOTO_SSH_PRIVATE_KEY"]
         assert cfg["ROBOTO_SSH_PUBLIC_KEY"] == body["public_key"]
-        # GET reflete: ssh_key_set=true + a pública exposta; token nunca.
-        got = (await c.get("/repos", headers=hdr)).json()
+        # GET /forge reflete: ssh_key_set=true + a pública exposta; token nunca.
+        got = (await c.get("/forge", headers=hdr)).json()
         assert got["ssh_key_set"] is True
         assert got["ssh_public_key"] == body["public_key"]
-        # sem token → 401.
-        assert (await c.post("/repos/ssh-keygen")).status_code == 401
+        # a rota antiga sumiu (405/404), e sem token → 401.
+        assert (await c.post("/repos/ssh-keygen", headers=hdr)).status_code in (404, 405)
+        assert (await c.post("/forge/ssh-keygen")).status_code == 401
 
 
-async def test_repos_put_transport_ssh_persiste_e_valida(
+async def test_forge_put_transport_ssh_persiste_e_valida(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    monkeypatch.setenv("ROBOTO_REPOS", "acme/app")
-    monkeypatch.setenv("ROBOTO_DEFAULT_REPO", "acme/app")
+    # transporte git MIGROU pro card "Code forge" (#455): vai pelo PUT /forge.
+    monkeypatch.setenv("ROBOTO_FORGE", "github")
     monkeypatch.delenv("ROBOTO_GIT_TRANSPORT", raising=False)
     monkeypatch.delenv("ROBOTO_SSH_PRIVATE_KEY", raising=False)
     monkeypatch.delenv("ROBOTO_SSH_PUBLIC_KEY", raising=False)
     store = InMemoryStore()
     hdr = {"authorization": f"Bearer {_TOKEN}"}
-    app = build_console(
-        store, tenant="acme", token=_TOKEN,
-        repos=["acme/app"], default_repo="acme/app", git_transport="https",
-    )
+    app = build_console(store, tenant="acme", token=_TOKEN, forge="github", git_transport="https")
     async with httpx.AsyncClient(
         transport=httpx.ASGITransport(app=app), base_url="http://console"
     ) as c:
         # GET inicial: transporte https (default), sem chave, nada pendente.
-        got = (await c.get("/repos", headers=hdr)).json()
+        got = (await c.get("/forge", headers=hdr)).json()
         assert got["transport"] == "https"
         assert got["ssh_key_set"] is False and got["ssh_public_key"] == ""
         assert got["pending_restart"] is False
         # PUT transport=ssh: persiste ROBOTO_GIT_TRANSPORT + marca pending (difere do boot https).
         put = await c.put(
-            "/repos",
-            json={"repos": ["acme/app"], "default": "acme/app", "transport": "ssh"},
+            "/forge",
+            json={"value": "github", "transport": "ssh"},
             headers=hdr,
         )
         assert put.status_code == 200
@@ -406,8 +405,8 @@ async def test_repos_put_transport_ssh_persiste_e_valida(
         assert (await store.get_app_config())["ROBOTO_GIT_TRANSPORT"] == "ssh"
         # transporte inválido → 400.
         bad = await c.put(
-            "/repos",
-            json={"repos": ["acme/app"], "default": "acme/app", "transport": "bogus"},
+            "/forge",
+            json={"value": "github", "transport": "bogus"},
             headers=hdr,
         )
         assert bad.status_code == 400 and "transporte inválido" in bad.json()["error"]
