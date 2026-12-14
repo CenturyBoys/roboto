@@ -1908,6 +1908,11 @@ def console_routes(
         payload = await request.json()
         raw = payload.get("updates", payload) if isinstance(payload, dict) else {}
         updates = {str(k): str(v) for k, v in raw.items()} if isinstance(raw, dict) else {}
+        # card à prova de erro (#455): valida ANTES de aplicar — um modelo de motor com prefixo que
+        # não resolve numa conta de motor (ou vazio após a vírgula) iria pro gateway em silêncio.
+        erro = live_models.validate(updates)
+        if erro is not None:
+            return JSONResponse({"error": erro}, status_code=400)
         stages = await live_models.set_models(updates)
         return JSONResponse({"stages": stages})
 

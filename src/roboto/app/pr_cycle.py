@@ -429,6 +429,24 @@ async def run_pr_cycle(
             await store.append_session_event(
                 run.tenant, run.id, "message", now, text="⚠️ " + _mf_reason,
             )
+    # fallback do MOTOR nunca silencioso (#455): o modelo BASE do motor = engine_model por-repo, ou
+    # o modelo próprio do motor (ROBOTO_ENGINE_MODEL via spec.model vazio). Se o operador PÔS um
+    # prefixo (``max,sonnet`` → quer a conta de assinatura) mas ele NÃO resolve numa conta de motor
+    # (prefixo errado OU vazio após a vírgula, ``max,``), o run vai pro ccr (OpenRouter/qwen) em vez
+    # da assinatura — em silêncio, só o banco contava. Grava ⚠️ no feed (não muda o roteamento).
+    _accounts_eng = getattr(engine, "_accounts", {})
+    _modelo_base = engine_model or getattr(engine, "_model", "") or ""
+    if "," in _modelo_base and not bypasses_ccr(_modelo_base, _accounts_eng):
+        _em_reason = (
+            f"modelo do motor '{_modelo_base}' não aponta para uma conta de assinatura válida — "
+            "a implementação vai pro gateway (OpenRouter/qwen), não para a assinatura. "
+            "Confira a conta no card 'Contas e modelos'."
+        )
+        print(f"[tier] {_em_reason}")
+        if store is not None and now is not None:
+            await store.append_session_event(
+                run.tenant, run.id, "message", now, text="⚠️ " + _em_reason,
+            )
     # forte-UPFRONT desligado por default (#242): o grosso começa no BASE barato e o DEGRAU só sobe
     # pro forte QUANDO TRAVA — forte vira resgate RARO, não a task toda (exec #88/#93 inteiros no
     # forte = 315k/261k). Ligue ROBOTO_FORTE_UPFRONT=1 p/ começar grande direto no forte.

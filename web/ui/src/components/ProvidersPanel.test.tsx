@@ -2,6 +2,7 @@ import { afterEach, beforeEach, expect, test, vi } from 'vitest'
 import { fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { ProvidersPanel } from './ProvidersPanel'
+import { ToastProvider } from './ui/toast'
 
 const DEFAULT_ACC = {
   id: 'openrouter', kind: 'openrouter', label: 'OpenRouter', base_url: 'https://openrouter.ai/api/v1',
@@ -184,6 +185,72 @@ test('desligar o papel Motor faz POST com use_engine=false', async () => {
   await waitFor(() =>
     expect(post).toHaveBeenCalledWith({ id: 'anthropic', kind: 'anthropic_api', use_engine: 'false' }),
   )
+})
+
+// ─── card do motor à prova de erro + roteamento visível (#455) ───
+const MAX_SUB = {
+  id: 'max', kind: 'anthropic_subscription', label: 'Claude Max', base_url: '',
+  has_api_key: false, has_oauth_token: true, supports_gateway: false, supports_engine: true,
+  blocked: false, use_gateway: false, use_engine: true, enabled_gateway: false, enabled_engine: true,
+}
+// etapa de motor APONTANDO p/ a assinatura (max,sonnet) — p/ provar o rótulo de roteamento.
+const STAGES_SUB = STAGES.map((s) =>
+  s.key === 'ROBOTO_ENGINE_MODEL'
+    ? { ...s, value: 'max,sonnet', effective: 'max,sonnet', is_engine: true, routing: 'Claude Max (assinatura Claude) · sonnet', engine_accounts: [{ id: 'max', label: 'Claude Max', kind: 'anthropic_subscription' }] }
+    : s,
+)
+
+// stub com a conta de assinatura + PUT que RECUSA um modelo de motor inválido (ex.: "max,") com 400.
+function stubEngine() {
+  const put = vi.fn()
+  vi.stubGlobal(
+    'fetch',
+    vi.fn(async (url: string, init?: RequestInit) => {
+      const method = init?.method ?? 'GET'
+      let body: unknown = {}
+      let status = 200
+      if (url.endsWith('/accounts') && method === 'GET') body = { accounts: [DEFAULT_ACC, MAX_SUB] }
+      else if (url.endsWith('/models/catalog') && method === 'GET') body = { catalog: {} }
+      else if (url.endsWith('/models') && method === 'GET') body = { stages: STAGES_SUB }
+      else if (url.endsWith('/models') && method === 'PUT') {
+        const updates = JSON.parse(String(init?.body)).updates as Record<string, string>
+        put(updates)
+        if (Object.values(updates).some((v) => /,\s*$/.test(v))) {
+          status = 400
+          body = { error: "modelo 'max,': informe o modelo depois da vírgula, ex.: max,sonnet" }
+        } else {
+          body = { stages: STAGES_SUB }
+        }
+      } else if (url.endsWith('/engine') && method === 'GET') body = ENGINE
+      return new Response(JSON.stringify(body), { status, headers: { 'content-type': 'application/json' } })
+    }),
+  )
+  return { put }
+}
+
+test('etapa de motor mostra o rótulo de roteamento (→ assinatura Claude)', async () => {
+  stubEngine()
+  render(<ProvidersPanel />)
+  await expandSection('Anthropic')
+  // o roteamento VISÍVEL da etapa de motor aponta a assinatura (não o gateway)
+  expect(await screen.findByText(/Claude Max \(assinatura Claude\) · sonnet/)).toBeTruthy()
+})
+
+test("salvar 'max,' (modelo vazio) surfa o erro 400 do backend no toast", async () => {
+  const { put } = stubEngine()
+  render(
+    <ToastProvider>
+      <ProvidersPanel />
+    </ToastProvider>,
+  )
+  await expandSection('Anthropic')
+  // apaga o modelo da etapa de motor → vira "max," → PUT deve ser recusado com 400
+  const input = (await screen.findByDisplayValue('sonnet')) as HTMLInputElement
+  fireEvent.change(input, { target: { value: '' } })
+  fireEvent.click(await screen.findByText('Aplicar ao vivo'))
+  await waitFor(() => expect(put).toHaveBeenCalledWith({ ROBOTO_ENGINE_MODEL: 'max,' }))
+  // a mensagem REAL do backend aparece (não um genérico)
+  expect(await screen.findByText(/informe o modelo depois da vírgula/)).toBeTruthy()
 })
 
 test('editar o modelo de uma regra e aplicar ao vivo faz PUT só da chave alterada', async () => {

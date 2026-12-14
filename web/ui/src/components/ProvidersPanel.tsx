@@ -363,6 +363,23 @@ export function ProvidersPanel() {
     return ''
   }
 
+  // roteamento VISÍVEL de uma etapa de MOTOR a partir do rascunho ATUAL (#455): mostra p/ ONDE o
+  // valor vai (assinatura/API direta × gateway), espelhando resolve_engine_auth do backend. Mantém
+  // o operador ciente de que "max," ou um prefixo inválido cai no gateway, não na assinatura.
+  function routingPreview(stage: StageModel): string {
+    const value = (draft[stage.key] ?? '').trim() || stage.default
+    if (!value) return 'default do motor (gateway)'
+    const prefix = prefixOf(value)
+    if (!prefix) return 'OpenRouter (gateway)'
+    const model = modelPartOf(value)
+    const acc = accounts?.find((a) => a.id === prefix)
+    // sem conta OU sem modelo após a vírgula OU conta que não bypassa o ccr → cai no gateway
+    if (!acc || !model) return 'OpenRouter (gateway)'
+    if (acc.kind === 'anthropic_subscription') return `${acc.label || acc.id} (assinatura Claude) · ${model}`
+    if (acc.kind === 'anthropic_api') return `${acc.label || acc.id} (API direta) · ${model}`
+    return 'OpenRouter (gateway)' // openrouter/openai_api = rota do ccr → gateway
+  }
+
   // ─── mutações de conta (salvam só o patch; segredo/omitidos preservados pelo backend) ───
   async function patchAccount(a: ProviderAccountPublic, patch: Record<string, string>) {
     if (a.id === DEFAULT_ACCOUNT_ID) return // default não é editável aqui
@@ -571,8 +588,10 @@ export function ProvidersPanel() {
       toast(pendingRestart ? 'Aplicado — etapas de restart valem no próximo boot.' : 'Modelos aplicados ao vivo ⚡', 'success')
       // o motor segue o provedor: deriva o CLI das etapas 'engine' que passaram a usar assinatura
       await deriveEngineFromSubscriptions(res.stages)
-    } catch {
-      toast('Erro ao aplicar os modelos.', 'error')
+    } catch (e) {
+      // surface o MOTIVO real do backend (ex.: "max,": "informe o modelo depois da vírgula" ou
+      // conta inexistente) — senão o operador configura errado e não sabe por quê (#455).
+      toast(e instanceof Error && e.message ? e.message : 'Erro ao aplicar os modelos.', 'error')
     } finally {
       setBusy(false)
     }
@@ -833,6 +852,14 @@ export function ProvidersPanel() {
                                 />
                               </div>
                               {warn && <div className="mt-1 text-xs text-warning">⚠ {warn}</div>}
+                              {/* roteamento VISÍVEL (#455): onde o motor REALMENTE vai (assinatura
+                                  × gateway) — o operador vê o destino e não configura errado mudo. */}
+                              {s.scope === 'engine' && (
+                                <div className="mt-1 text-[11px]">
+                                  <span className="text-muted">→ roteia para: </span>
+                                  <span className="font-medium text-accent">{routingPreview(s)}</span>
+                                </div>
+                              )}
                               <div className="mt-1 text-[11px] text-muted">
                                 efetivo: <span className="font-mono text-foreground">{(draft[s.key] ?? '') || s.default || '(default do motor)'}</span>
                               </div>

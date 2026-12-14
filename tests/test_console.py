@@ -1423,3 +1423,83 @@ async def test_models_catalog_sem_live_accounts_vazio_e_exige_auth() -> None:
         assert (await c.get("/models/catalog")).status_code == 401
         data = (await c.get("/models/catalog", headers=_AUTH)).json()
         assert data == {"catalog": {}}
+
+
+# --- card do motor à prova de erro + roteamento visível (#455) ------------------------------------
+from starlette.applications import Starlette  # noqa: E402
+
+from roboto.app.live_models import LiveModels  # noqa: E402
+from roboto.llm.openrouter import OpenRouterGateway  # noqa: E402
+
+
+def _live_models(store: InMemoryStore, *extras: ProviderAccount) -> LiveModels:
+    registry = merge_accounts(default_openrouter_account("or-key"), extras)
+    return LiveModels(store, OpenRouterGateway("k"), lambda: _T0, {}, accounts=registry)
+
+
+def _models_app(store: InMemoryStore, *extras: ProviderAccount) -> Starlette:
+    return build_console(
+        store, tenant="acme", token=_TOKEN, live_models=_live_models(store, *extras)
+    )
+
+
+async def test_models_get_inclui_engine_accounts_e_routing() -> None:
+    store = InMemoryStore()
+    sub = ProviderAccount(
+        id="max", kind=ProviderKind.ANTHROPIC_SUBSCRIPTION, label="Claude Max", oauth_token="oat"
+    )
+    app = _models_app(store, sub)
+    async with httpx.AsyncClient(
+        transport=httpx.ASGITransport(app=app), base_url="http://console"
+    ) as c:
+        stages = (await c.get("/models", headers=_AUTH)).json()["stages"]
+        eng = next(s for s in stages if s["key"] == "ROBOTO_ENGINE_MODEL")
+        assert eng["is_engine"] is True
+        # contas capazes de motor entram no dropdown (assinatura Claude + OpenRouter/ccr)
+        ids = {a["id"] for a in eng["engine_accounts"]}
+        assert "max" in ids and "openrouter" in ids
+        assert eng["routing"]  # tem rótulo de roteamento (etapa de motor)
+        # etapa de gateway segue com a forma antiga (sem engine_accounts/routing)
+        cheap = next(s for s in stages if s["key"] == "CHEAP_MODEL")
+        assert "engine_accounts" not in cheap and "routing" not in cheap
+
+
+async def test_models_put_bloqueia_prefixo_sem_conta_e_modelo_vazio() -> None:
+    store = InMemoryStore()
+    sub = ProviderAccount(
+        id="max", kind=ProviderKind.ANTHROPIC_SUBSCRIPTION, label="Claude Max", oauth_token="oat"
+    )
+    app = _models_app(store, sub)
+    async with httpx.AsyncClient(
+        transport=httpx.ASGITransport(app=app), base_url="http://console"
+    ) as c:
+        # 'max,' (modelo vazio após a vírgula) → 400 com a dica do exemplo
+        r = await c.put("/models", json={"ROBOTO_ENGINE_MODEL": "max,"}, headers=_AUTH)
+        assert r.status_code == 400 and "depois da vírgula" in r.json()["error"]
+        # prefixo que não é conta de motor → 400
+        r = await c.put("/models", json={"ROBOTO_ENGINE_MODEL": "naoexiste,sonnet"}, headers=_AUTH)
+        assert r.status_code == 400 and "não existe ou não é conta de motor" in r.json()["error"]
+        # nada foi persistido (validação ANTES de aplicar)
+        assert "ROBOTO_ENGINE_MODEL" not in (await store.get_app_config())
+
+
+async def test_models_put_aceita_conta_valida_e_modelo_de_gateway() -> None:
+    store = InMemoryStore()
+    sub = ProviderAccount(
+        id="max", kind=ProviderKind.ANTHROPIC_SUBSCRIPTION, label="Claude Max", oauth_token="oat"
+    )
+    app = _models_app(store, sub)
+    async with httpx.AsyncClient(
+        transport=httpx.ASGITransport(app=app), base_url="http://console"
+    ) as c:
+        # conta de motor válida com modelo → ok + roteamento mostra a assinatura
+        r = await c.put("/models", json={"ROBOTO_ENGINE_MODEL": "max,sonnet"}, headers=_AUTH)
+        assert r.status_code == 200
+        eng = next(s for s in r.json()["stages"] if s["key"] == "ROBOTO_ENGINE_MODEL")
+        assert "assinatura Claude" in str(eng["routing"]) and "sonnet" in str(eng["routing"])
+        assert (await store.get_app_config())["ROBOTO_ENGINE_MODEL"] == "max,sonnet"
+        # modelo de gateway puro (sem vírgula) segue permitido
+        r = await c.put(
+            "/models", json={"ROBOTO_ENGINE_MODEL": "qwen/qwen3-coder"}, headers=_AUTH
+        )
+        assert r.status_code == 200

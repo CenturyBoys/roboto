@@ -190,6 +190,11 @@ export interface ProviderAccountPublic {
 }
 
 // switcher de modelo por etapa (trilha I): troca sem restart
+export interface EngineAccountOption {
+  id: string // prefixo do modelo (<id>,<modelo>)
+  label: string
+  kind: string
+}
 export interface StageModel {
   key: string
   label: string
@@ -198,6 +203,11 @@ export interface StageModel {
   effective: string // modelo que vale hoje
   live: boolean // aplica sem restart? (JEV = false)
   scope: 'gateway' | 'engine' // plano que consome a etapa (assinatura só vale em 'engine')
+  // etapas de MOTOR (#455): contas de motor p/ o dropdown + o roteamento VISÍVEL do valor atual
+  // (ex.: "max (assinatura Claude) · sonnet" ou "OpenRouter (gateway)"). Ausente = etapa de gateway.
+  is_engine?: boolean
+  engine_accounts?: EngineAccountOption[]
+  routing?: string
 }
 
 // Mapa de issues (árvore/DAG): cruza as NOSSAS deps (épico/depende-de) com as NATIVAS do GitHub.

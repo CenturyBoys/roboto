@@ -182,12 +182,13 @@ async def _run_daemon(config: Config, store: Store) -> None:
             "ROBOTO_STRONG_MODEL": os.environ.get("ROBOTO_STRONG_MODEL", ""),
             "JEV_MODEL": config.jev_model,
         },
+        accounts=adapters.accounts,  # base do roteamento visível + validação do card (#455)
     )
 
     # contas de provedor ao vivo (multi-provedor, trilha O): CRUD + hot-reload. Sinks = gateway +
-    # motores (appendados quando construídos abaixo). Mesma lista por referência — requests só
-    # chegam pós-boot, então os motores já estão lá.
-    account_sinks: list[AccountSink] = [adapters.gateway]
+    # motores (appendados quando construídos abaixo) + o switcher (p/ o card refletir contas novas).
+    # Mesma lista por referência — requests só chegam pós-boot, então os motores já estão lá.
+    account_sinks: list[AccountSink] = [adapters.gateway, live_models]
     live_accounts = LiveAccounts(store, _now, adapters.accounts, account_sinks)
 
     async def start_live_session(run: Run, initial_prompt: str) -> bool:

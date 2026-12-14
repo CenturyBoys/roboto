@@ -625,6 +625,27 @@ async def test_cycle_escala_modelo_forte_no_hook() -> None:
     assert any("Precisa de humano" in e.text for e in events)  # forte tb não cedeu → humano
 
 
+async def test_modelo_do_motor_sem_conta_valida_avisa_no_feed() -> None:
+    # #455 (fim do fallback silencioso): o operador pôs um prefixo de conta no modelo do motor
+    # (``naoexiste,sonnet``) querendo a assinatura, mas o prefixo NÃO resolve numa conta de motor →
+    # a impl vai pro gateway (OpenRouter) em silêncio. Agora grava ⚠️ no feed (sem mudar rota).
+    store = InMemoryStore()
+    run = await _run(store)
+    engine = StubEngine([EngineEvent(EngineEventKind.FINISHED)])
+    await run_pr_cycle(
+        engine=engine, gateway=_SeqGateway([""]),  # type: ignore[arg-type]
+        github=_FakeGithub(), git=_FakeGit(), run=run, workdir="/work/acme/app",
+        reviewer="review", store=store, now=_T0,
+        engine_model="naoexiste,sonnet",  # prefixo que não é conta de motor → cai no ccr
+    )
+    events = await store.session_events(run.id, 0, 90)
+    assert any(
+        "não aponta para uma conta de assinatura válida" in e.text
+        and "naoexiste,sonnet" in e.text
+        for e in events
+    )
+
+
 async def test_cycle_baseline_vermelho_surfa_divida_preexistente() -> None:
     # #247: o pre-commit do repo-alvo já falha na BASE (dívida pré-existente, ex.: 555 i18n) → o
     # fleet surfa isso e NÃO culpa a mudança do modelo.
