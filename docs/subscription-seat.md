@@ -44,6 +44,28 @@ seat original do host-dependente morria de madrugada; este não depende do seu h
 > Para cifrar os tokens no `app_config` em repouso, ver [`issue-providers.md`](issue-providers.md)
 > (`ROBOTO_SECRET_KEY`).
 
+## Conectar a assinatura pelo cockpit (OAuth PKCE direto)
+
+Em *Contas e modelos* → **"Conectar assinatura Claude"** o cockpit faz um **fluxo OAuth 2.0 PKCE
+direto** contra a Anthropic — **não depende mais do CLI `claude`** nem de ler a tela do
+`claude setup-token`. O fluxo:
+
+1. **Abra o link** que o cockpit gera (endpoint `https://claude.ai/oauth/authorize` com
+   `response_type=code`, `code_challenge_method=S256`, `state` e o `redirect_uri` da Anthropic).
+2. **Autorize** com a conta Anthropic do bot.
+3. **Cole o código** que a página de callback exibe (ela costuma mostrar `CODE#STATE` — pode colar
+   o valor inteiro; o cockpit separa o `#state` sozinho).
+
+O cockpit então troca o código pelo token durável (`sk-ant-oat…`) no endpoint de token
+(`https://console.anthropic.com/v1/oauth/token`, grant `authorization_code` + o `code_verifier`
+PKCE) e salva como conta `anthropic_subscription`. Como é tudo HTTP direto, **funciona inclusive na
+imagem cockpit-only** (sem o motor instalado).
+
+> Isso substitui o antigo screen-scraping do `claude setup-token` num PTY, que quebrou no Claude CLI
+> 2.1.335 (URL truncada + token mascarado na tela). O **fallback manual** segue valendo: se preferir,
+> rode `docker compose run --rm app claude /login` (seção *Setup*) para semear a credencial do bot
+> direto no volume.
+
 ## Aplicar config que exige restart
 
 Algumas configs — o **motor** (`ROBOTO_ENGINE`), o **code forge**, a **origem das issues** e o

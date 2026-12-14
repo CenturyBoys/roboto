@@ -1777,8 +1777,10 @@ def console_routes(
             return JSONResponse({"error": res.error.message}, status_code=400)
         return JSONResponse({"accounts": res.value})
 
-    # Login mágico de assinatura Claude (trilha O): roda o `claude setup-token` no backend e devolve
-    # o LINK; o humano autoriza e cola o CÓDIGO; salvamos o token como conta anthropic_subscription.
+    # Login de assinatura Claude (trilha O): fluxo OAuth 2.0 PKCE DIRETO (sem o binário `claude`,
+    # sem screen-scraping). `start()` devolve o LINK de autorização; o humano autoriza e cola o
+    # CÓDIGO; `submit()` troca por token e salvamos como conta anthropic_subscription. Funciona
+    # inclusive na imagem cockpit-only (não precisa do motor).
     claude_login = ClaudeLogin()
 
     async def oauth_start(request: Request) -> JSONResponse:
