@@ -9,6 +9,7 @@ import {
 } from '@/lib/connections'
 import { useConversations } from '@/lib/use-conversations'
 import { useInstallPrompt } from '@/lib/use-install-prompt'
+import { BOARD_TILE } from '@/lib/boardTile'
 import { cn } from '@/lib/utils'
 import { Button } from '@/components/ui/button'
 import { Icon } from '@/components/ui/icon'
@@ -209,8 +210,12 @@ export function AppShell() {
         </div>
       )}
 
-      {/* painel principal */}
-      <div className="flex min-w-0 flex-1 flex-col">
+      {/* painel principal — fundo ÚNICO de todas as telas: o tile "torre de controle" (radar/
+          constelação) atrás de setup/config/chat/monitor; cards e bolhas ficam sobre superfície opaca */}
+      <div
+        className="flex min-w-0 flex-1 flex-col"
+        style={{ backgroundImage: BOARD_TILE, backgroundRepeat: 'repeat' }}
+      >
         {/* no celular, fora do modo running a ContextBar não monta — mas o hambúrguer PRECISA existir
             (senão não dá pra trocar de agente / conectar num backend em setup/loading). */}
         {mode !== 'running' && (
