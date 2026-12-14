@@ -8,6 +8,7 @@ chave, não numa conta extra. Toda troca persiste e aplica EM MEMÓRIA, propagan
 
 from __future__ import annotations
 
+import re
 from collections.abc import Callable
 from datetime import datetime
 from typing import Protocol
@@ -22,6 +23,20 @@ from roboto.llm.providers import (
 from roboto.orchestrator.model import Error
 from roboto.orchestrator.store import Store
 from roboto.result import Err, Ok, Result
+
+# token OAuth de assinatura Claude (sk-ant-oat…). Usado p/ sanitizar um paste bagunçado.
+_OAT_RE = re.compile(r"sk-ant-oat\d*-[A-Za-z0-9_-]+")
+
+
+def sanitize_oauth_token(raw: str) -> str:
+    """Extrai o token OAuth LIMPO de um paste bagunçado. O operador às vezes cola o
+    ``credentials.json`` inteiro (ou o token grudado com ``","refreshToken":"…``) — se a gente
+    guardasse isso cru, o ``CLAUDE_CODE_OAUTH_TOKEN`` quebraria ("Not logged in") e só o banco
+    consertaria. Aqui: se houver um ``sk-ant-oat…``, devolve SÓ ele; senão, o valor trimado (sem
+    aspas). Tokens de outro formato (ex.: ChatGPT) passam trimados — sem regressão."""
+    s = raw.strip().strip('"').strip()
+    m = _OAT_RE.search(s)
+    return m.group(0) if m else s
 
 
 def _coerce_bool(raw: str, default: bool) -> bool:
@@ -112,7 +127,7 @@ class LiveAccounts:
         updated = with_secret(
             updated,
             api_key=spec.get("api_key", "").strip(),
-            oauth_token=spec.get("oauth_token", "").strip(),
+            oauth_token=sanitize_oauth_token(spec.get("oauth_token", "")),
         )
         self._accounts[account_id] = updated
         await self._persist_and_reload()

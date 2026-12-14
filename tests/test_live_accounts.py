@@ -127,3 +127,16 @@ async def test_sink_motor_recebe_hot_reload() -> None:
     la = LiveAccounts(store, _now, registry, [_Sink()])
     await la.save({"id": "anthropic", "kind": "anthropic_api", "api_key": "k"})
     assert "anthropic" in seen["last"]
+
+
+def test_sanitize_oauth_token_extrai_do_paste_baguncado() -> None:
+    from roboto.app.live_accounts import sanitize_oauth_token
+    # caso real: operador colou o token grudado com o resto do credentials.json
+    raw = 'sk-ant-oat01-ABCdef_123-XYZ","refreshToken":"sk-ant-ort01-OUTRO-TOKEN'
+    assert sanitize_oauth_token(raw) == 'sk-ant-oat01-ABCdef_123-XYZ'
+    # token limpo passa intacto
+    assert sanitize_oauth_token('  sk-ant-oat01-PURO  ') == 'sk-ant-oat01-PURO'
+    # aspas em volta somem
+    assert sanitize_oauth_token('"sk-ant-oat01-PURO"') == 'sk-ant-oat01-PURO'
+    # formato não-Claude (ex.: ChatGPT) passa trimado, sem regressão
+    assert sanitize_oauth_token('  outro-formato-xyz  ') == 'outro-formato-xyz'
