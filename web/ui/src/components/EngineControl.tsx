@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react'
 import { getEngine, setEngine, type EngineState } from '@/lib/api'
+import { BrandLogo } from './ui/brand-logo'
 import { Card, CardTitle } from './ui/card'
 import { useToast } from './ui/toast'
 
@@ -7,12 +8,16 @@ import { useToast } from './ui/toast'
 // …). Mesmo padrão dos cards de provedor: a troca PERSISTE no app_config e vale no PRÓXIMO restart
 // (o motor em execução é instanciado no boot). `""` = sem motor (runs ficam na fila). Todos os
 // motores são selecionáveis (não há gating de credencial aqui — a conta/credencial do motor é
-// configurada em "Contas e modelos"). Este mapa é só ícone/label/hint.
-const ENGINES: Record<string, { icon: string; label: string; hint: string }> = {
-  claude_code: { icon: '🤖', label: 'Claude Code', hint: 'CLI da Anthropic (padrão).' },
-  codex: { icon: '🧠', label: 'Codex', hint: 'CLI do Codex.' },
-  aider: { icon: '🔧', label: 'Aider', hint: 'CLI do Aider.' },
-  '': { icon: '⏸️', label: 'Sem motor', hint: 'Runs ficam na fila (nada roda).' },
+// configurada em "Contas e modelos"). Este mapa é só logo/label/hint.
+// `logo` = URL de CDN (não self-hosted); offline/PWA mostra só o fallback (inicial do rótulo).
+// Codex usa o logo da OpenAI da simple-icons via jsdelivr (SVG preto) com `invert` → branco no tema
+// escuro (a simpleicons CDN não hospeda a OpenAI). "Sem motor" NÃO tem marca: mantém um glifo neutro
+// de pausa (não busca logo).
+const ENGINES: Record<string, { logo?: string; invert?: boolean; glyph?: string; label: string; hint: string }> = {
+  claude_code: { logo: 'https://cdn.simpleicons.org/claude', label: 'Claude Code', hint: 'CLI da Anthropic (padrão).' },
+  codex: { logo: 'https://cdn.jsdelivr.net/npm/simple-icons@14/icons/openai.svg', invert: true, label: 'Codex', hint: 'CLI do Codex.' },
+  aider: { logo: 'https://aider.chat/assets/icons/apple-touch-icon.png', label: 'Aider', hint: 'CLI do Aider.' },
+  '': { glyph: '⏸', label: 'Sem motor', hint: 'Runs ficam na fila (nada roda).' },
 }
 // ordem fixa: motores primeiro, "sem motor" por último.
 const ENGINE_ORDER = ['claude_code', 'codex', 'aider', '']
@@ -84,7 +89,12 @@ export function EngineControl() {
                 (busy ? ' opacity-60' : '')
               }
             >
-              <span className="text-2xl leading-none">{p.icon}</span>
+              {p.logo ? (
+                <BrandLogo src={p.logo} label={p.label} invert={p.invert} className="h-6 w-6" />
+              ) : (
+                // "Sem motor": glifo neutro (não é marca) — pausa, mesmo footprint ~24px
+                <span className="grid h-6 w-6 place-items-center text-2xl leading-none text-muted">{p.glyph}</span>
+              )}
               <span className={'text-sm font-medium ' + (on ? 'text-accent' : 'text-foreground')}>
                 {p.label}
                 {on && state?.pending_restart && (

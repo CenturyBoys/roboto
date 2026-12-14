@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react'
 import { getForge, setForge, type ForgeState } from '@/lib/api'
+import { BrandLogo } from './ui/brand-logo'
 import { Card, CardTitle } from './ui/card'
 import { useToast } from './ui/toast'
 
@@ -8,10 +9,12 @@ import { useToast } from './ui/toast'
 // vir do Jira enquanto os PRs vivem no GitLab. Troca ao vivo PERSISTE no app_config e vale no
 // PRÓXIMO restart (o daemon escolhe o forge no boot) — não troca o forge em execução.
 // `enabled` NÃO é estático: um forge é SELECIONÁVEL sse está em `state.configured` (github sempre;
-// gitlab só quando o token/host estão configurados — fiação Q5). Este mapa é só ícone/label/hint.
-export const FORGES: Record<string, { icon: string; label: string; hint: string }> = {
-  github: { icon: '🐙', label: 'GitHub', hint: 'PRs/CI no GitHub (padrão).' },
-  gitlab: { icon: '🦊', label: 'GitLab', hint: 'Merge requests + pipelines no GitLab.' },
+// gitlab só quando o token/host estão configurados — fiação Q5). Este mapa é só logo/label/hint.
+// `logo` = URL de CDN (não self-hosted); offline/PWA mostra só o fallback (inicial do rótulo). GitHub
+// usa a variante branca (o ícone preto da marca some no tema escuro).
+export const FORGES: Record<string, { logo: string; label: string; hint: string }> = {
+  github: { logo: 'https://cdn.simpleicons.org/github/white', label: 'GitHub', hint: 'PRs/CI no GitHub (padrão).' },
+  gitlab: { logo: 'https://cdn.simpleicons.org/gitlab', label: 'GitLab', hint: 'Merge requests + pipelines no GitLab.' },
 }
 // ordem fixa: sempre-ativo primeiro, depois o roadmap.
 const FORGE_ORDER = ['github', 'gitlab']
@@ -83,7 +86,7 @@ export function ForgeControl() {
                 <span className="rounded bg-background px-1 text-[9px] uppercase tracking-wide text-muted">
                   falta credencial
                 </span>
-                <span className="text-2xl leading-none">{p.icon}</span>
+                <BrandLogo src={p.logo} label={p.label} className="h-6 w-6" />
                 <span className="text-sm font-medium text-foreground">{p.label}</span>
               </button>
             )
@@ -103,7 +106,7 @@ export function ForgeControl() {
                 (busy ? ' opacity-60' : '')
               }
             >
-              <span className="text-2xl leading-none">{p.icon}</span>
+              <BrandLogo src={p.logo} label={p.label} className="h-6 w-6" />
               <span className={'text-sm font-medium ' + (on ? 'text-accent' : 'text-foreground')}>
                 {p.label}
                 {on && state?.pending_restart && (
