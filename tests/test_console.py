@@ -336,6 +336,83 @@ async def test_repos_put_token_persiste_e_marca_definido(
         assert (await store.get_app_config())["GITHUB_API_TOKEN"] == "ghp_x"
 
 
+async def test_repos_ssh_keygen_gera_persiste_e_nao_ecoa_privada(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    # AUTO-RESTAURA no teardown (o handler muta os.environ direto).
+    monkeypatch.delenv("ROBOTO_SSH_PRIVATE_KEY", raising=False)
+    monkeypatch.delenv("ROBOTO_SSH_PUBLIC_KEY", raising=False)
+    monkeypatch.setenv("ROBOTO_REPOS", "acme/app")
+    monkeypatch.setenv("ROBOTO_DEFAULT_REPO", "acme/app")
+    store = InMemoryStore()
+    hdr = {"authorization": f"Bearer {_TOKEN}"}
+    app = build_console(
+        store, tenant="acme", token=_TOKEN,
+        repos=["acme/app"], default_repo="acme/app",
+    )
+    async with httpx.AsyncClient(
+        transport=httpx.ASGITransport(app=app), base_url="http://console"
+    ) as c:
+        resp = await c.post("/repos/ssh-keygen", headers=hdr)
+        assert resp.status_code == 200
+        body = resp.json()
+        # devolve a PÚBLICA (ssh-ed25519 …) e SÓ ela — nada de privada no JSON.
+        assert body["public_key"].startswith("ssh-ed25519 ")
+        assert list(body.keys()) == ["public_key"]
+        assert "PRIVATE KEY" not in resp.text
+        # privada persistida (selada em repouso pela store) + pública tb no app_config.
+        cfg = await store.get_app_config()
+        assert "PRIVATE KEY" in cfg["ROBOTO_SSH_PRIVATE_KEY"]
+        assert cfg["ROBOTO_SSH_PUBLIC_KEY"] == body["public_key"]
+        # GET reflete: ssh_key_set=true + a pública exposta; token nunca.
+        got = (await c.get("/repos", headers=hdr)).json()
+        assert got["ssh_key_set"] is True
+        assert got["ssh_public_key"] == body["public_key"]
+        # sem token → 401.
+        assert (await c.post("/repos/ssh-keygen")).status_code == 401
+
+
+async def test_repos_put_transport_ssh_persiste_e_valida(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setenv("ROBOTO_REPOS", "acme/app")
+    monkeypatch.setenv("ROBOTO_DEFAULT_REPO", "acme/app")
+    monkeypatch.delenv("ROBOTO_GIT_TRANSPORT", raising=False)
+    monkeypatch.delenv("ROBOTO_SSH_PRIVATE_KEY", raising=False)
+    monkeypatch.delenv("ROBOTO_SSH_PUBLIC_KEY", raising=False)
+    store = InMemoryStore()
+    hdr = {"authorization": f"Bearer {_TOKEN}"}
+    app = build_console(
+        store, tenant="acme", token=_TOKEN,
+        repos=["acme/app"], default_repo="acme/app", git_transport="https",
+    )
+    async with httpx.AsyncClient(
+        transport=httpx.ASGITransport(app=app), base_url="http://console"
+    ) as c:
+        # GET inicial: transporte https (default), sem chave, nada pendente.
+        got = (await c.get("/repos", headers=hdr)).json()
+        assert got["transport"] == "https"
+        assert got["ssh_key_set"] is False and got["ssh_public_key"] == ""
+        assert got["pending_restart"] is False
+        # PUT transport=ssh: persiste ROBOTO_GIT_TRANSPORT + marca pending (difere do boot https).
+        put = await c.put(
+            "/repos",
+            json={"repos": ["acme/app"], "default": "acme/app", "transport": "ssh"},
+            headers=hdr,
+        )
+        assert put.status_code == 200
+        body = put.json()
+        assert body["transport"] == "ssh" and body["pending_restart"] is True
+        assert (await store.get_app_config())["ROBOTO_GIT_TRANSPORT"] == "ssh"
+        # transporte inválido → 400.
+        bad = await c.put(
+            "/repos",
+            json={"repos": ["acme/app"], "default": "acme/app", "transport": "bogus"},
+            headers=hdr,
+        )
+        assert bad.status_code == 400 and "transporte inválido" in bad.json()["error"]
+
+
 async def test_issue_status_map_edita_persiste_e_sinaliza_restart(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:

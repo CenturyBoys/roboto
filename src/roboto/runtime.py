@@ -437,9 +437,25 @@ async def _run_daemon(config: Config, store: Store) -> None:
         # repos-alvo (idempotente) via GITHUB_API_TOKEN, com a identidade do fleet.
         from roboto.app.workspace import ensure_repo_cloned
 
+        # transporte git SSH (#455 PART 2): se ROBOTO_GIT_TRANSPORT==ssh E há chave privada, escreve
+        # a chave 0600 e seta o GIT_SSH_COMMAND no os.environ — como o clone/push rodam o git via
+        # create_subprocess_exec SEM env= (herdam o os.environ), isto cobre AMBOS com zero threading
+        # por-chamada. Transporte default (https/vazio) NÃO entra aqui → byte-idêntico a hoje.
+        if config.git_transport == "ssh" and os.environ.get("ROBOTO_SSH_PRIVATE_KEY"):
+            from roboto.app.ssh_key import git_ssh_command, materialize_key
+
+            _ssh_dir = "/home/roboto/.ssh"
+            _key_path = materialize_key(os.environ["ROBOTO_SSH_PRIVATE_KEY"], dir=_ssh_dir)
+            # known_hosts GRAVÁVEL (accept-new precisa escrever a host key na 1ª conexão); fica no
+            # mesmo dir 0700 da chave. NÃO logamos a chave, só que o transporte SSH está ativo.
+            _known_hosts = os.path.join(_ssh_dir, "known_hosts")
+            os.environ["GIT_SSH_COMMAND"] = git_ssh_command(_key_path, _known_hosts)
+            logger.info("workspace: transporte git SSH ATIVO (deploy key em %s)", _key_path)
+
         # token do forge ATIVO p/ o transporte git (clone/push): GitLab usa o GITLAB_TOKEN, os
         # demais (github, default) usam o GITHUB_API_TOKEN. Default forge=github ⇒ token do GitHub,
-        # inalterado.
+        # inalterado. No SSH o token NÃO é usado p/ git (a auth é a chave), mas segue valendo p/ as
+        # chamadas de API (GithubAppClient) — por isso o mantemos sempre.
         _clone_token = active_forge_token(config)
         for repo_alvo in sorted(config.repos):
             cloned = await ensure_repo_cloned(
@@ -447,6 +463,7 @@ async def _run_daemon(config: Config, store: Store) -> None:
                 token=_clone_token,
                 forge=config.forge,
                 host=config.forge_host,
+                transport=config.git_transport,
             )
             if isinstance(cloned, Err):
                 logger.warning("workspace: %s", cloned.error.message)

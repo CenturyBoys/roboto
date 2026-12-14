@@ -118,6 +118,8 @@ def build_app(
         # (base do pending_restart) + se há token do forge configurado (UI mostra "✓ definido").
         repos=sorted(config.repos),
         github_token_set=bool(config.github.api_token),
+        # transporte git bootado (#455 PART 2): https (default) | ssh — base do pending_restart.
+        git_transport=config.git_transport,
         # config de boot dos SaaS (RF3): base do de→para editável e do pending_restart do mapa.
         issue_backends=config.issue_backends,
     )

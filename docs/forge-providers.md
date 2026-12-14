@@ -39,7 +39,8 @@ O clone do GitLab usa o esquema `https://oauth2:<GITLAB_TOKEN>@<host>/<repo>.git
 ## Gerenciar repositórios & token pelo cockpit
 
 O card **"Repositórios do fleet"** no Monitor (logo abaixo de "Code forge") controla **quais
-repositórios** o fleet acompanha (poll, refino, PRs) e a **credencial git do forge** (token HTTPS).
+repositórios** o fleet acompanha (poll, refino, PRs) e a **credencial git do forge** (token HTTPS
+ou chave SSH/deploy key — ver o toggle de transporte abaixo).
 
 - **Adicionar repos por origin (vários):** cole a origin no campo — aceita a URL do repo
   (`https://github.com/owner/repo`, com ou sem `.git`), a forma SSH (`git@github.com:owner/repo.git`)
@@ -55,8 +56,30 @@ repositórios** o fleet acompanha (poll, refino, PRs) e a **credencial git do fo
   sinaliza **"· exige restart"**; use o botão **Reiniciar para aplicar** — o daemon relê os repos no
   boot.
 
-> **SSH (deploy key) é um próximo corte.** Nesta parte o transporte git segue **HTTPS/token**; o card
-> deixa só a dica "SSH (deploy key): em breve".
+### Transporte git: HTTPS (token) × SSH (deploy key)
+
+O card tem um **toggle de transporte** (clone/push):
+
+- **HTTPS (token)** — o **padrão**. Com `ROBOTO_GIT_TRANSPORT` vazio/`https` o clone/push seguem
+  byte-idênticos a hoje: o token vai embutido na URL (`https://x-access-token:<token>@github.com/...`).
+- **SSH (deploy key)** — autentica com uma chave SSH em vez do token. Passo a passo:
+  1. Selecione **SSH (deploy key)** no toggle.
+  2. Clique **"Gerar nova chave SSH"** — o cockpit gera um par **Ed25519** no backend. A **privada**
+     é persistida em `ROBOTO_SSH_PRIVATE_KEY` (selada em repouso quando `ROBOTO_SECRET_KEY` está
+     setada — RNF3) e **nunca** é exibida/ecoada; o endpoint devolve **só a pública**. (Alternativa:
+     "colar chave privada própria" — a pública é derivada dela.)
+  3. **Copie a chave pública** e cadastre-a como **Deploy key** no repo (**com acesso de escrita** —
+     o push exige escrita), ou como **SSH key** na sua conta do GitHub.
+  4. **Salvar** persiste `ROBOTO_GIT_TRANSPORT=ssh` + sinaliza **"· exige restart"**.
+  5. **Reiniciar para aplicar.** No boot, se o transporte é `ssh` e há chave privada, o daemon a
+     materializa num arquivo **0600** em `/home/roboto/.ssh/id_fleet` e seta
+     `GIT_SSH_COMMAND` — que cobre **clone E push** (o git herda o `os.environ`). A política de host
+     key é **`accept-new`** (aceita na 1ª conexão e grava num `known_hosts` gravável; detecta troca
+     de host key depois).
+
+> **Regenerar invalida a chave antiga** (a Deploy key cadastrada para de funcionar) — o cockpit pede
+> confirmação. No SSH o **token não é usado para o git** (a auth é a chave), mas segue valendo para as
+> chamadas de **API** (PRs/issues).
 
 ## Testar um forge GitLab ao vivo (passo a passo)
 

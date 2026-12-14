@@ -109,6 +109,13 @@ class Config:
     # host do code forge p/ self-hosted/Enterprise (GHE, GitLab self-managed); vazio = default do
     # forge (github.com / gitlab.com). Usado no transporte git (clone/push). ROBOTO_FORGE_HOST.
     forge_host: str = ""
+    # transporte git (clone/push) do forge (#455 PART 2): "https" (default, token embutido na URL —
+    # byte-idêntico a hoje) | "ssh" (deploy key; GIT_SSH_COMMAND + remote git@host:repo.git). SSH só
+    # ativa com chave privada presente. ROBOTO_GIT_TRANSPORT.
+    git_transport: str = "https"
+    # chave PÚBLICA SSH do fleet (deploy key) — texto público, seguro de expor no cockpit. A PRIVADA
+    # vive só no app_config/env (selada; lida em runtime/console), não é campo tipado. ROBOTO_SSH_*.
+    ssh_public_key: str = ""
     # credenciais dos backends SaaS (Jira/Monday/Trello); vazio = provedor não configurado (P)
     issue_backends: IssueProvidersConfig = field(default_factory=IssueProvidersConfig)
     # credenciais do code forge GitLab (Trilha Q, Q5 #460); vazio = forge não configurado → o
@@ -196,6 +203,9 @@ SETTABLE_KEYS: tuple[str, ...] = (
     "ROBOTO_ISSUE_PROVIDER",  # backend de issue (Trilha P): github|native|jira|monday|trello
     "ROBOTO_FORGE",  # code forge dos PR/CI/git (Trilha Q): github|gitlab — eixo separado da issue
     "ROBOTO_FORGE_HOST",  # host do forge self-hosted/Enterprise (GHE/GitLab self-managed) — Q2
+    "ROBOTO_GIT_TRANSPORT",  # transporte git: https (default) | ssh (deploy key) — #455 PART 2
+    "ROBOTO_SSH_PUBLIC_KEY",  # chave SSH pública do fleet (deploy key) — texto público, não segredo
+    "ROBOTO_SSH_PRIVATE_KEY",  # chave SSH privada do fleet — SEGREDO (selada em repouso)
     "GITLAB_TOKEN",  # PAT/project/OAuth token do code forge GitLab (Trilha Q, Q5) — segredo
     "GITLAB_HOST",  # base do GitLab self-managed (default https://gitlab.com) — Q5 (não é segredo)
     "GITLAB_WEBHOOK_TOKEN",  # segredo do X-Gitlab-Token do webhook GitLab (Trilha Q, Q5) — segredo
@@ -410,6 +420,8 @@ def load_config(env: Mapping[str, str]) -> Result[Config, Error]:
             issue_provider=env.get("ROBOTO_ISSUE_PROVIDER", "github"),
             forge=env.get("ROBOTO_FORGE", "github"),  # code forge dos PR/CI/git (Trilha Q)
             forge_host=env.get("ROBOTO_FORGE_HOST", ""),  # host self-hosted/Enterprise (Q2)
+            git_transport=env.get("ROBOTO_GIT_TRANSPORT", "https"),  # https (default) | ssh (#455)
+            ssh_public_key=env.get("ROBOTO_SSH_PUBLIC_KEY", ""),  # deploy key pública (não segredo)
             issue_backends=IssueProvidersConfig(
                 jira_base_url=env.get("JIRA_BASE_URL", ""),
                 jira_email=env.get("JIRA_EMAIL", ""),

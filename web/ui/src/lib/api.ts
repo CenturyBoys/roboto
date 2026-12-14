@@ -327,19 +327,34 @@ export const setForge = (value: string) =>
 // o repo-alvo padrão; `token_set` = há token configurado (UI mostra "✓ definido" SEM o segredo);
 // `pending_restart` = o salvo difere do que o daemon bootou. Editar PERSISTE no app_config e vale
 // no PRÓXIMO restart. O PUT envia `token` só quando o campo foi preenchido (em branco = mantém).
+// PART 2 (#455): o transporte git pode ser HTTPS (token, default) ou SSH (deploy key). `transport`
+// = o SALVO; `ssh_key_set` = há chave privada (segredo, nunca ecoada); `ssh_public_key` = a pública
+// (texto, exibida p/ cadastrar como Deploy key). O PUT aceita `transport?` e `ssh_private_key?`
+// (operador colando a própria chave); o keygen gera um par e devolve SÓ a pública.
 export type ReposState = {
   repos: string[]
   default: string
   token_set: boolean
+  transport: string
+  ssh_key_set: boolean
+  ssh_public_key: string
   pending_restart: boolean
 }
 export const getRepos = () => api<ReposState>('/repos')
-export const setRepos = (body: { repos: string[]; default: string; token?: string }) =>
+export const setRepos = (body: {
+  repos: string[]
+  default: string
+  token?: string
+  transport?: string
+  ssh_private_key?: string
+}) =>
   api<ReposState>('/repos', {
     method: 'PUT',
     headers: { 'content-type': 'application/json' },
     body: JSON.stringify(body),
   })
+export const genSshKey = () =>
+  api<{ public_key: string }>('/repos/ssh-keygen', { method: 'POST' })
 // De→para de status por SaaS (RF3): o nome nativo do board de cada SaaS → nosso slug canônico. O
 // `map` é o SALVO (o que o próximo boot usa); `default` é o de→para embutido do adapter (native→
 // slug); `columns` (só Monday) são os ids das 4 colunas; `pending_restart` = o salvo difere do que
