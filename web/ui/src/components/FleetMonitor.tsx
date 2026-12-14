@@ -2,6 +2,7 @@ import { useCallback, useEffect, useState } from 'react'
 import { getOverview } from '@/lib/api'
 import type { Overview } from '@/types'
 import { AutonomyControl } from './AutonomyControl'
+import { EngineControl } from './EngineControl'
 import { IssueProviderControl } from './IssueProviderControl'
 import { ForgeControl } from './ForgeControl'
 import { IssueStatusMapEditor } from './IssueStatusMapEditor'
@@ -39,6 +40,7 @@ export function FleetMonitor() {
   return (
     <div className="space-y-4" data-testid="fleet-monitor">
       <AutonomyControl />
+      <EngineControl />
       <IssueProviderControl />
       <ForgeControl />
       <IssueStatusMapEditor />
