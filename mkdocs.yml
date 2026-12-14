@@ -84,5 +84,6 @@ nav:
       - Gatilhos: triggers.md
       - Mapa de issues: mapa-issues.md
       - Provedores de issue (SaaS): issue-providers.md
+      - Assinatura (seat do fleet): subscription-seat.md
       - Telegram: telegram-guia.md
       - Ferramentas (code-intel): TOOLS.md

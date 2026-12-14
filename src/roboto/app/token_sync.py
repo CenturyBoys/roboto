@@ -78,16 +78,28 @@ def read_oauth_token(path: str | None = None) -> str:
 
 
 def write_credentials(path: str, creds: Credentials) -> bool:
-    """Grava Credentials no formato credentials.json (p/ o CACHE gravável do container).
-    Best-effort: erro de I/O → False (o chamador segue). Cria o diretório se preciso."""
+    """Grava Credentials no credentials.json, PRESERVANDO os campos que já estavam no arquivo (ex.:
+    ``scopes``/``subscriptionType`` que o CLI escreve) — só atualiza os 3 campos OAuth. Assim o
+    arquivo do SEAT DEDICADO do bot (seat A, linhagem própria) segue válido p/ o CLI mesmo depois do
+    container regravá-lo a cada refresh. Best-effort: erro de I/O → False (o chamador segue). Cria o
+    diretório se preciso."""
     try:
         p = Path(path)
         p.parent.mkdir(parents=True, exist_ok=True)
-        p.write_text(json.dumps({"claudeAiOauth": {
-            "accessToken": creds.access_token,
-            "refreshToken": creds.refresh_token,
-            "expiresAt": creds.expires_at_ms,
-        }}))
+        existing: dict[str, object] = {}
+        try:
+            loaded = json.loads(p.read_text())
+            if isinstance(loaded, dict):
+                existing = loaded
+        except (OSError, ValueError):
+            existing = {}  # ausente/ilegível → começa limpo (sem extras a preservar)
+        oauth_raw = existing.get("claudeAiOauth")
+        oauth: dict[str, object] = dict(oauth_raw) if isinstance(oauth_raw, dict) else {}
+        oauth["accessToken"] = creds.access_token
+        oauth["refreshToken"] = creds.refresh_token
+        oauth["expiresAt"] = creds.expires_at_ms
+        existing["claudeAiOauth"] = oauth
+        p.write_text(json.dumps(existing))
         return True
     except OSError:
         return False
