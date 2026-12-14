@@ -16,6 +16,7 @@ import type { ProviderAccountPublic, StageModel } from '@/types'
 import { Button } from './ui/button'
 import { Card, CardTitle } from './ui/card'
 import { Icon } from './ui/icon'
+import { LinkActions } from './ui/link-actions'
 import { useToast } from './ui/toast'
 import {
   DropdownMenu,
@@ -444,7 +445,8 @@ export function ProvidersPanel() {
     try {
       const res = await oauthStart()
       setLogin(res)
-      window.open(res.url, '_blank', 'noopener')
+      // NÃO abre sozinho: o auto-open ia pro navegador default (ex.: Firefox). O painel mostra
+      // "Copiar link" + "Abrir link" (LinkActions) p/ o usuário abrir onde quiser (ex.: Chrome).
     } catch (e) {
       toast(e instanceof Error ? e.message : 'Erro ao iniciar o login.', 'error')
     } finally {
@@ -1158,9 +1160,8 @@ function AccountFormView(props: {
               </button>
             ) : (
               <div className="space-y-2">
-                <a href={props.login.url} target="_blank" rel="noreferrer" className="block break-all text-xs text-accent hover:underline">
-                  1) Abrir e autorizar na Claude ↗ (se não abriu sozinho)
-                </a>
+                <p className="text-xs text-muted">1) Abra o link e autorize na Claude (copie p/ abrir no navegador que quiser):</p>
+                <LinkActions url={props.login.url} />
                 <input
                   value={props.code}
                   onChange={(e) => props.setCode(e.target.value)}
