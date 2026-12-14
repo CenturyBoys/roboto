@@ -12,6 +12,7 @@ import { useInstallPrompt } from '@/lib/use-install-prompt'
 import { BOARD_TILE } from '@/lib/boardTile'
 import { cn } from '@/lib/utils'
 import { Button } from '@/components/ui/button'
+import { RestartButton } from '@/components/ui/restart-button'
 import { Icon } from '@/components/ui/icon'
 import { Setup } from '@/components/Setup'
 import { ConnectDialog } from '@/components/shell/ConnectDialog'
@@ -273,14 +274,18 @@ export function AppShell() {
                 {engine === '' && (
                   <div
                     data-testid="no-engine-banner"
-                    className="mb-4 rounded-lg border border-accent/60 bg-accent/10 px-3 py-2 text-sm text-accent"
+                    className="mb-4 flex flex-col gap-2 rounded-lg border border-accent/60 bg-accent/10 px-3 py-2 text-sm text-accent sm:flex-row sm:items-center sm:justify-between"
                   >
-                    ⚠️ Nenhum motor configurado (<code className="font-mono">ROBOTO_ENGINE</code>{' '}
-                    vazio) — runs ficam na fila sem processar. Defina{' '}
-                    <code className="font-mono">stub</code>,{' '}
-                    <code className="font-mono">claude_code</code>,{' '}
-                    <code className="font-mono">codex</code> ou{' '}
-                    <code className="font-mono">aider</code>.
+                    <span>
+                      ⚠️ Nenhum motor configurado (<code className="font-mono">ROBOTO_ENGINE</code>{' '}
+                      vazio) — runs ficam na fila sem processar. Defina{' '}
+                      <code className="font-mono">stub</code>,{' '}
+                      <code className="font-mono">claude_code</code>,{' '}
+                      <code className="font-mono">codex</code> ou{' '}
+                      <code className="font-mono">aider</code>. Já escolheu um motor? Reinicie p/
+                      aplicar.
+                    </span>
+                    <RestartButton />
                   </div>
                 )}
                 <ViewRouter

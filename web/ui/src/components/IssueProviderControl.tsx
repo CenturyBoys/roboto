@@ -2,6 +2,7 @@ import { useEffect, useState } from 'react'
 import { getIssueProvider, setIssueProvider, type IssueProviderState } from '@/lib/api'
 import { BrandLogo } from './ui/brand-logo'
 import { Card, CardTitle } from './ui/card'
+import { RestartButton } from './ui/restart-button'
 import { useToast } from './ui/toast'
 
 // Origem das issues (trilha P): onde as issues do fleet vivem — GitHub (padrão) × Nativa (Postgres +
@@ -128,9 +129,12 @@ export function IssueProviderControl() {
         })}
       </div>
       {state?.pending_restart && (
-        <p className="mt-2 text-xs text-warning">
-          Em execução: {label(state.running)} · salvo: {label(state.saved)} · exige restart
-        </p>
+        <div className="mt-2 flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-between">
+          <p className="text-xs text-warning">
+            Em execução: {label(state.running)} · salvo: {label(state.saved)} · exige restart
+          </p>
+          <RestartButton />
+        </div>
       )}
       {state === null && <p className="mt-2 text-xs text-muted">carregando…</p>}
     </Card>

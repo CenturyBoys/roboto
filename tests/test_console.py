@@ -114,6 +114,27 @@ async def test_engine_switch_persiste_e_sinaliza_restart(monkeypatch: pytest.Mon
         assert (await c.put("/engine", json={"engine": "codex"})).status_code == 401
 
 
+async def test_restart_endpoint_chama_self_exit_injetado() -> None:
+    # Botão "Reiniciar para aplicar" (#455): POST /restart com bearer chama o reinício injetado
+    # (stub, p/ nunca matar o processo no teste) e devolve {"restarting": true}; sem token → 401 e
+    # o stub NÃO é chamado.
+    store = InMemoryStore()
+    calls: list[int] = []
+    app = build_console(
+        store, tenant="acme", token=_TOKEN, restart_daemon=lambda: calls.append(1)
+    )
+    async with httpx.AsyncClient(
+        transport=httpx.ASGITransport(app=app), base_url="http://console"
+    ) as c:
+        # sem token → 401 e o reinício NÃO dispara
+        assert (await c.post("/restart")).status_code == 401
+        assert calls == []
+        # com bearer → 200 {"restarting": true} e o stub foi chamado 1x
+        ok = await c.post("/restart", headers=_AUTH)
+        assert ok.status_code == 200 and ok.json() == {"restarting": True}
+        assert calls == [1]
+
+
 async def test_issue_provider_switch_persiste_e_sinaliza_restart(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:

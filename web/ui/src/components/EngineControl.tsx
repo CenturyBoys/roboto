@@ -2,6 +2,7 @@ import { useEffect, useState } from 'react'
 import { getEngine, setEngine, type EngineState } from '@/lib/api'
 import { BrandLogo } from './ui/brand-logo'
 import { Card, CardTitle } from './ui/card'
+import { RestartButton } from './ui/restart-button'
 import { useToast } from './ui/toast'
 
 // Motor de execução (ROBOTO_ENGINE): QUAL CLI de código reivindica/roda os runs (impl/refine/correct/
@@ -107,9 +108,12 @@ export function EngineControl() {
         })}
       </div>
       {state?.pending_restart && (
-        <p className="mt-2 text-xs text-warning">
-          Em execução: {label(state.running)} · salvo: {label(state.saved)} · exige restart
-        </p>
+        <div className="mt-2 flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-between">
+          <p className="text-xs text-warning">
+            Em execução: {label(state.running)} · salvo: {label(state.saved)} · exige restart
+          </p>
+          <RestartButton />
+        </div>
       )}
       {state === null && <p className="mt-2 text-xs text-muted">carregando…</p>}
     </Card>

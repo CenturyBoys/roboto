@@ -280,6 +280,15 @@ def shell_routes() -> list[BaseRoute]:
 _APPROVE_WORDS = {"aprovar", "approve", "allow", "sim", "yes", "ok"}
 
 
+def _schedule_self_exit() -> None:
+    """Agenda o encerramento do processo após a resposta HTTP. No Docker (restart: unless-stopped)
+    o daemon volta no boot já lendo o ROBOTO_ENGINE/app_config salvo. os._exit é ABRUPTO de
+    propósito (reinício): runs em voo viram zumbis e o stall-watchdog os re-enfileira."""
+    import asyncio
+
+    asyncio.get_event_loop().call_later(0.5, os._exit, 0)
+
+
 def console_routes(
     store: Store,
     *,
@@ -309,6 +318,9 @@ def console_routes(
     issue_backends: IssueProvidersConfig | None = None,
     # getter HTTP do catálogo de modelos (injetável p/ teste); None = httpx real (lazy no boot).
     model_catalog_get: HttpGetter | None = None,
+    # reinício do daemon (botão "Reiniciar para aplicar", #455): INJETÁVEL p/ teste (o default mata
+    # o processo). None → self-exit agendado; no Docker (restart: unless-stopped) o daemon volta.
+    restart_daemon: Callable[[], None] | None = None,
 ) -> list[BaseRoute]:
     def _unauthorized(request: Request) -> bool:
         return not token or request.headers.get("authorization") != f"Bearer {token}"
@@ -399,6 +411,15 @@ def console_routes(
         os.environ["ROBOTO_ENGINE"] = value
         await store.set_app_config({"ROBOTO_ENGINE": value}, datetime.now(UTC))
         return JSONResponse(_engine_state())
+
+    async def restart(request: Request) -> JSONResponse:
+        # Reinicia o daemon p/ aplicar config que exige restart (motor/forge/origem/de→para): o
+        # processo encerra e o Docker (restart: unless-stopped) o traz de volta lendo o app_config
+        # salvo. `restart_daemon` é injetável p/ teste; o default agenda o self-exit.
+        if _unauthorized(request):
+            return JSONResponse({"error": "unauthorized"}, status_code=401)
+        (restart_daemon or _schedule_self_exit)()  # injeção p/ teste; default = self-exit agendado
+        return JSONResponse({"restarting": True})
 
     # origem das issues (trilha P): github × native × SaaS (jira/monday/trello). Escolhida no BOOT
     # (`config.issue_provider`, passado aqui como `issue_provider`) — cada backend é instanciado com
@@ -1863,6 +1884,7 @@ def console_routes(
         Route("/flags", flags_set, methods=["PUT"]),
         Route("/engine", engine_get),
         Route("/engine", engine_set, methods=["PUT"]),
+        Route("/restart", restart, methods=["POST"]),
         Route("/issue-provider", issue_provider_get),
         Route("/issue-provider", issue_provider_set, methods=["PUT"]),
         Route("/forge", forge_get),
@@ -1902,6 +1924,7 @@ def build_console(
     forges_configured: Sequence[str] = ("github",),
     issue_backends: IssueProvidersConfig | None = None,
     model_catalog_get: HttpGetter | None = None,
+    restart_daemon: Callable[[], None] | None = None,
 ) -> Starlette:
     return Starlette(
         routes=console_routes(
@@ -1916,5 +1939,6 @@ def build_console(
             forges_configured=forges_configured,
             issue_backends=issue_backends,
             model_catalog_get=model_catalog_get,
+            restart_daemon=restart_daemon,
         )
     )

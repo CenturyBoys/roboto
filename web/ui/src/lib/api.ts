@@ -237,6 +237,10 @@ export const revertExecution = (id: number) =>
 
 // Setup mode (trilha O): o daemon serve /healthz com o modo; a tela de config usa status/save.
 export const getHealth = () => api<Health>('/healthz')
+// Reiniciar o daemon p/ aplicar config que exige restart (#455): o processo encerra e o Docker
+// (restart: unless-stopped) o traz de volta lendo o app_config salvo. O fetch pode rejeitar no meio
+// (o servidor morre) — isso é ESPERADO; o front sonda /healthz até o daemon voltar e recarrega.
+export const restartDaemon = () => api<{ restarting: boolean }>('/restart', { method: 'POST' })
 // Saúde de UMA conexão específica (ponto verde/âmbar/vermelho do agente no sidebar) — não usa a
 // conexão ativa: aponta direto pra `conn` pra sondar backends que NÃO estão selecionados.
 export async function probeHealth(conn: { url: string; token: string }): Promise<Health> {

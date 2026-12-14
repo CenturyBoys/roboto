@@ -43,3 +43,19 @@ seat original do host-dependente morria de madrugada; este não depende do seu h
 > O volume `bot_claude` sobrevive a rebuild. Perder o volume = refazer o `claude /login` do bot.
 > Para cifrar os tokens no `app_config` em repouso, ver [`issue-providers.md`](issue-providers.md)
 > (`ROBOTO_SECRET_KEY`).
+
+## Aplicar config que exige restart
+
+Algumas configs — o **motor** (`ROBOTO_ENGINE`), o **code forge**, a **origem das issues** e o
+**de→para de status** dos SaaS — são instanciadas no **boot** do daemon. Trocá-las no cockpit
+**persiste** no `app_config`, mas só vale no **próximo boot**: o card mostra o indicador
+**"· exige restart"** enquanto o valor salvo diferir do que está em execução.
+
+Para aplicar sem reiniciar o Docker à mão, use o botão **"Reiniciar para aplicar"** (no card do
+motor/forge/origem e no aviso de "nenhum motor configurado"). Ele chama `POST /restart`, que **encerra
+o processo**; como o `app` roda com `restart: unless-stopped` (ver `docker-compose.yml`), o Docker o
+**traz de volta no boot já lendo a config salva**. A UI mostra "Reiniciando o daemon… aguarde", sonda
+`/healthz` até o daemon voltar e **recarrega** a página sozinha.
+
+O encerramento é **abrupto de propósito** (é um reinício): os runs em voo viram **zumbis** e o
+**stall-watchdog os re-enfileira** no boot — nada se perde, só volta para a fila.
