@@ -61,6 +61,9 @@ from roboto.app.session_hub import SessionHub
 from roboto.app.task_class import TaskType, classificar_task, is_single_deliverable
 from roboto.app.tmux_copilot import session_name
 from roboto.app.tool_usage import ToolUsage, summarize
+from roboto.app.vscode_control import start as vscode_start
+from roboto.app.vscode_control import status as vscode_status
+from roboto.app.vscode_control import stop as vscode_stop
 from roboto.config import IssueProvidersConfig
 from roboto.issues.forge_urls import pr_url
 from roboto.issues.jira_provider import DEFAULT_STATUS_MAP as JIRA_DEFAULT_STATUS_MAP
@@ -635,6 +638,33 @@ def console_routes(
             os.environ[key] = value
         await store.set_app_config(patch, when)
         return JSONResponse({"public_key": public})  # a privada NUNCA sai daqui
+
+    # VS Code web (code-server, #455): Ligar/Abrir/Desligar o container que edita o /work do motor
+    # DIRETO do cockpit (sem terminal). O container `app` tem o docker CLI + o socket do host (já
+    # sobe irmãos em service_provision) → o daemon gerencia o code-server via docker. NÃO precisa de
+    # motor — só docker; sem docker, os handlers devolvem o Err degradado (não crasham). A senha
+    # NUNCA é ecoada (fica só nos args do `docker run`).
+
+    async def vscode_get(request: Request) -> JSONResponse:
+        if _unauthorized(request):
+            return JSONResponse({"error": "unauthorized"}, status_code=401)
+        return JSONResponse(vscode_status())  # {"running": bool, "url": str}
+
+    async def vscode_start_route(request: Request) -> JSONResponse:
+        if _unauthorized(request):
+            return JSONResponse({"error": "unauthorized"}, status_code=401)
+        res = vscode_start()
+        if isinstance(res, Err):
+            return JSONResponse({"error": res.error.message}, status_code=500)
+        return JSONResponse(res.value)  # status novo ({"running", "url"})
+
+    async def vscode_stop_route(request: Request) -> JSONResponse:
+        if _unauthorized(request):
+            return JSONResponse({"error": "unauthorized"}, status_code=401)
+        res = vscode_stop()
+        if isinstance(res, Err):
+            return JSONResponse({"error": res.error.message}, status_code=500)
+        return JSONResponse(res.value)
 
     # repositórios do fleet (card "Repositórios do fleet", #455): QUAIS repos o fleet acompanha
     # (poll/refino/PRs). Mesmo padrão do motor/forge: o daemon lê ROBOTO_REPOS/ROBOTO_DEFAULT_REPO
@@ -2175,6 +2205,9 @@ def console_routes(
         Route("/forge", forge_get),
         Route("/forge", forge_set, methods=["PUT"]),
         Route("/forge/ssh-keygen", forge_ssh_keygen, methods=["POST"]),
+        Route("/vscode", vscode_get),
+        Route("/vscode/start", vscode_start_route, methods=["POST"]),
+        Route("/vscode/stop", vscode_stop_route, methods=["POST"]),
         Route("/repos", repos_get),
         Route("/repos", repos_set, methods=["PUT"]),
         Route("/issue-status-map", issue_status_map_get),

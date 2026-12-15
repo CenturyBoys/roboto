@@ -1471,6 +1471,35 @@ async def test_secret_allowlist_indisponivel_sem_motor_409() -> None:
         assert (await c.get("/secret-allowlist", headers=_AUTH)).status_code == 409
 
 
+# --- VS Code web (code-server, #455): GET /vscode + POST start/stop (degrade sem docker) ----------
+from roboto.app import vscode_control  # noqa: E402
+
+
+async def test_vscode_get_shape_e_auth() -> None:
+    store = InMemoryStore()
+    async with _client(store) as c:
+        assert (await c.get("/vscode")).status_code == 401  # exige auth
+        body = (await c.get("/vscode", headers=_AUTH)).json()
+        assert set(body) == {"running", "url"}  # sempre {running, url}
+        assert isinstance(body["running"], bool) and body["url"]
+
+
+async def test_vscode_start_stop_degradam_sem_docker(monkeypatch: pytest.MonkeyPatch) -> None:
+    # sem docker no container → os handlers devolvem 500 com o motivo (NÃO crasham).
+    def boom(*_a: object, **_k: object) -> tuple[int, str]:
+        raise FileNotFoundError
+
+    monkeypatch.setattr(vscode_control.subprocess, "run", boom)
+    store = InMemoryStore()
+    async with _client(store) as c:
+        r = await c.post("/vscode/start", headers=_AUTH)
+        assert r.status_code == 500 and "docker" in r.json()["error"].lower()
+        r2 = await c.post("/vscode/stop", headers=_AUTH)
+        assert r2.status_code == 500
+        # sem token → 401
+        assert (await c.post("/vscode/start")).status_code == 401
+
+
 # --- card do motor à prova de erro + roteamento visível (#455) ------------------------------------
 from starlette.applications import Starlette  # noqa: E402
 

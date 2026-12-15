@@ -399,6 +399,14 @@ export const removeSecretAllowlistEntry = (id: string) =>
     method: 'DELETE',
   })
 
+// VS Code web (code-server, #455): Ligar/Abrir/Desligar o container que edita o /work do motor
+// DIRETO do cockpit (sem terminal). `running` = o container está no ar; `url` = onde abrir no
+// navegador. start/stop devolvem o status NOVO (ou 500 com o motivo — ex.: sem docker no container).
+export type VscodeStatus = { running: boolean; url: string }
+export const getVscodeStatus = () => api<VscodeStatus>('/vscode')
+export const startVscode = () => api<VscodeStatus>('/vscode/start', { method: 'POST' })
+export const stopVscode = () => api<VscodeStatus>('/vscode/stop', { method: 'POST' })
+
 export const getSetupStatus = () => api<SetupStatus>('/setup/status')
 export const saveSetup = (values: Record<string, string>) =>
   api<SetupStatus & { saved: string[] }>('/setup', {

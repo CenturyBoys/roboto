@@ -3,6 +3,7 @@ import { getOverview } from '@/lib/api'
 import type { Overview } from '@/types'
 import { AutonomyControl } from './AutonomyControl'
 import { EngineControl } from './EngineControl'
+import { VscodeControl } from './VscodeControl'
 import { IssueProviderControl } from './IssueProviderControl'
 import { ForgeControl } from './ForgeControl'
 import { SecretAllowlistControl } from './SecretAllowlistControl'
@@ -47,6 +48,7 @@ export function FleetMonitor() {
       <div className="mx-auto w-full space-y-4 lg:max-w-[75%]">
         <AutonomyControl />
         <EngineControl />
+        <VscodeControl />
         <IssueProviderControl />
         <ForgeControl />
         <SecretAllowlistControl />
