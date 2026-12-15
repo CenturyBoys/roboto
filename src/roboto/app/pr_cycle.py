@@ -74,7 +74,7 @@ from roboto.app.repo_profile import (
     sample_test_excerpt,
 )
 from roboto.app.reuse_metric import reuse_stat
-from roboto.app.secret_scan import SecretLeakError, scan_diff
+from roboto.app.secret_scan import Allowlist, SecretLeakError, scan_diff
 from roboto.app.self_heal import heal_missing_deps, named_deps
 from roboto.app.service_provision import provision, teardown, wait_ready
 from roboto.app.session_guard import may_resume, session_config_hash
@@ -147,12 +147,21 @@ class GitOps(Protocol):
 
 
 async def _guard_secrets(
-    git: GitOps, base: str, *, store: Store | None, run: Run, now: datetime | None
+    git: GitOps,
+    base: str,
+    *,
+    store: Store | None,
+    run: Run,
+    now: datetime | None,
+    allowlist: Allowlist | None = None,
 ) -> str | None:
     """Gate de segredo (H): varre o diff LOCAL antes do push. Se achar credencial, registra no feed
     e DEVOLVE o resumo (o chamador decide: auto-corrigir ou abortar). O segredo nunca é enviado —
-    o push só acontece depois que a varredura volta limpa. Sem vazamento → ``None``."""
-    leaks = scan_diff(await git.diff(base))
+    o push só acontece depois que a varredura volta limpa. Sem vazamento → ``None``.
+
+    ``allowlist`` (gerida pelo humano no cockpit): valores/arquivos PÚBLICOS marcados como seguros
+    (ex.: Firebase Web API key) são descartados — não barram o push. ``None`` = sem liberação."""
+    leaks = scan_diff(await git.diff(base), allowlist)
     if not leaks:
         return None
     resumo = "; ".join(f"{leak.pattern} [{leak.redacted}]" for leak in leaks)
@@ -368,6 +377,7 @@ async def run_pr_cycle(
     store: Store | None = None,
     now: datetime | None = None,
     allow_secret: bool = False,  # override humano (H): libera o push mesmo com secret-scan positivo
+    secret_allowlist: Allowlist | None = None,  # allowlist humana do secret-scan (H, #455): público
     persona: str = "",  # âncora de papel opcional (A/B atrás de flag) — ver roboto/persona.py
     engine_model: str = "",  # modelo do motor POR-REPO (#331 p2); "" = modelo global do engine
     decider: Decider | None = None,  # Jev degrau-2 do tier (#242): promove o que o keyword perdeu
@@ -859,7 +869,9 @@ async def run_pr_cycle(
                 raise  # esgotou as tentativas → propaga (FAILED), agora com sinal claro p/ humano
         # H: secret-scan com AUTO-CORREÇÃO — bloqueia o push e devolve ao motor p/ trocar o literal
         # por placeholder/env, re-escaneando. Esgotou → aborta (o push nunca sai com segredo).
-        leak = await _guard_secrets(git, base, store=store, run=run, now=now)
+        leak = await _guard_secrets(
+            git, base, store=store, run=run, now=now, allowlist=secret_allowlist
+        )
         fixes = 0
         while leak and fixes < _SECRET_FIX_ATTEMPTS:
             fixes += 1
@@ -870,7 +882,9 @@ async def run_pr_cycle(
                 )
             await _engine_turn(_secret_fix_prompt(leak), coder.get("native"), model=modelo_fin)
             await git.commit_all("remove literal com cara de segredo (secret-scan)")
-            leak = await _guard_secrets(git, base, store=store, run=run, now=now)
+            leak = await _guard_secrets(
+                git, base, store=store, run=run, now=now, allowlist=secret_allowlist
+            )
         if leak and not allow_secret:
             raise SecretLeakError(leak)  # persistiu após auto-correção → terminal (último recurso)
         if leak and allow_secret and store is not None and now is not None:
@@ -1351,6 +1365,7 @@ async def process_pr_run_tick(
     ensure_token_fresh: Callable[[], Awaitable[None]] | None = None,  # pré-spawn (anti-401-mid-run)
     forge: str = "github",  # URL de display por forge (Q6); default = github (byte-idêntico)
     forge_host: str = "",  # host self-hosted/Enterprise da URL de display (Q6); "" = default
+    secret_allowlist: Allowlist | None = None,  # allowlist humana do secret-scan (H, #455)
 ) -> None:
     """Pega o próximo run da fila e roda o ciclo. Aprovado -> VERIFYING; desistiu -> FAILED.
 
@@ -1527,6 +1542,7 @@ async def process_pr_run_tick(
             store=store,  # medição de token (llm_call)
             now=moment,
             allow_secret=secret_ok,
+            secret_allowlist=secret_allowlist,  # allowlist humana do secret-scan (H, #455)
             persona=persona,
             engine_model=repo_engine_model,  # modelo do motor POR-REPO (#331 p2)
             decider=decider,
@@ -1666,6 +1682,7 @@ async def process_correct_tick(
     base: str = "main",
     repo_bases: Mapping[str, str] | None = None,  # base POR-REPO (#331)
     lease_seconds: int = 3600,
+    secret_allowlist: Allowlist | None = None,  # allowlist humana do secret-scan (H, #455)
 ) -> None:
     """B — corrige um PR JÁ ABERTO conforme o review, no PRÓPRIO branch do PR. `run.issue_id`
     carrega o NÚMERO do PR. Fluxo: checkout da branch do PR (contexto do PR, não da base) → review
@@ -1898,7 +1915,9 @@ async def process_correct_tick(
                     await autoformat(workdir)
                     continue
                 raise  # outro hook (doc-sync/i18n): sem turno de modelo aqui → propaga
-        leak = await _guard_secrets(git, base, store=store, run=run, now=moment)  # H: antes do push
+        leak = await _guard_secrets(  # H: antes do push (com a allowlist humana, #455)
+            git, base, store=store, run=run, now=moment, allowlist=secret_allowlist
+        )
         if leak:
             raise SecretLeakError(leak)  # correção vazou segredo → bloqueia (push nunca sai sujo)
         await git.strip_coauthors(base)  # garante 'sem co-autor' na correção também

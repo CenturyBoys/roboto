@@ -16,6 +16,7 @@ from starlette.routing import Route
 
 from roboto.app.live_accounts import LiveAccounts
 from roboto.app.live_models import LiveModels
+from roboto.app.live_secret_allowlist import LiveSecretAllowlist
 from roboto.app.session_hub import SessionHub
 from roboto.config import Config
 from roboto.github.webhook import (
@@ -78,6 +79,7 @@ def build_app(
     start_session: Callable[[Run, str], Awaitable[bool]] | None = None,
     live_models: LiveModels | None = None,
     live_accounts: LiveAccounts | None = None,
+    live_secret_allowlist: LiveSecretAllowlist | None = None,
 ) -> Starlette:
     ingestor, webhook_secret = _ingestor_for(config)
 
@@ -106,6 +108,7 @@ def build_app(
         issues=issue_source, default_repo=config.default_repo, gateway=gateway, decider=decider,
         start_session=start_session, budget_usd=config.budget_usd_month,
         wip_limit=config.wip_limit, live_models=live_models, live_accounts=live_accounts,
+        live_secret_allowlist=live_secret_allowlist,
         engine=config.engine, issue_provider=config.issue_provider,
         # origens SELECIONÁVEIS no cockpit: github/native + cada SaaS com credencial presente (P).
         issue_providers_configured=configured_issue_providers(config.issue_backends),

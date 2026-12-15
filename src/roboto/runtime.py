@@ -20,6 +20,7 @@ from datetime import UTC, datetime
 from roboto.app.compose import build_adapters
 from roboto.app.live_accounts import AccountSink, LiveAccounts
 from roboto.app.live_models import LiveModels, SwitchableEngine
+from roboto.app.live_secret_allowlist import LiveSecretAllowlist
 from roboto.app.loops import (
     poll_tick,
     process_driver_tick,
@@ -191,6 +192,14 @@ async def _run_daemon(config: Config, store: Store) -> None:
     account_sinks: list[AccountSink] = [adapters.gateway, live_models]
     live_accounts = LiveAccounts(store, _now, adapters.accounts, account_sinks)
 
+    # allowlist do secret-scan ao vivo (H, #455): o humano marca valores/arquivos PÚBLICOS (ex.:
+    # Firebase Web API key) como seguros no cockpit — o secret-scan passa a ignorá-los, sem abrir
+    # brecha p/ segredos reais. Carrega do app_config (byte-idêntico a hoje quando vazio). O MESMO
+    # objeto é lido pelo cockpit (CRUD) e pelos ticks do ciclo (scan_diff) — editar vale na hora.
+    live_secret_allowlist = LiveSecretAllowlist.from_config(
+        store, _now, await store.get_app_config()
+    )
+
     async def start_live_session(run: Run, initial_prompt: str) -> bool:
         """Abre uma sessão viva/steerable sob demanda para `run`, ligando o driver
         interativo (`drive_session`/`ClaudeSDKClient`) como task de fundo — é o que
@@ -273,6 +282,7 @@ async def _run_daemon(config: Config, store: Store) -> None:
         store, config=config, hub=hub, issue_source=_forge,
         gateway=adapters.gateway, decider=console_decider, start_session=start_live_session,
         live_models=live_models, live_accounts=live_accounts,
+        live_secret_allowlist=live_secret_allowlist,
     )
     stop = asyncio.Event()
 
@@ -604,6 +614,7 @@ async def _run_daemon(config: Config, store: Store) -> None:
                 repo_personas=config.repo_personas,  # persona do impl POR-REPO (#331 p2)
                 ensure_token_fresh=_ensure_engine_token_fresh,  # anti-401-mid-run (pré-spawn, O)
                 forge=config.forge, forge_host=config.forge_host,  # URL de display por forge (Q6)
+                secret_allowlist=live_secret_allowlist,  # allowlist humana do secret-scan (H, #455)
             )
 
         async def _run_scope() -> None:
@@ -629,6 +640,7 @@ async def _run_daemon(config: Config, store: Store) -> None:
                 tenant=config.tenant, workdir_root="/work", reviewer="review",
                 git_factory=lambda ws: SubprocessGit(ws), now=_now, base=config.base_branch,
                 repo_bases=config.repo_bases,  # base POR-REPO (#331)
+                secret_allowlist=live_secret_allowlist,  # allowlist humana do secret-scan (H, #455)
             )
 
         async def _run_revert() -> None:

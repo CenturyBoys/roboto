@@ -1425,6 +1425,52 @@ async def test_models_catalog_sem_live_accounts_vazio_e_exige_auth() -> None:
         assert data == {"catalog": {}}
 
 
+# --- allowlist do secret-scan (H, #455): GET/POST/DELETE + 400 quando vazio ----------------------
+from roboto.app.live_secret_allowlist import LiveSecretAllowlist  # noqa: E402
+
+_FB = "AIza" + "C" * 35  # Firebase Web API key de formato válido (pública por design)
+
+
+def _client_allowlist(store: InMemoryStore) -> httpx.AsyncClient:
+    al = LiveSecretAllowlist(store, lambda: _T0, [])
+    app = build_console(store, tenant="acme", token=_TOKEN, live_secret_allowlist=al)
+    return httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://console")
+
+
+async def test_secret_allowlist_get_post_delete_fluxo_e_redacao() -> None:
+    store = InMemoryStore()
+    async with _client_allowlist(store) as c:
+        assert (await c.get("/secret-allowlist")).status_code == 401  # exige auth
+        assert (await c.get("/secret-allowlist", headers=_AUTH)).json() == {"allowlist": []}
+        # POST com valor público → entra, mas vem REDIGIDO (nunca o literal inteiro)
+        r = await c.post(
+            "/secret-allowlist", headers=_AUTH,
+            json={"value": _FB, "note": "Firebase Web key — pública"},
+        )
+        assert r.status_code == 200
+        items = r.json()["allowlist"]
+        assert len(items) == 1
+        assert _FB not in str(items[0]["value_redacted"]) and items[0]["has_value"] is True
+        entry_id = items[0]["id"]
+        # DELETE pelo id → lista volta a vazia
+        d = await c.delete(f"/secret-allowlist/{entry_id}", headers=_AUTH)
+        assert d.status_code == 200 and d.json() == {"allowlist": []}
+
+
+async def test_secret_allowlist_post_sem_value_nem_path_da_400() -> None:
+    store = InMemoryStore()
+    async with _client_allowlist(store) as c:
+        r = await c.post("/secret-allowlist", headers=_AUTH, json={"note": "sem alvo"})
+        assert r.status_code == 400
+        assert "valor" in r.json()["error"].lower() or "caminho" in r.json()["error"].lower()
+
+
+async def test_secret_allowlist_indisponivel_sem_motor_409() -> None:
+    store = InMemoryStore()
+    async with _client(store) as c:  # build_console sem live_secret_allowlist
+        assert (await c.get("/secret-allowlist", headers=_AUTH)).status_code == 409
+
+
 # --- card do motor à prova de erro + roteamento visível (#455) ------------------------------------
 from starlette.applications import Starlette  # noqa: E402
 

@@ -15,6 +15,7 @@ import math
 import re
 from collections import Counter
 from dataclasses import dataclass
+from typing import Protocol
 
 # (nome legível, regex). Formatos canônicos com baixíssimo falso-positivo.
 _PATTERNS: tuple[tuple[str, re.Pattern[str]], ...] = (
@@ -106,11 +107,25 @@ def _redact(match: str) -> str:
     return f"{head}…*** ({len(match)} chars)"
 
 
-def scan_diff(diff: str) -> list[SecretFinding]:
-    """Varre as linhas ADICIONADAS de um diff unificado e devolve as credenciais encontradas."""
+class Allowlist(Protocol):
+    """Allowlist gerida pelo humano (``LiveSecretAllowlist``): um finding (valor EXATO + arquivo) é
+    PÚBLICO/seguro? Ex.: a Firebase Web API key. Puro e determinístico — nada de LLM."""
+
+    def allows(self, finding_value: str, path: str) -> bool: ...
+
+
+def scan_diff(diff: str, allowlist: Allowlist | None = None) -> list[SecretFinding]:
+    """Varre as linhas ADICIONADAS de um diff unificado e devolve as credenciais encontradas.
+
+    ``allowlist`` (opcional; ``None`` = comportamento de hoje, byte-idêntico): findings cujo valor
+    EXATO + arquivo o humano marcou como público (ex.: Firebase Web API key) são DESCARTADOS — não
+    bloqueiam o push. Um ``value`` liberado vale em qualquer arquivo; um ``path`` só NAQUELE arquivo
+    (por isso o path do arquivo corrente é passado ao ``allows``). Segredo não-liberado (``ghp_``/
+    ``AKIA`` reais) segue bloqueando normalmente."""
     findings: list[SecretFinding] = []
     seen: set[tuple[str, str]] = set()
     in_test = False  # contexto de arquivo: a heurística de entropia não roda em arquivo de teste
+    path = ""  # arquivo corrente do diff (p/ o allow por-arquivo da allowlist)
     for line in diff.splitlines():
         if line.startswith("+++"):
             # cabeçalho de arquivo (+++ b/path | +++ /dev/null): só atualiza o contexto.
@@ -125,7 +140,11 @@ def scan_diff(diff: str) -> list[SecretFinding]:
             m = rx.search(added)
             if not m:
                 continue
-            redacted = _redact(m.group(0))
+            matched = m.group(0)
+            # allowlist humana (H): valor público (ex.: Firebase Web key) neste arquivo → não leak.
+            if allowlist is not None and allowlist.allows(matched, path):
+                continue
+            redacted = _redact(matched)
             key = (name, redacted)
             if key not in seen:
                 seen.add(key)
@@ -139,6 +158,8 @@ def scan_diff(diff: str) -> list[SecretFinding]:
             am
             and _shannon_bits_per_char(am.group(1)) >= _ENTROPY_MIN
             and not _looks_like_placeholder(am.group(1))  # placeholder ≠ segredo (corta o FP #38)
+            # allowlist humana também cobre o heurístico (valor exato liberado neste arquivo)
+            and not (allowlist is not None and allowlist.allows(am.group(1), path))
         ):
             redacted = _redact(am.group(1))
             key = ("segredo atribuído (heurística)", redacted)

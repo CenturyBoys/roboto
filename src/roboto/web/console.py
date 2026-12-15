@@ -53,6 +53,7 @@ from roboto.app.jev_guard import assess as assess_risk
 from roboto.app.jev_guard import files_from_diff
 from roboto.app.live_accounts import LiveAccounts
 from roboto.app.live_models import LiveModels
+from roboto.app.live_secret_allowlist import LiveSecretAllowlist
 from roboto.app.loops import ISSUE_BODY_END, ISSUE_BODY_START
 from roboto.app.model_catalog import HttpGetter, fetch_models
 from roboto.app.policy import Autonomy
@@ -340,6 +341,9 @@ def console_routes(
     wip_limit: int = 0,  # cap de runs ativos / backpressure (trilha J); 0 = sem limite
     live_models: LiveModels | None = None,  # switcher de modelo por etapa (hot-reload, trilha I)
     live_accounts: LiveAccounts | None = None,  # contas de provedor (multi-provedor, trilha O)
+    # allowlist do secret-scan (H, #455): valores/arquivos PÚBLICOS que o scan deve ignorar (editáv.
+    # pelo humano no cockpit). None = indisponível (cockpit-only sem motor) → rotas respondem 409.
+    live_secret_allowlist: LiveSecretAllowlist | None = None,
     engine: str = "",  # ROBOTO_ENGINE: ""=sem motor → runs ficam na fila (aviso no cockpit, #277)
     issue_provider: str = "github",  # ROBOTO_ISSUE_PROVIDER: origem das issues (trilha P)
     # origens SELECIONÁVEIS (credencial presente): github/native sempre; SaaS só com cred (P)
@@ -2022,6 +2026,39 @@ def console_routes(
             return JSONResponse({"error": res.error.message}, status_code=400)
         return JSONResponse({"accounts": res.value})
 
+    # allowlist do secret-scan (H, #455): o humano marca valores/arquivos PÚBLICOS (ex.: Firebase
+    # Web key) como seguros — o scan passa a ignorá-los. Determinístico, nada de LLM. O valor NUNCA
+    # é ecoado inteiro (snapshot já o traz redigido). Mesmo padrão de auth/409 das rotas /accounts.
+    async def secret_allowlist_list(request: Request) -> JSONResponse:
+        if _unauthorized(request):
+            return JSONResponse({"error": "unauthorized"}, status_code=401)
+        if live_secret_allowlist is None:
+            return JSONResponse({"error": "allowlist indisponível (sem motor)"}, status_code=409)
+        return JSONResponse({"allowlist": live_secret_allowlist.snapshot()})
+
+    async def secret_allowlist_add(request: Request) -> JSONResponse:
+        # adiciona entrada {value?, path?, note}; 400 se não vier value nem path (liberaria tudo)
+        if _unauthorized(request):
+            return JSONResponse({"error": "unauthorized"}, status_code=401)
+        if live_secret_allowlist is None:
+            return JSONResponse({"error": "allowlist indisponível (sem motor)"}, status_code=409)
+        payload = await request.json()
+        spec = {str(k): str(v) for k, v in payload.items()} if isinstance(payload, dict) else {}
+        res = await live_secret_allowlist.add(spec)
+        if isinstance(res, Err):
+            return JSONResponse({"error": res.error.message}, status_code=400)
+        return JSONResponse({"allowlist": res.value})
+
+    async def secret_allowlist_delete(request: Request) -> JSONResponse:
+        if _unauthorized(request):
+            return JSONResponse({"error": "unauthorized"}, status_code=401)
+        if live_secret_allowlist is None:
+            return JSONResponse({"error": "allowlist indisponível (sem motor)"}, status_code=409)
+        res = await live_secret_allowlist.remove(request.path_params["entry_id"])
+        if isinstance(res, Err):
+            return JSONResponse({"error": res.error.message}, status_code=400)
+        return JSONResponse({"allowlist": res.value})
+
     # Login de assinatura Claude (trilha O): fluxo OAuth 2.0 PKCE DIRETO (sem o binário `claude`,
     # sem screen-scraping). `start()` devolve o LINK de autorização; o humano autoriza e cola o
     # CÓDIGO; `submit()` troca por token e salvamos como conta anthropic_subscription. Funciona
@@ -2148,6 +2185,9 @@ def console_routes(
         Route("/accounts/oauth/start", oauth_start, methods=["POST"]),
         Route("/accounts/oauth/submit", oauth_submit, methods=["POST"]),
         Route("/accounts/{account_id:str}", accounts_delete, methods=["DELETE"]),
+        Route("/secret-allowlist", secret_allowlist_list),
+        Route("/secret-allowlist", secret_allowlist_add, methods=["POST"]),
+        Route("/secret-allowlist/{entry_id:str}", secret_allowlist_delete, methods=["DELETE"]),
     ]
 
 
@@ -2167,6 +2207,7 @@ def build_console(
     wip_limit: int = 0,
     live_models: LiveModels | None = None,
     live_accounts: LiveAccounts | None = None,
+    live_secret_allowlist: LiveSecretAllowlist | None = None,
     engine: str = "",
     issue_provider: str = "github",
     issue_providers_configured: Sequence[str] = ("github", "native"),
@@ -2185,7 +2226,8 @@ def build_console(
             store, tenant=tenant, token=token, ttyd_base=ttyd_base, hub=hub,
             issues=issues, default_repo=default_repo, gateway=gateway, decider=decider,
             start_session=start_session, budget_usd=budget_usd, wip_limit=wip_limit,
-            live_models=live_models, live_accounts=live_accounts, engine=engine,
+            live_models=live_models, live_accounts=live_accounts,
+            live_secret_allowlist=live_secret_allowlist, engine=engine,
             issue_provider=issue_provider,
             issue_providers_configured=issue_providers_configured,
             forge=forge,
