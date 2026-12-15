@@ -1520,6 +1520,24 @@ async def test_liberar_falso_positivo_allowlist_por_caminho_evento_reenfileira()
     assert await store.is_secret_allowed(run_id) is True
 
 
+async def test_secret_blocked_false_apos_liberar_mesmo_run_falhando_de_novo() -> None:
+    # regressão (#455): o evento `🔒 bloqueou` é append-only. Se o re-run falhava por OUTRO motivo
+    # (ex.: OAuth), secret_blocked voltava true e o balão reaparecia → operador liberava em loop pro
+    # mesmo arquivo. Depois de liberado (override durável), nunca mais oferece.
+    store = InMemoryStore()
+    al = LiveSecretAllowlist(store, lambda: _T0, [])
+    run_id = await _seed_blocked(store, "src/lib/firebase.ts")
+    app = build_console(store, tenant="acme", token=_TOKEN, live_secret_allowlist=al)
+    async with httpx.AsyncClient(
+        transport=httpx.ASGITransport(app=app), base_url="http://console"
+    ) as c:
+        await c.post(f"/executions/{run_id}/allow-secret", headers=_AUTH)
+        # re-run falha de novo por outro motivo → FAILED, com o bloqueio ainda no histórico
+        await store.set_state(run_id, RunState.FAILED, _T0)
+        body = (await c.get(f"/executions/{run_id}", headers=_AUTH)).json()
+    assert body["secret_blocked"] is False  # já liberado → NÃO oferece de novo
+
+
 async def test_liberar_sem_motor_com_caminhos_degrada_409() -> None:
     # paths barrados + allowlist indisponível (sem motor) → 409 claro, sem crashar.
     store = InMemoryStore()

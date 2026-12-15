@@ -995,9 +995,13 @@ def console_routes(
         # caminhos barrados (#455): do ÚLTIMO bloqueio, p/ a UI mostrar e a liberação por-caminho.
         secret_paths: list[str] = []
         secret_blocked = False
+        # já liberado (override humano durável) → NÃO oferece de novo. O evento `🔒 ... bloqueou` é
+        # append-only e FICA no histórico; sem este guard o balão reaparecia e o operador "liberava"
+        # em loop pro MESMO arquivo, mesmo o re-run falhando por outro motivo (ex.: OAuth). #455
+        secret_allowed = await store.is_secret_allowed(run.id)
         for e in ev:
             if "secret-scan" in e.text and "bloqueou" in e.text:
-                secret_blocked = run.state is RunState.FAILED
+                secret_blocked = run.state is RunState.FAILED and not secret_allowed
                 secret_paths = paths_from_block_text(e.text)
         return JSONResponse(
             {
