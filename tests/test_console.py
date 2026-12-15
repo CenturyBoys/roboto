@@ -1471,6 +1471,64 @@ async def test_secret_allowlist_indisponivel_sem_motor_409() -> None:
         assert (await c.get("/secret-allowlist", headers=_AUTH)).status_code == 409
 
 
+async def _seed_blocked(store: InMemoryStore, path: str) -> int:
+    """Run FAILED com evento de bloqueio do secret-scan carregando ``path`` (#455)."""
+    from roboto.app.secret_scan import SECRET_PATHS_MARKER
+
+    run_id = await _seed(store, key="blk")
+    await store.append_session_event(
+        "acme", run_id, "message", _T0,
+        text=(
+            "🔒 secret-scan bloqueou o push: possível segredo no diff — GitHub token [ghp_…***] "
+            f"em {path}. {SECRET_PATHS_MARKER}{path}"
+        ),
+        author="system",
+    )
+    await store.set_state(run_id, RunState.FAILED, _T0)
+    return run_id
+
+
+async def test_run_detail_expoe_secret_paths() -> None:
+    store = InMemoryStore()
+    run_id = await _seed_blocked(store, "src/lib/firebase.ts")
+    async with _client(store) as c:
+        body = (await c.get(f"/executions/{run_id}", headers=_AUTH)).json()
+        assert body["secret_blocked"] is True
+        assert body["secret_paths"] == ["src/lib/firebase.ts"]
+
+
+async def test_liberar_falso_positivo_allowlist_por_caminho_evento_reenfileira() -> None:
+    store = InMemoryStore()
+    al = LiveSecretAllowlist(store, lambda: _T0, [])
+    run_id = await _seed_blocked(store, "src/lib/firebase.ts")
+    app = build_console(store, tenant="acme", token=_TOKEN, live_secret_allowlist=al)
+    async with httpx.AsyncClient(
+        transport=httpx.ASGITransport(app=app), base_url="http://console"
+    ) as c:
+        r = await c.post(f"/executions/{run_id}/allow-secret", headers=_AUTH)
+        assert r.status_code == 200 and r.json()["state"] == str(RunState.QUEUED)
+    # (a) allowlist ganhou uma entrada POR CAMINHO (nunca por valor cru)
+    snap = al.snapshot()
+    assert len(snap) == 1 and snap[0]["path"] == "src/lib/firebase.ts"
+    assert snap[0]["has_value"] is False and "falso-positivo" in str(snap[0]["note"])
+    # (b) emitiu o evento 🔓 na timeline (item da conversa, author human)
+    events = await store.session_events(run_id, 0, 50)
+    liberado = next(e for e in events if e.text.startswith("🔓"))
+    assert "src/lib/firebase.ts" in liberado.text and liberado.author == "human"
+    # (c) re-enfileirou (attempt+1) e manteve o override one-time
+    assert store._runs[run_id].state is RunState.QUEUED  # type: ignore[attr-defined]
+    assert await store.is_secret_allowed(run_id) is True
+
+
+async def test_liberar_sem_motor_com_caminhos_degrada_409() -> None:
+    # paths barrados + allowlist indisponível (sem motor) → 409 claro, sem crashar.
+    store = InMemoryStore()
+    run_id = await _seed_blocked(store, "src/lib/firebase.ts")
+    async with _client(store) as c:  # build_console sem live_secret_allowlist
+        r = await c.post(f"/executions/{run_id}/allow-secret", headers=_AUTH)
+        assert r.status_code == 409 and "allowlist" in r.json()["error"]
+
+
 # --- VS Code web (code-server, #455): GET /vscode + POST start/stop (degrade sem docker) ----------
 from roboto.app import vscode_control  # noqa: E402
 

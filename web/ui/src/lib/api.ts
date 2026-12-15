@@ -233,7 +233,8 @@ export const cancelExecution = (id: number) =>
   api<{ id: number; state: string }>(`/executions/${id}/cancel`, { method: 'POST' })
 export const retryExecution = (id: number) =>
   api<{ id: number; state: string }>(`/executions/${id}/retry`, { method: 'POST' })
-// H/B: override humano do secret-scan — marca falso-positivo, libera o push e reenfileira o run.
+// H/B (#455): libera o FALSO-POSITIVO do secret-scan — adiciona os caminhos barrados à allowlist
+// (por CAMINHO, nunca o valor cru), emite o evento 🔓 na timeline e reenfileira o run.
 export const allowSecret = (id: number) =>
   api<{ id: number; state: string }>(`/executions/${id}/allow-secret`, { method: 'POST' })
 // H (recuperação): reverte o PR da execução e reabre a issue (abre um PR de revert; merge humano).

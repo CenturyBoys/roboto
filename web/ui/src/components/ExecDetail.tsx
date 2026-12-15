@@ -1,6 +1,5 @@
 import { useCallback, useEffect, useState } from 'react'
 import {
-  allowSecret,
   cancelExecution,
   getExecution,
   getIssue,
@@ -14,6 +13,7 @@ import type { ExecutionDetail, FeedEvent, IssueDetail, PrDiff, Risk, Terminal, T
 import { Button } from './ui/button'
 import { CardLabel } from './ui/card'
 import { DorGate } from './DorGate'
+import { SecretGate } from './SecretGate'
 import { MarkdownView } from './MarkdownView'
 import { Timeline } from './Timeline'
 import { ExecChapters } from './ExecChapters'
@@ -51,7 +51,8 @@ export function ExecDetail({
   const [error, setError] = useState<string | null>(null)
   const [drawerOpen, setDrawerOpen] = useState(false)
   const [confirm, setConfirm] = useState<Confirm | null>(null)
-  // mensagem curta de ação (revert / liberar secret). O aplicar/implementar agora vivem no DorGate.
+  // mensagem curta de ação (revert). A liberação do secret-scan virou balão na timeline (SecretGate,
+  // #455); aplicar/implementar vivem no DorGate.
   const [applyMsg, setApplyMsg] = useState<string | null>(null)
   const [descOpen, setDescOpen] = useState(false) // "ver mais" da descrição da issue no card de topo
 
@@ -139,23 +140,13 @@ export function ExecDetail({
       setApplyMsg('não deu p/ reverter — esta execução tem um PR aberto?')
     }
   }
-  async function doAllowSecret() {
-    setApplyMsg(null)
-    try {
-      await allowSecret(id)
-      setApplyMsg('push liberado (falso-positivo) — run reenfileirado; acompanhe o progresso.')
-      await load()
-    } catch {
-      setApplyMsg('não deu p/ liberar — tente de novo.')
-    }
-  }
-
   if (error) return <p className="text-muted">{error}</p>
   if (!data) return <p className="text-muted">carregando…</p>
   const e = data.execution
   const isIssue = !!e.issue_id && /^\d+$/.test(e.issue_id)
 
-  // bloco injetado no topo da thread (fatia 4/5): capítulos + alerta de secret + ações da issue
+  // bloco injetado no topo da thread (fatia 4/5): card da issue + capítulos. A liberação do
+  // secret-scan NÃO vive aqui — virou balão no FIM da conversa (footer da timeline, #455).
   const threadHeader = (
     <div className="flex flex-col gap-2">
       {/* 1º CARD da thread (#388): título + descrição da issue — contexto sem rolar até o começo */}
@@ -202,29 +193,6 @@ export function ExecDetail({
           jumpToPhase={issueFeed !== null}
         />
       )}
-      {data.secret_blocked && (
-        <div
-          data-testid="exec-secret-alert"
-          className="flex flex-wrap items-center gap-2 rounded-lg border border-warning/40 bg-warning/10 px-3 py-2 text-xs text-warning"
-        >
-          🔒 secret-scan barrou o push.
-          <button
-            data-testid="exec-allow-secret"
-            onClick={() =>
-              setConfirm({
-                title: 'Liberar o push mesmo com o secret-scan positivo?',
-                description:
-                  'Use só se for FALSO-POSITIVO (ex.: token de exemplo). O literal será versionado e fica auditado no feed.',
-                confirmLabel: 'Liberar push',
-                onConfirm: () => void doAllowSecret(),
-              })
-            }
-            className="rounded border border-warning/50 px-2 py-0.5 font-medium hover:bg-warning/10"
-          >
-            Liberar (falso-positivo)
-          </button>
-        </div>
-      )}
       {applyMsg && <p className="text-xs text-accent">{applyMsg}</p>}
     </div>
   )
@@ -245,6 +213,20 @@ export function ExecDetail({
         }}
       />
     ) : null
+
+  // Balão de LIBERAÇÃO do secret-scan (#455): vai como o ÚLTIMO BALÃO da conversa (footer da
+  // timeline), parte do processo — não um painel no header. Liberar recarrega o feed: o evento 🔓 +
+  // o run reenfileirado aparecem na hora.
+  const secretFooter = data.secret_blocked ? (
+    <SecretGate
+      id={id}
+      paths={data.secret_paths ?? []}
+      onLiberated={() => {
+        void load() // estado/live do run (voltou p/ a fila)
+        void loadIssueFeed() // feed da issue → o evento 🔓 entra na conversa
+      }}
+    />
+  ) : null
 
   return (
     <div className="flex min-h-0 flex-1 flex-col gap-2">
@@ -325,7 +307,14 @@ export function ExecDetail({
           }}
           fill
           header={threadHeader}
-          footer={dorFooter}
+          footer={
+            secretFooter || dorFooter ? (
+              <>
+                {secretFooter}
+                {dorFooter}
+              </>
+            ) : null
+          }
           issueEvents={issueFeed?.events}
           phases={issueFeed?.phases}
         />

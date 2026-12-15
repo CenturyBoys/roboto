@@ -91,14 +91,36 @@ def _looks_like_placeholder(value: str) -> bool:
 
 @dataclass(frozen=True)
 class SecretFinding:
-    """Uma credencial encontrada no diff. `redacted` nunca expõe o segredo inteiro."""
+    """Uma credencial encontrada no diff. `redacted` nunca expõe o segredo inteiro; `path` é o
+    arquivo onde apareceu (um caminho NÃO é segredo — pode ser surfado/liberado por caminho)."""
 
     pattern: str
     redacted: str
+    path: str = ""
 
 
 class SecretLeakError(Exception):
     """Levantada quando o diff contém segredo — aborta o push (o ciclo marca FAILED e avisa)."""
+
+
+# marcador (no fim da msg de bloqueio) que carrega os caminhos barrados: o run-detail o parseia p/
+# devolver ``secret_paths`` à UI sem coluna/migração nova. Um caminho NÃO é segredo (nada vaza).
+SECRET_PATHS_MARKER = "[secret_paths]="
+
+
+def paths_from_block_text(text: str) -> list[str]:
+    """Extrai os caminhos barrados de uma msg de bloqueio do secret-scan (via o marcador).
+    Robusto: sem marcador → lista vazia. Dedup preservando a ordem."""
+    idx = text.rfind(SECRET_PATHS_MARKER)
+    if idx < 0:
+        return []
+    raw = text[idx + len(SECRET_PATHS_MARKER):].strip()
+    out: list[str] = []
+    for part in raw.split(","):
+        p = part.strip()
+        if p and p not in out:
+            out.append(p)
+    return out
 
 
 def _redact(match: str) -> str:
@@ -148,7 +170,7 @@ def scan_diff(diff: str, allowlist: Allowlist | None = None) -> list[SecretFindi
             key = (name, redacted)
             if key not in seen:
                 seen.add(key)
-                findings.append(SecretFinding(pattern=name, redacted=redacted))
+                findings.append(SecretFinding(pattern=name, redacted=redacted, path=path))
         # camada KEYED + entropia: chave com cara de segredo atribuída a valor de alta entropia.
         # Pula em arquivo de teste/fixture (valor fake por design) — evita o FP que matou o run #56.
         if in_test:
@@ -165,5 +187,5 @@ def scan_diff(diff: str, allowlist: Allowlist | None = None) -> list[SecretFindi
             key = ("segredo atribuído (heurística)", redacted)
             if key not in seen:
                 seen.add(key)
-                findings.append(SecretFinding(pattern=key[0], redacted=redacted))
+                findings.append(SecretFinding(pattern=key[0], redacted=redacted, path=path))
     return findings

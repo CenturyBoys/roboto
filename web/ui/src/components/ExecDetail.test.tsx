@@ -23,12 +23,15 @@ const DETAIL = {
   risk: { level: 'baixo', reasons: [] },
   live: false,
   secret_blocked: true,
+  secret_paths: ['src/lib/firebase.ts'],
 }
 
 let posted: string[] = []
+let fetchedEvents = false // vira true quando o feed da issue (/events) é (re)buscado
 
 beforeEach(() => {
   posted = []
+  fetchedEvents = false
   localStorage.setItem('rtok', 't')
   vi.stubGlobal('confirm', () => true)
   vi.stubGlobal(
@@ -36,6 +39,9 @@ beforeEach(() => {
     vi.fn(async (url: string, init?: RequestInit) => {
       if (init?.method === 'POST') posted.push(url)
       const u = String(url)
+      if (u.endsWith('/events') && posted.some((p) => p.endsWith('/allow-secret'))) {
+        fetchedEvents = true // feed recarregado DEPOIS da liberação
+      }
       const body = u.endsWith('/allow-secret')
         ? { id: 21, state: 'queued' }
         : u.endsWith('/events')
@@ -53,14 +59,25 @@ beforeEach(() => {
 
 afterEach(() => vi.unstubAllGlobals())
 
-test('secret_blocked: libera o push via confirmação (chat-first)', async () => {
+test('secret_blocked: o balão de liberação vive na timeline (não no header) e mostra os caminhos', async () => {
   render(<ExecDetail id={21} onBack={() => {}} onOpenRun={() => {}} />)
-  fireEvent.click(await screen.findByTestId('exec-allow-secret')) // abre o diálogo de confirmação
-  fireEvent.click(await screen.findByText('Liberar push')) // confirma a ação destrutiva
-  await waitFor(() => expect(posted.some((u) => u.endsWith('/executions/21/allow-secret'))).toBe(true))
+  // o balão renderiza DENTRO do footer da timeline (parte da conversa), não como painel no header
+  const alert = await screen.findByTestId('exec-secret-alert')
+  expect(alert).toHaveTextContent('secret-scan barrou o push')
+  // #455: o(s) arquivo(s) barrado(s) aparecem no balão (um caminho não é segredo)
+  expect(screen.getByTestId('exec-secret-paths')).toHaveTextContent('src/lib/firebase.ts')
 })
 
-test('não mostra o override quando não é secret_blocked', async () => {
+test('secret_blocked: liberar posta /allow-secret e recarrega o feed', async () => {
+  render(<ExecDetail id={21} onBack={() => {}} onOpenRun={() => {}} />)
+  fireEvent.click(await screen.findByTestId('exec-allow-secret')) // abre o diálogo de confirmação
+  fireEvent.click(await screen.findByText('Liberar push')) // confirma a ação auditada
+  await waitFor(() => expect(posted.some((u) => u.endsWith('/executions/21/allow-secret'))).toBe(true))
+  // recarrega o feed após liberar (o evento 🔓 + o run reenfileirado entram na conversa)
+  await waitFor(() => expect(fetchedEvents).toBe(true))
+})
+
+test('não mostra o balão quando não é secret_blocked', async () => {
   DETAIL.secret_blocked = false
   render(<ExecDetail id={21} onBack={() => {}} onOpenRun={() => {}} />)
   await screen.findByLabelText('voltar') // montou

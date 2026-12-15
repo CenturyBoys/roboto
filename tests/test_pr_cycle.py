@@ -791,6 +791,31 @@ async def test_process_pr_run_tick_fails_and_warns_on_secret_leak() -> None:
     assert any("secret-scan" in e.text for e in events)  # avisou no feed
 
 
+async def test_block_event_records_flagged_paths() -> None:
+    # #455: o evento de bloqueio carrega o(s) CAMINHO(s) barrado(s) — surfados ao humano e
+    # recuperáveis via paths_from_block_text (p/ a liberação por-caminho), sem vazar o segredo.
+    from roboto.app.secret_scan import paths_from_block_text
+    from roboto.orchestrator.model import RunState
+
+    store = InMemoryStore()
+    run = await _run(store)  # type: ignore[assignment]
+    engine = StubEngine([EngineEvent(EngineEventKind.FINISHED)])
+    leaky = _FakeGit()
+    leaky.diff_text = '+++ b/src/lib/firebase.ts\n+const t = "ghp_' + "a" * 36 + '"\n'
+    github = _FakeGithub()
+    await process_pr_run_tick(
+        engine, _SeqGateway([""]), github, store,  # type: ignore[arg-type]
+        tenant="acme", workdir_root="/work", reviewer="review",
+        git_factory=lambda ws: leaky, now=lambda: _T0,
+    )
+    assert store._runs[run.id].state is RunState.FAILED  # type: ignore[attr-defined]
+    events = await store.session_events(run.id, 0, 50)
+    block = next(e for e in events if "secret-scan" in e.text and "bloqueou" in e.text)
+    assert "src/lib/firebase.ts" in block.text  # caminho visível na msg
+    assert paths_from_block_text(block.text) == ["src/lib/firebase.ts"]  # e recuperável
+    assert "ghp_" + "a" * 36 not in block.text  # o segredo NUNCA entra no texto
+
+
 async def test_process_pr_run_tick_usa_base_por_repo() -> None:
     # #331: com repo_bases, o run resolve a base pelo seu repo (acme/app → develop), não a global.
     store = InMemoryStore()

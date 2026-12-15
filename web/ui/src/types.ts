@@ -65,7 +65,8 @@ export interface ExecutionDetail {
   tool_usage: ToolUsage
   risk: Risk
   live: boolean
-  secret_blocked?: boolean // run falhou barrado pelo secret-scan → oferece override humano
+  secret_blocked?: boolean // run falhou barrado pelo secret-scan → oferece liberação humana
+  secret_paths?: string[] // arquivos barrados (um caminho não é segredo) p/ o balão da timeline (#455)
 }
 
 export interface Budget {

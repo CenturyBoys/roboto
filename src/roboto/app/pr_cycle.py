@@ -74,7 +74,13 @@ from roboto.app.repo_profile import (
     sample_test_excerpt,
 )
 from roboto.app.reuse_metric import reuse_stat
-from roboto.app.secret_scan import Allowlist, SecretLeakError, scan_diff
+from roboto.app.secret_scan import (
+    SECRET_PATHS_MARKER,
+    Allowlist,
+    SecretFinding,
+    SecretLeakError,
+    scan_diff,
+)
 from roboto.app.self_heal import heal_missing_deps, named_deps
 from roboto.app.service_provision import provision, teardown, wait_ready
 from roboto.app.session_guard import may_resume, session_config_hash
@@ -165,13 +171,31 @@ async def _guard_secrets(
     if not leaks:
         return None
     resumo = "; ".join(f"{leak.pattern} [{leak.redacted}]" for leak in leaks)
+    # caminhos distintos dos findings (um PATH não é segredo — é seguro surfar/persistir). Permitem
+    # ao humano liberar o falso-positivo POR CAMINHO (#455) e à UI mostrar o(s) arquivo(s).
+    paths = _secret_paths(leaks)
     if store is not None and now is not None:
+        onde = f" em {', '.join(paths)}" if paths else ""
         await store.append_session_event(
             run.tenant, run.id, "message", now,
-            text=f"🔒 secret-scan bloqueou o push: possível segredo no diff — {resumo}.",
+            # o marcador SECRET_PATHS=... (fim da linha) é parseável pelo run-detail p/ devolver os
+            # caminhos à UI sem nova coluna/migração; o segredo em si NUNCA entra aqui.
+            text=(
+                f"🔒 secret-scan bloqueou o push: possível segredo no diff — {resumo}{onde}."
+                + (f" {SECRET_PATHS_MARKER}{','.join(paths)}" if paths else "")
+            ),
             author="system",
         )
     return resumo
+
+
+def _secret_paths(leaks: list[SecretFinding]) -> list[str]:
+    """Caminhos DISTINTOS (em ordem) dos findings — ignora os vazios. Seguro: path ≠ segredo."""
+    out: list[str] = []
+    for leak in leaks:
+        if leak.path and leak.path not in out:
+            out.append(leak.path)
+    return out
 
 
 # tentativas de AUTO-CORREÇÃO de segredo (H): o motor recebe o bloqueio e troca o literal por

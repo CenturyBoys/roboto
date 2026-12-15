@@ -57,6 +57,7 @@ from roboto.app.live_secret_allowlist import LiveSecretAllowlist
 from roboto.app.loops import ISSUE_BODY_END, ISSUE_BODY_START
 from roboto.app.model_catalog import HttpGetter, fetch_models
 from roboto.app.policy import Autonomy
+from roboto.app.secret_scan import paths_from_block_text
 from roboto.app.session_hub import SessionHub
 from roboto.app.task_class import TaskType, classificar_task, is_single_deliverable
 from roboto.app.tmux_copilot import session_name
@@ -991,9 +992,13 @@ def console_routes(
         live = hub is not None and hub.get(run.id) is not None  # co-piloto só em sessão interativa
         # secret_blocked (H): run falhou barrado pelo secret-scan → UI oferece o override humano
         ev = await store.session_events(run.id, 0, 500)
-        secret_blocked = run.state is RunState.FAILED and any(
-            "secret-scan" in e.text and "bloqueou" in e.text for e in ev
-        )
+        # caminhos barrados (#455): do ÚLTIMO bloqueio, p/ a UI mostrar e a liberação por-caminho.
+        secret_paths: list[str] = []
+        secret_blocked = False
+        for e in ev:
+            if "secret-scan" in e.text and "bloqueou" in e.text:
+                secret_blocked = run.state is RunState.FAILED
+                secret_paths = paths_from_block_text(e.text)
         return JSONResponse(
             {
                 "execution": _run_dict(run),
@@ -1004,6 +1009,7 @@ def console_routes(
                 "risk": {"level": risk.level, "reasons": risk.reasons},
                 "live": live,
                 "secret_blocked": secret_blocked,
+                "secret_paths": secret_paths if secret_blocked else [],
             }
         )
 
@@ -1113,15 +1119,44 @@ def console_routes(
         return JSONResponse({"id": run.id, "state": str(RunState.QUEUED)})
 
     async def allow_secret_action(request: Request) -> JSONResponse:
-        # Override humano do secret-scan (H/B): operador marca FALSO-POSITIVO e libera o push.
-        # Grava o override (durável) e reenfileira o run — o próximo tick não aborta no scan.
+        # Liberar FALSO-POSITIVO do secret-scan (H/B, #455): ação AUDITADA, humana e inline na
+        # timeline. Para cada arquivo barrado, adiciona uma entrada de allowlist POR CAMINHO
+        # (durável — runs futuros passam no scan naturalmente; allowlist por PATH, nunca o valor
+        # cru). Emite o evento 🔓 na própria conversa (item da timeline que o operador pediu),
+        # mantém o override one-time (seguro p/ o re-run) e reenfileira o run.
         if _unauthorized(request):
             return JSONResponse({"error": "unauthorized"}, status_code=401)
         run = await _owned_run(request)
         if run is None:
             return JSONResponse({"error": "not found"}, status_code=404)
         when = datetime.now(UTC)
-        await store.allow_secret(run.id, when)
+        # caminhos barrados: do ÚLTIMO bloqueio do secret-scan no feed do run.
+        paths: list[str] = []
+        for e in await store.session_events(run.id, 0, 500):
+            if "secret-scan" in e.text and "bloqueou" in e.text:
+                paths = paths_from_block_text(e.text)
+        # allowlist por CAMINHO (durável): sem motor não há allowlist — degrada claro (409).
+        if paths and live_secret_allowlist is None:
+            return JSONResponse(
+                {"error": "allowlist indisponível (sem motor) — não dá p/ liberar por caminho"},
+                status_code=409,
+            )
+        for p in paths:
+            await live_secret_allowlist.add({  # type: ignore[union-attr]  # None tratado acima
+                "path": p,
+                "note": f"liberado como público (falso-positivo) no run #{run.id}",
+            })
+        onde = ", ".join(paths) if paths else "o arquivo barrado"
+        # ESTE é o item da timeline (kind 'message'): a liberação vira parte da conversa/processo.
+        await store.append_session_event(
+            run.tenant, run.id, "message", when,
+            text=(
+                f"🔓 falso-positivo liberado: {onde} marcado(s) como público(s) na allowlist — "
+                "reprocessando o push."
+            ),
+            author="human",
+        )
+        await store.allow_secret(run.id, when)  # override one-time: garante o re-run imediato
         await store.set_state(run.id, RunState.QUEUED, when, attempt=run.attempt + 1)
         return JSONResponse({"id": run.id, "state": str(RunState.QUEUED)})
 
