@@ -256,6 +256,17 @@ export interface SetupStatus {
   present: string[]
 }
 
+// Allowlist do secret-scan (H, #455): entrada PÚBLICA (value OU path glob) marcada como segura pelo
+// humano. O backend NUNCA devolve o segredo inteiro — só `value_redacted` (+ `has_value` p/ a UI
+// saber que há um valor ainda que redigido). Um `path` glob libera NAQUELE arquivo; um valor, exato.
+export interface SecretAllowlistEntry {
+  id: string
+  value_redacted: string
+  has_value: boolean
+  path: string
+  note: string
+}
+
 export interface FeedEvent {
   id: number
   kind: 'message' | 'tool_call' | 'user'

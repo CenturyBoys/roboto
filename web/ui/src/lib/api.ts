@@ -16,6 +16,7 @@ import type {
   ProviderAccountPublic,
   Readiness,
   RefineStep,
+  SecretAllowlistEntry,
   SetupStatus,
   StageModel,
   Terminal,
@@ -380,6 +381,22 @@ export const setIssueStatusMap = (
     method: 'PUT',
     headers: { 'content-type': 'application/json' },
     body: JSON.stringify({ provider, ...body }),
+  })
+
+// Allowlist do secret-scan (H, #455): valores/arquivos PÚBLICOS por design (ex.: a Firebase Web API
+// key que vai no bundle do navegador) que o scan NÃO deve barrar. O operador marca o que é seguro;
+// o backend NUNCA devolve o segredo inteiro — só `value_redacted`. 409 quando não há motor.
+export const getSecretAllowlist = () =>
+  api<{ allowlist: SecretAllowlistEntry[] }>('/secret-allowlist')
+export const addSecretAllowlistEntry = (spec: { value?: string; path?: string; note: string }) =>
+  api<{ allowlist: SecretAllowlistEntry[] }>('/secret-allowlist', {
+    method: 'POST',
+    headers: { 'content-type': 'application/json' },
+    body: JSON.stringify(spec),
+  })
+export const removeSecretAllowlistEntry = (id: string) =>
+  api<{ allowlist: SecretAllowlistEntry[] }>(`/secret-allowlist/${encodeURIComponent(id)}`, {
+    method: 'DELETE',
   })
 
 export const getSetupStatus = () => api<SetupStatus>('/setup/status')

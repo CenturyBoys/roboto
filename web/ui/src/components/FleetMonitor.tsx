@@ -5,6 +5,7 @@ import { AutonomyControl } from './AutonomyControl'
 import { EngineControl } from './EngineControl'
 import { IssueProviderControl } from './IssueProviderControl'
 import { ForgeControl } from './ForgeControl'
+import { SecretAllowlistControl } from './SecretAllowlistControl'
 import { ReposControl } from './ReposControl'
 import { IssueStatusMapEditor } from './IssueStatusMapEditor'
 import { MinorsToggle } from './MinorsToggle'
@@ -48,6 +49,7 @@ export function FleetMonitor() {
         <EngineControl />
         <IssueProviderControl />
         <ForgeControl />
+        <SecretAllowlistControl />
         <ReposControl />
         <IssueStatusMapEditor />
         <MinorsToggle />
