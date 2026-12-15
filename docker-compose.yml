@@ -85,6 +85,28 @@ services:
       retries: 5
       start_period: 20s
 
+  # VS Code na WEB (code-server) — MESMA tecnologia do GitHub Codespaces. Monta o MESMO volume `/work`
+  # do `app`, então você edita no navegador EXATAMENTE os arquivos que o motor vê (clone dos repos,
+  # worktrees por-run, `.env` local p/ teste). Sem instalar VS Code no seu computador. Protegido por
+  # senha (VSCODE_PASSWORD). Porta dedicada 8089 no host. O usuário `coder` da imagem é uid 1000 — o
+  # MESMO do `roboto` dono do /work — então escreve sem conflito de permissão. Perfil "torre de
+  # controle web": é opcional (só sobe se você quiser), não é dependência do daemon.
+  vscode:
+    image: codercom/code-server:latest
+    command: ["--bind-addr", "0.0.0.0:8080", "--disable-telemetry", "--disable-update-check", "/work"]
+    environment:
+      PASSWORD: ${VSCODE_PASSWORD:-dev-vscode-change-me}   # dev; troque via VSCODE_PASSWORD no .env
+    # SÓ monta o /work (uid 1000 == coder). NÃO montamos volume de estado (~/.config, ~/.local): um
+    # volume nomeado nasce como root → o `coder` não escreve e o code-server entra em crash-loop
+    # (EACCES mkdir ~/.config/code-server). O estado do editor (extensões/settings) fica EFÊMERO; o que
+    # importa — os arquivos do workspace — está no /work e sobrevive. Persistir estado = follow-up
+    # (bind-mount de pasta do host pré-chowned p/ 1000, ou PUID). O workspace é o que conta.
+    volumes:
+      - work:/work                                         # o MESMO workspace do motor (app.volumes)
+    ports:
+      - "${VSCODE_PORT:-8089}:8080"                         # http://localhost:8089 (senha)
+    restart: unless-stopped
+
 volumes:
   pgdata:
   work:   # /work persistente (clone + worktrees) — sobrevive a restart/rebuild (ver app.volumes)
