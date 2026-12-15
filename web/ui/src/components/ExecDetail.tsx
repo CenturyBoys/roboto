@@ -82,11 +82,13 @@ export function ExecDetail({
     void load()
     const t = setInterval(() => {
       const st = data?.execution.state
-      if (st === 'done' || st === 'failed' || st === 'abandoned') return
+      // run terminal PARA de pollar — EXCETO se há sessão VIVA (chat/resume num run failed/done): aí
+      // continua, senão a aprovação (e eventos novos) só aparecem no inbox e NUNCA no timeline. #455
+      if (!data?.live && (st === 'done' || st === 'failed' || st === 'abandoned')) return
       void load()
     }, 4000)
     return () => clearInterval(t)
-  }, [load, data?.execution.state])
+  }, [load, data?.execution.state, data?.live])
 
   // cabeçalho da issue (título+descrição) p/ o 1º card da thread — degrada em silêncio se falhar.
   useEffect(() => {
