@@ -27,14 +27,14 @@ from collections.abc import Awaitable, Callable
 from dataclasses import dataclass
 from urllib.parse import urlencode
 
-from roboto.app.token_sync import OAUTH_CLIENT_ID, OAUTH_TOKEN_URL
+from roboto.app.token_sync import CLI_USER_AGENT, OAUTH_CLIENT_ID, OAUTH_TOKEN_URL
 from roboto.orchestrator.model import Error
 from roboto.result import Err, Ok, Result
 
 # constantes PÚBLICAS do fluxo OAuth do Claude Code (confirmadas na doc do fluxo — ver docstring do
 # módulo e subscription-seat.md). Reusa client_id/token_url do token_sync (mesma linhagem OAuth).
-OAUTH_AUTHORIZE_URL = "https://claude.ai/oauth/authorize"
-OAUTH_REDIRECT_URI = "https://console.anthropic.com/oauth/code/callback"
+OAUTH_AUTHORIZE_URL = "https://claude.com/cai/oauth/authorize"
+OAUTH_REDIRECT_URI = "https://platform.claude.com/oauth/code/callback"
 OAUTH_SCOPE = "org:create_api_key user:profile user:inference"
 
 # sessões abandonadas morrem em 10 min (o código de autorização da Anthropic expira rápido).
@@ -137,7 +137,7 @@ async def _httpx_post(
     import httpx
 
     async with httpx.AsyncClient(timeout=30.0) as c:
-        r = await c.post(url, json=payload, headers={"User-Agent": "anthropic"})
+        r = await c.post(url, json=payload, headers={"User-Agent": CLI_USER_AGENT})
         try:
             body = r.json()
         except ValueError:

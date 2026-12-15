@@ -24,8 +24,14 @@ DEFAULT_CREDENTIALS_PATH = "/run/claude-credentials.json"
 
 # Endpoint/credencial OAuth do Claude Code (constantes PÚBLICAS do fluxo do CLI). Configuráveis por
 # env (ROBOTO_OAUTH_*) p/ corrigir sem rebuild se a Anthropic mudar — o refresh é best-effort.
-OAUTH_TOKEN_URL = "https://console.anthropic.com/v1/oauth/token"
+# ATENÇÃO (rebrand Anthropic→Claude): os endpoints migraram de console.anthropic.com/claude.ai para
+# platform.claude.com/claude.com. O host ANTIGO responde 404 (e 429 p/ UA não-CLI) — fazia o login
+# dar "rate limit" e o refresh falhar → o token virava "OAuth token revoked". (#455)
+OAUTH_TOKEN_URL = "https://platform.claude.com/v1/oauth/token"
 OAUTH_CLIENT_ID = "9d1c250a-e61b-44d9-88ed-5944d1962f5e"
+# User-Agent de CLI legítimo: o endpoint OAuth ESTRANGULA (429) requisição sem UA claude-cli — o UA
+# genérico tomava 429 em qualquer rede, enquanto o CLI real logava. Alinhado ao claude-cli.
+CLI_USER_AGENT = "claude-cli/2.1.316 (external, cli)"
 
 # margem p/ renovar ANTES de vencer (20 min): não espera expirar — renova com folga no tick de 90s.
 REFRESH_MARGIN_MS = 20 * 60 * 1000

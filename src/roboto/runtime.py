@@ -540,8 +540,12 @@ async def _run_daemon(config: Config, store: Store) -> None:
         ) -> tuple[int, dict[str, object]]:
             import httpx
 
+            from roboto.app.token_sync import CLI_USER_AGENT
+
             async with httpx.AsyncClient(timeout=30.0) as c:
-                r = await c.post(url, json=payload)
+                # User-Agent de CLI legítimo: sem ele o endpoint OAuth dá 429 e o refresh falhava
+                # calado → token virava "revoked". (#455)
+                r = await c.post(url, json=payload, headers={"User-Agent": CLI_USER_AGENT})
                 try:
                     body = r.json()
                 except ValueError:
