@@ -3,6 +3,7 @@ import { getVscodeStatus, startVscode, stopVscode, type VscodeStatus } from '@/l
 import { Button } from './ui/button'
 import { Card, CardTitle } from './ui/card'
 import { useToast } from './ui/toast'
+import { VscodeEmbed } from './VscodeEmbed'
 
 // Logo OFICIAL do VS Code como SVG INLINE (azul #0098FF). Não usamos CDN aqui de propósito: o Simple
 // Icons removeu o ícone do VS Code (licença Microsoft) → a URL dava 404 e nem o fallback aparecia.
@@ -22,6 +23,7 @@ function VscodeIcon({ className }: { className?: string }) {
 export function VscodeControl() {
   const [state, setState] = useState<VscodeStatus | null>(null)
   const [busy, setBusy] = useState(false)
+  const [embed, setEmbed] = useState(false) // VS Code EMBUTIDO (#455): overlay de tela cheia no cockpit
   const toast = useToast()
 
   useEffect(() => {
@@ -65,6 +67,7 @@ export function VscodeControl() {
   const running = state?.running ?? false
 
   return (
+    <>
     <Card>
       <div className="mb-1 flex items-center gap-2.5">
         <VscodeIcon className="h-7 w-7 shrink-0" />
@@ -91,6 +94,18 @@ export function VscodeControl() {
         </Button>
         <Button
           type="button"
+          onClick={() => setEmbed(true)}
+          disabled={!running}
+          title={
+            running
+              ? 'Abrir o VS Code web EMBUTIDO, aqui na tela do cockpit'
+              : 'Ligue primeiro para abrir'
+          }
+        >
+          Abrir aqui
+        </Button>
+        <Button
+          type="button"
           variant="ghost"
           onClick={abrir}
           disabled={!running}
@@ -105,5 +120,8 @@ export function VscodeControl() {
 
       {state === null && <p className="mt-2 text-xs text-muted">carregando…</p>}
     </Card>
+    {/* overlay de tela cheia (#455): VS Code EMBUTIDO na MESMA janela do cockpit */}
+    {embed && <VscodeEmbed onClose={() => setEmbed(false)} />}
+    </>
   )
 }

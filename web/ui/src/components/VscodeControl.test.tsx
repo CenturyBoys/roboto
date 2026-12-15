@@ -1,6 +1,7 @@
 import { afterEach, beforeEach, expect, test, vi } from 'vitest'
 import { fireEvent, render, screen, waitFor } from '@testing-library/react'
 import { VscodeControl } from './VscodeControl'
+import { ToastProvider } from './ui/toast'
 
 const URL = 'http://localhost:8089'
 
@@ -68,4 +69,26 @@ test('Desligar chama POST /vscode/stop e vira "desligado"', async () => {
   fireEvent.click(await screen.findByRole('button', { name: 'Desligar' }))
   await waitFor(() => expect(stop).toHaveBeenCalledTimes(1))
   expect(await screen.findByText('desligado')).toBeInTheDocument()
+})
+
+test('desligado: "Abrir aqui" fica desabilitado', async () => {
+  stub(false)
+  render(<VscodeControl />)
+  expect(await screen.findByText('desligado')).toBeInTheDocument()
+  expect(screen.getByRole('button', { name: 'Abrir aqui' })).toBeDisabled()
+})
+
+test('ligado: "Abrir aqui" abre o VS Code EMBUTIDO (overlay de tela cheia)', async () => {
+  stub(true)
+  // o overlay usa toast → envolve com o provider
+  render(
+    <ToastProvider>
+      <VscodeControl />
+    </ToastProvider>,
+  )
+  fireEvent.click(await screen.findByRole('button', { name: 'Abrir aqui' }))
+  // o overlay full-screen monta na MESMA janela (não é nova aba) com o iframe do code-server
+  expect(await screen.findByTestId('vscode-overlay')).toBeInTheDocument()
+  const frame = (await screen.findByTitle('VS Code web')) as HTMLIFrameElement
+  expect(frame.getAttribute('src')).toBe(URL)
 })
