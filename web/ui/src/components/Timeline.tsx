@@ -426,18 +426,31 @@ export function Timeline({
         </div>
       )}
 
-      {/* placeholder "áudio em breve" (neutro, muted) — o botão já está pronto; o envio vem depois */}
+      {/* "em breve" (neutro, muted) — anexo/áudio têm a UI pronta; a lógica vem na #464 */}
       {audioNote && (
         <p role="status" className="mx-auto mt-2 w-full max-w-[72ch] text-[11px] text-muted">
-          🎤 envio de áudio chega em breve.
+          📎 anexos e 🎤 áudio chegam em breve.
         </p>
       )}
-      <div className="mx-auto mt-2 flex w-full max-w-[72ch] items-end gap-2 border-t border-border pt-2">
+      {/* Composer estilo WhatsApp: barra ÚNICA arredondada — 📎 + texto + 🎤 + ➤ DENTRO. O texto
+          cresce em várias linhas (auto-grow); os botões ficam no rodapé (items-end). Enter envia,
+          Shift+Enter quebra linha. Anexo/áudio são placeholders visuais (lógica na #464). */}
+      <div className="mx-auto mt-2 flex w-full max-w-[72ch] items-end gap-1 rounded-[22px] border border-border bg-background px-1.5 py-1 focus-within:border-accent focus-within:ring-2 focus-within:ring-accent/50">
+        <button
+          type="button"
+          aria-label="anexar arquivo (em breve)"
+          title="anexar arquivo (em breve)"
+          data-testid="timeline-attach"
+          onClick={() => setAudioNote(true)}
+          className="mb-0.5 shrink-0 rounded-full p-2 text-lg leading-none text-muted transition-colors hover:bg-surface hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent/60"
+        >
+          📎
+        </button>
         <textarea
           ref={composerRef}
           data-testid="timeline-steer"
           value={steer}
-          rows={3}
+          rows={1}
           onChange={(e) => {
             setSteer(e.target.value)
             autoGrow()
@@ -448,24 +461,30 @@ export function Timeline({
             e.preventDefault()
             void sendSteer()
           }}
-          placeholder={live ? 'orienta o agente (steer)…' : 'envie uma mensagem…'}
-          className="max-h-44 min-h-[72px] flex-1 resize-none rounded-lg border border-border bg-background px-2.5 py-2 text-sm outline-none focus-visible:border-accent focus-visible:ring-2 focus-visible:ring-accent/60"
+          placeholder={live ? 'orienta o agente (steer)…' : 'mensagem…'}
+          className="max-h-44 min-h-[24px] flex-1 resize-none border-0 bg-transparent px-1 py-2 text-sm outline-none placeholder:text-muted focus-visible:ring-0"
         />
-        <div className="flex shrink-0 flex-col gap-1">
-          <Button variant="default" disabled={sending} onClick={() => void sendSteer()}>
-            {sending ? '…' : 'Enviar'}
-          </Button>
-          {/* áudio: botão JÁ pronto; envio chega depois (placeholder) */}
-          <Button
-            variant="outline"
-            aria-label="enviar áudio (em breve)"
-            title="enviar áudio (em breve)"
-            data-testid="timeline-audio"
-            onClick={() => setAudioNote(true)}
-          >
-            🎤
-          </Button>
-        </div>
+        <button
+          type="button"
+          aria-label="enviar áudio (em breve)"
+          title="enviar áudio (em breve)"
+          data-testid="timeline-audio"
+          onClick={() => setAudioNote(true)}
+          className="mb-0.5 shrink-0 rounded-full p-2 text-lg leading-none text-muted transition-colors hover:bg-surface hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent/60"
+        >
+          🎤
+        </button>
+        <button
+          type="button"
+          data-testid="timeline-send"
+          disabled={sending || !steer.trim()}
+          onClick={() => void sendSteer()}
+          aria-label="enviar"
+          title="enviar (Enter)"
+          className="mb-0.5 shrink-0 rounded-full bg-accent p-2 text-base leading-none text-background transition-colors hover:bg-accent/90 disabled:opacity-40 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent/60"
+        >
+          {sending ? '…' : '➤'}
+        </button>
       </div>
       <div className="mx-auto mt-1 flex w-full max-w-[72ch] items-start gap-2 text-[11px] text-muted">
         <p className="flex-1">
