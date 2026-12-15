@@ -1,13 +1,19 @@
 import { useEffect, useState } from 'react'
 import { getVscodeStatus, startVscode, stopVscode, type VscodeStatus } from '@/lib/api'
-import { BrandLogo } from './ui/brand-logo'
 import { Button } from './ui/button'
 import { Card, CardTitle } from './ui/card'
 import { useToast } from './ui/toast'
 
-// logo oficial do VS Code (CDN simpleicons; offline/PWA cai no fallback da inicial). Deixa o card
-// VISUAL — identificável de relance entre os outros cards de configuração.
-const VSCODE_LOGO = 'https://cdn.simpleicons.org/visualstudiocode/0078D4'
+// Logo OFICIAL do VS Code como SVG INLINE (azul #0098FF). Não usamos CDN aqui de propósito: o Simple
+// Icons removeu o ícone do VS Code (licença Microsoft) → a URL dava 404 e nem o fallback aparecia.
+// Inline sempre renderiza, inclusive offline/PWA. Deixa o card identificável de relance.
+function VscodeIcon({ className }: { className?: string }) {
+  return (
+    <svg viewBox="0 0 24 24" className={className} fill="#0098FF" aria-hidden role="img">
+      <path d="M23.15 2.587 18.21.21a1.494 1.494 0 0 0-1.705.29l-9.46 8.63-4.12-3.128a.999.999 0 0 0-1.276.057L.327 7.261A1 1 0 0 0 .326 8.74L3.899 12 .326 15.26a1 1 0 0 0 .001 1.479L1.65 17.94a.999.999 0 0 0 1.276.057l4.12-3.128 9.46 8.63a1.492 1.492 0 0 0 1.704.29l4.942-2.377A1.5 1.5 0 0 0 24 20.06V3.939a1.5 1.5 0 0 0-.85-1.352zm-5.146 14.861L10.826 12l7.178-5.448v10.896z" />
+    </svg>
+  )
+}
 
 // VS Code web (code-server, #455): o operador Liga / Abre / Desliga o container do code-server
 // DIRETO do cockpit (sem terminal). Ele edita no navegador os MESMOS arquivos que o motor vê — o
@@ -61,7 +67,7 @@ export function VscodeControl() {
   return (
     <Card>
       <div className="mb-1 flex items-center gap-2.5">
-        <BrandLogo src={VSCODE_LOGO} label="VS Code" className="h-7 w-7" />
+        <VscodeIcon className="h-7 w-7 shrink-0" />
         <CardTitle>VS Code web (workspace do motor)</CardTitle>
       </div>
       <p className="mb-3 text-sm text-muted">
