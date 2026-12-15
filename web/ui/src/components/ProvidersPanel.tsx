@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from 'react'
 import {
+  ApiError,
   deleteAccount,
   getEngine,
   getModelCatalog,
@@ -483,8 +484,12 @@ export function ProvidersPanel() {
       toast('Assinatura conectada e salva ⚡', 'success')
     } catch (e) {
       toast(e instanceof Error ? e.message : 'Código inválido — tente de novo.', 'error')
-      setLogin(null)
-      setCode('')
+      // 429 (rate-limit da Anthropic) é transitório e NÃO consumiu o código: MANTÉM a sessão/código
+      // p/ reenviar após o cooldown, sem gerar link de novo. Só descarta em erro definitivo.
+      if (!(e instanceof ApiError && e.status === 429)) {
+        setLogin(null)
+        setCode('')
+      }
     } finally {
       setBusy(false)
     }

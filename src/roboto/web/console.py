@@ -2151,7 +2151,12 @@ def console_routes(
         data = {str(k): str(v) for k, v in payload.items()} if isinstance(payload, dict) else {}
         tok = await claude_login.submit(data.get("login_id", ""), data.get("code", ""))
         if isinstance(tok, Err):
-            return JSONResponse({"error": tok.error.message}, status_code=400)
+            # 429 (rate-limit da Anthropic) é transitório e não consumiu o código: status próprio
+            # p/ a UI mostrar "aguarde o cooldown", não "código inválido" (#455 — nada silencioso).
+            code = 429 if tok.error.kind == "rate_limit" else 400
+            return JSONResponse(
+                {"error": tok.error.message, "kind": tok.error.kind}, status_code=code
+            )
         # grava o token colhido como conta de assinatura (anthropic_subscription)
         saved = await live_accounts.save({
             "id": data.get("id", "max"),

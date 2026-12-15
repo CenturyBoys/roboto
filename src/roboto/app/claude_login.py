@@ -235,7 +235,18 @@ class ClaudeLogin:
         except Exception as exc:  # noqa: BLE001 — qualquer erro de rede vira valor (Err), não raise
             self._sessions.pop(login_id, None)
             return Err(Error("engine", f"falha ao trocar o código pelo token: {exc}"))
-        self._sessions.pop(login_id, None)  # sessão é de uso único (sucesso ou falha)
+        if status == 429:
+            # Rate-limit da Anthropic (429) na troca code/token. Não é erro do código: o código não
+            # foi consumido (recusado antes de processar) — mantemos a sessão viva p/ reenviar sem
+            # gerar outro link. Cada tentativa renova a janela: por isso o cooldown importa.
+            return Err(Error(
+                "rate_limit",
+                "A Anthropic limitou as tentativas de login (HTTP 429 — rate limit); "
+                "não é erro do seu código. Aguarde ~30–60 min SEM tentar (cada tentativa "
+                "renova a espera); depois gere o link de novo, faça o login e cole o código. "
+                "Se precisar agora, cole um token existente (sk-ant-oat…) no card da conta.",
+            ))
+        self._sessions.pop(login_id, None)  # sessão é de uso único (sucesso ou falha definitiva)
         token = parse_token_response(data)
         if status != 200 or token is None:
             hint = _error_hint(data)

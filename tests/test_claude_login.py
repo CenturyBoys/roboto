@@ -167,6 +167,24 @@ async def test_fluxo_submit_erro_do_provedor_sem_vazar_token() -> None:
 
 
 @pytest.mark.asyncio
+async def test_fluxo_submit_429_rate_limit_mensagem_clara_e_mantem_sessao() -> None:
+    # 429 da Anthropic: não é erro do código e não consome a sessão. Mensagem clara de rate-limit;
+    # sessão segue viva p/ reenviar após o cooldown (sem gerar link de novo). #455
+    post = _fake_post(429, {"type": "rate_limit_error", "message": "Rate limited."})
+    login = ClaudeLogin(gen_verifier=lambda: "v" * 64, gen_state=lambda: "STATE", post=post)
+    start = await login.start()
+    assert isinstance(start, Ok)
+    lid = start.value["login_id"]
+    tok = await login.submit(lid, "thecode#STATE")
+    assert isinstance(tok, Err)
+    assert tok.error.kind == "rate_limit"
+    assert "429" in tok.error.message and "aguarde" in tok.error.message.lower()
+    # sessão PRESERVADA: uma segunda tentativa ainda acha a sessão (não cai em "inexistente")
+    again = await login.submit(lid, "thecode#STATE")
+    assert isinstance(again, Err) and again.error.kind == "rate_limit"
+
+
+@pytest.mark.asyncio
 async def test_fluxo_submit_login_desconhecido() -> None:
     login = ClaudeLogin(post=_fake_post(200, {"access_token": "sk-ant-oat01-XYZ"}))
     tok = await login.submit("login-inexistente", "code")
