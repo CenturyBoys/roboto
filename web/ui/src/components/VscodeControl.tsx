@@ -1,8 +1,13 @@
 import { useEffect, useState } from 'react'
 import { getVscodeStatus, startVscode, stopVscode, type VscodeStatus } from '@/lib/api'
+import { BrandLogo } from './ui/brand-logo'
 import { Button } from './ui/button'
 import { Card, CardTitle } from './ui/card'
 import { useToast } from './ui/toast'
+
+// logo oficial do VS Code (CDN simpleicons; offline/PWA cai no fallback da inicial). Deixa o card
+// VISUAL — identificável de relance entre os outros cards de configuração.
+const VSCODE_LOGO = 'https://cdn.simpleicons.org/visualstudiocode/0078D4'
 
 // VS Code web (code-server, #455): o operador Liga / Abre / Desliga o container do code-server
 // DIRETO do cockpit (sem terminal). Ele edita no navegador os MESMOS arquivos que o motor vê — o
@@ -55,7 +60,10 @@ export function VscodeControl() {
 
   return (
     <Card>
-      <CardTitle>VS Code web (workspace do motor)</CardTitle>
+      <div className="mb-1 flex items-center gap-2.5">
+        <BrandLogo src={VSCODE_LOGO} label="VS Code" className="h-7 w-7" />
+        <CardTitle>VS Code web (workspace do motor)</CardTitle>
+      </div>
       <p className="mb-3 text-sm text-muted">
         Edita no navegador os <b>MESMOS arquivos</b> que o motor vê — o volume <code>/work</code>{' '}
         (mesma ideia do <b>GitHub Codespaces</b>). Ligue, abra e desligue por aqui, sem terminal.
