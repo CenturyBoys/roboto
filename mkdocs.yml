@@ -88,3 +88,6 @@ nav:
       - Assinatura (seat do fleet): subscription-seat.md
       - Telegram: telegram-guia.md
       - Ferramentas (code-intel): TOOLS.md
+  - Decisões (ADR):
+      - Índice: adr/README.md
+      - 0001 — Higiene de ambiente: adr/0001-higiene-de-ambiente.md
