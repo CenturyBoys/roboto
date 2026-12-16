@@ -337,7 +337,8 @@ function ConvItem({ c, active, onOpen }: { c: Conversation; active: boolean; onO
         <span className="min-w-0 flex-1">
           <span className="block truncate text-[13px] leading-tight">{c.title || `issue #${c.issueId}`}</span>
           <span className="block truncate text-[11px] leading-tight text-muted">
-            #{c.issueId} ·{' '}
+            {/* review: o nº é de um PR, não de uma issue — rotula "PR #" (#455) */}
+            {c.phaseAgent === 'review' ? 'PR ' : ''}#{c.issueId} ·{' '}
             {c.isEpic
               ? 'épico'
               : c.latestRunId === 0

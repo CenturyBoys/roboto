@@ -169,7 +169,7 @@ export function ExecList({ auto, onSelect }: { auto: boolean; onSelect: (id: num
                   <span className="text-xs text-muted">{timeAgo(r.updated_at)}</span>
                 </div>
                 <div className="mt-1.5 text-sm">
-                  <span className="font-medium">#{r.issue_id}</span>{' '}
+                  <span className="font-medium">{r.agent === 'review' ? 'PR ' : ''}#{r.issue_id}</span>{' '}
                   <span className="text-muted">
                     · {r.agent} · exec {r.id}
                   </span>

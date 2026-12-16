@@ -248,7 +248,10 @@ export function ExecDetail({
           {isIssue && issue?.title && (
             <span className="min-w-0 truncate text-sm">{issue.title}</span>
           )}
-          <span className="shrink-0 truncate text-sm text-muted">· issue {e.issue_id} · {e.agent}</span>
+          {/* review de PR: o id é um PR, não uma issue — rotula "PR" p/ não se passar por issue (#455) */}
+          <span className="shrink-0 truncate text-sm text-muted">
+            · {e.agent === 'review' ? 'PR' : 'issue'} {e.issue_id} · {e.agent}
+          </span>
         </div>
         <StatePill state={e.state} live={data.live} />
         <RiskPill risk={data.risk} />
