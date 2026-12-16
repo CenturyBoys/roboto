@@ -23,6 +23,10 @@ export type Conversation = {
   epicNumber?: number // filha: número do épico-pai (p/ agrupar a lista sob o épico)
 }
 
+// runs cujo `issue_id` é na verdade um PR: `review` e `correct` operam SOBRE um PR aberto, não sobre
+// uma issue — a UI rotula "PR #N" (não "issue #N") p/ não se passar por issue. #455
+export const isPrRun = (agent: string): boolean => agent === 'review' || agent === 'correct'
+
 // limpa prefixos de rótulo do título cru da issue (ex.: "[needs-human] ...").
 function cleanTitle(t: string | undefined | null): string {
   return (t ?? '').replace(/^\[needs-human\]\s*/, '').trim()

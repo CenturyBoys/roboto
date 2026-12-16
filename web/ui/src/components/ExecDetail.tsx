@@ -9,6 +9,7 @@ import {
   retryExecution,
   revertExecution,
 } from '@/lib/api'
+import { isPrRun } from '@/lib/fleet'
 import type { ExecutionDetail, FeedEvent, IssueDetail, PrDiff, Risk, Terminal, ToolUsage } from '@/types'
 import { Button } from './ui/button'
 import { CardLabel } from './ui/card'
@@ -251,9 +252,9 @@ export function ExecDetail({
           {isIssue && issue?.title && (
             <span className="min-w-0 truncate text-sm">{issue.title}</span>
           )}
-          {/* review de PR: o id é um PR, não uma issue — rotula "PR" p/ não se passar por issue (#455) */}
+          {/* review/correct de PR: o id é um PR, não issue — rotula "PR" p/ não se passar por issue (#455) */}
           <span className="shrink-0 truncate text-sm text-muted">
-            · {e.agent === 'review' ? 'PR' : 'issue'} {e.issue_id} · {e.agent}
+            · {isPrRun(e.agent) ? 'PR' : 'issue'} {e.issue_id} · {e.agent}
           </span>
         </div>
         <StatePill state={e.state} live={data.live} />

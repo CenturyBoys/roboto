@@ -2,6 +2,7 @@ import { useMemo, useState } from 'react'
 import { cn } from '@/lib/utils'
 import { Icon } from '@/components/ui/icon'
 import { StatusAvatar } from '@/components/ui/status-avatar'
+import { isPrRun } from '@/lib/fleet'
 import type { Conversation } from '@/lib/fleet'
 
 // FROTA no RAIL (conversa-frota, #388): "Frota" vira um disclosure expansível no menu — lista de
@@ -337,8 +338,8 @@ function ConvItem({ c, active, onOpen }: { c: Conversation; active: boolean; onO
         <span className="min-w-0 flex-1">
           <span className="block truncate text-[13px] leading-tight">{c.title || `issue #${c.issueId}`}</span>
           <span className="block truncate text-[11px] leading-tight text-muted">
-            {/* review: o nº é de um PR, não de uma issue — rotula "PR #" (#455) */}
-            {c.phaseAgent === 'review' ? 'PR ' : ''}#{c.issueId} ·{' '}
+            {/* review/correct: o nº é de um PR, não de uma issue — rotula "PR #" (#455) */}
+            {isPrRun(c.phaseAgent) ? 'PR ' : ''}#{c.issueId} ·{' '}
             {c.isEpic
               ? 'épico'
               : c.latestRunId === 0
