@@ -1424,6 +1424,9 @@ def console_routes(
         # corpo atual (≠ já aplicado). Pega o run de refine mais RECENTE com proposta não-vazia.
         has_pending = False
         pending_id: int | None = None
+        # auto_applied (#455): o refino mais recente APLICOU o DoR sozinho (autonomia free)? → o
+        # DorGate mostra "aprovado AUTOMATICAMENTE pelo sistema" (não um ✓ genérico tipo manual).
+        auto_applied = False
         current = body.strip()
         for r in sorted(
             await store.list_runs(tenant, 200), key=lambda x: x.id, reverse=True
@@ -1436,6 +1439,7 @@ def console_routes(
             ):
                 events = await store.session_events(r.id, 0, 500)
                 msgs = [e.text for e in events if e.kind == "message" and e.text.strip()]
+                auto_applied = any("aplicado automaticamente" in m for m in msgs)
                 proposed = _extract_proposal(msgs).strip()
                 if proposed and proposed != current:
                     has_pending = True
@@ -1449,6 +1453,7 @@ def console_routes(
                 "has_pending_proposal": has_pending,
                 "pending_execution_id": pending_id,
                 "epic_hint": epic_hint,
+                "auto_applied": auto_applied,
             }
         )
 

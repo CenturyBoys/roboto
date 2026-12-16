@@ -87,6 +87,9 @@ export function DorGate({
   const [currentDor, setCurrentDor] = useState<Dor | null>(dor ?? null)
   // right-sizing (#455): a issue parece um ÉPICO? Só AVISA (sugere destrinchar) — nunca bloqueia.
   const [epicHint, setEpicHint] = useState(false)
+  // auto-apply do DoR (#455): o sistema aplicou o DoR sozinho (autonomia free) → mostra "aprovado
+  // automaticamente pelo sistema" (não um ✓ genérico que parece aprovação manual).
+  const [autoApplied, setAutoApplied] = useState(false)
   // autonomia corrente: da prop se veio; senão self-fetch (getHealth) seedando aqui. Default 'free'
   // só afeta o passo de APLICAR em modo livre (D30) — nunca o gate de implementar.
   const [currentAutonomy, setCurrentAutonomy] = useState<AutonomyLevel | null>(autonomy ?? null)
@@ -116,6 +119,7 @@ export function DorGate({
         if (!alive) return
         setCurrentDor({ ready: r.ready, missing: r.missing })
         setEpicHint(!!r.epic_hint)
+        setAutoApplied(!!r.auto_applied)
         if (r.has_pending_proposal && r.pending_execution_id != null) {
           getProposal(r.pending_execution_id)
             .then((p) => {
@@ -304,6 +308,18 @@ export function DorGate({
         <p className={`text-sm font-semibold ${meta.tone}`}>
           <span aria-hidden="true">{meta.icon}</span> {meta.label}
         </p>
+
+        {/* auto-apply (#455): o SISTEMA aprovou/aplicou o DoR sozinho (autonomia free) — deixa claro
+            que não foi aprovação manual sua. Só quando a issue está pronta (não vira ruído no reprovado). */}
+        {autoApplied && state === 'dor_aprovado' && (
+          <p
+            data-testid="dor-auto-applied"
+            className="mt-2 rounded-lg border border-success/40 bg-success/10 px-2.5 py-1.5 text-xs text-success"
+          >
+            🤖 DoR <b>aprovado e aplicado automaticamente pelo sistema</b> (autonomia free) — você não
+            precisou aprovar à mão.
+          </p>
+        )}
 
         {/* right-sizing (#455): parece ÉPICO → sugere destrinchar. Só AVISA, não bloqueia o fluxo. */}
         {epicHint && (
