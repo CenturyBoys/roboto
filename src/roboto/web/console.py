@@ -143,10 +143,16 @@ def _extract_proposal(msgs: list[str]) -> str:
                 return cleaned
     # descarta mensagens de ERRO (ex.: "selected model ... may not exist"): um refino que falhou não
     # pode virar "proposta" no textarea do aplicar — melhor devolver vazio do que o texto do erro.
-    usable = [m for m in msgs if not _looks_like_error(m)]
+    usable = [m for m in msgs if not _looks_like_error(m) and not _looks_like_status(m)]
     markers = ("Critérios de aceite", "## Contexto", "Definition of Done", "Escopo", "DoD")
     looks_like = [m for m in usable if any(k in m for k in markers)]
-    return looks_like[-1] if looks_like else (max(usable, key=len) if usable else "")
+    if looks_like:
+        return looks_like[-1]
+    # catch-all (refino via chat SEM marcadores) só se for SUBSTANCIAL: uma issue refinada é longa;
+    # status/placeholder ("motor iniciado…", "Proposta emitida sem marcadores") são curtos e NÃO
+    # podem virar "Aplicar na issue" — um refino que falhou não tem proposta. #455
+    longest = max(usable, key=len) if usable else ""
+    return longest if len(longest) >= 200 else ""
 
 
 def _looks_like_error(text: str) -> bool:
@@ -158,6 +164,21 @@ def _looks_like_error(text: str) -> bool:
             "selected model",
             "api error",
             "error from provider",
+        )
+    )
+
+
+def _looks_like_status(text: str) -> bool:
+    # STATUS/placeholder do harness (não é proposta de issue): não pode virar "Aplicar na issue".
+    # Um refino que só emitiu status (motor não produziu corpo) NÃO tem o que aplicar. #455
+    low = text.lower()
+    return any(
+        s in low
+        for s in (
+            "motor iniciado",
+            "aguardando atividade",
+            "proposta emitida",
+            "sem marcadores",
         )
     )
 

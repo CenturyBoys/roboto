@@ -592,6 +592,18 @@ def test_extract_proposal_fallback_without_markers() -> None:
     assert _extract_proposal([err]) == ""
 
 
+def test_extract_proposal_ignora_status_placeholder() -> None:
+    # #455: refino que falhou (ex.: 401) deixa só mensagens de STATUS/placeholder — NÃO pode virar
+    # "Aplicar na issue" (o catch-all max-by-len devolvia o placeholder mais longo como proposta).
+    from roboto.web.console import _extract_proposal
+
+    msgs = [
+        "motor iniciado (fase=refine); aguardando atividade…",
+        "Proposta emitida (sem marcadores para validar o DoR).",
+    ]
+    assert _extract_proposal(msgs) == ""
+
+
 def test_legacy_viewer_has_pwa_and_cockpit_hooks() -> None:
     # Fallback embutido (sem build Node): segue PWA + terminal embutido + auto-refresh (Fatia 1).
     from roboto.web.viewer import VIEWER_HTML
