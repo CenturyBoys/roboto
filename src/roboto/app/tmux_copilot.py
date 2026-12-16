@@ -21,7 +21,7 @@ from dataclasses import dataclass
 from datetime import datetime
 from pathlib import Path
 
-from roboto.app.copilot import CODE_INTEL_RULE
+from roboto.app.copilot import CODE_INTEL_RULE, PR_RULE
 from roboto.app.session_hub import SessionHub
 from roboto.orchestrator.model import Engine, Run
 from roboto.orchestrator.store import Store
@@ -36,7 +36,7 @@ _TMUX_GUIDANCE = (
     "REGRA DE OURO: um ok, gostei, parece otimo ou obrigado e CONVERSA, nao ordem de investigar — "
     "responda em texto e PARE; nunca lance varredura a partir de concordancia. So leia o repo "
     "quando o humano pedir algo que EXIJA (ex.: explique X, verifique Y), e mesmo assim poucos "
-    "passos (nao varra o repo). " + CODE_INTEL_RULE
+    "passos (nao varra o repo). " + CODE_INTEL_RULE + " " + PR_RULE
 )
 
 

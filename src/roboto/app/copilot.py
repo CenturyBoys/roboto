@@ -39,6 +39,16 @@ CODE_INTEL_RULE = (
     "só quando rg/code-intel não bastarem. Entenda a estrutura ANTES de propor/editar."
 )
 
+# Regra de PR (#455/#644): quando o motor ABRE um PR na mão (gh pr create), o corpo DEVE linkar a
+# issue com "Closes #N" — assim ela fecha sozinha no merge. Sem isso o fix entra mas a issue fica
+# aberta (gap real: a #625 ficou aberta porque o PR #644 foi aberto no chat SEM o Closes). Vale pros
+# dois drivers interativos (SDK + tmux); o PR aberto pelo harness já injeta o Closes (pr_cycle).
+PR_RULE = (
+    "Ao ABRIR um PR (gh pr create), inclua SEMPRE `Closes #<numero da issue em contexto>` no CORPO "
+    "do PR — e o que fecha a issue automaticamente quando o PR for mergeado. NUNCA abra um PR de "
+    "fix/feature sem esse link."
+)
+
 
 async def drive_session(
     store: Store,
@@ -70,7 +80,10 @@ async def drive_session(
         "investigar — responda em texto e PARE; nunca lance varredura a partir de concordância. "
         "Só leia o repositório quando o humano pedir algo que EXIJA (ex.: 'explique X', 'verifique "
         "Y') — e, mesmo assim, poucos passos (não varra o repo). Ao refinar: no máximo UMA "
-        "pergunta por vez OU um trecho curto, e pergunte antes de ação grande. " + CODE_INTEL_RULE
+        "pergunta por vez OU um trecho curto, e pergunte antes de ação grande. "
+        + CODE_INTEL_RULE
+        + " "
+        + PR_RULE
     )
     # Refino é SÓ-LEITURA: o motor lê pra fundamentar a issue, mas NÃO implementa. Bloqueamos as
     # ferramentas de escrita/execução DE VERDADE (não só no prompt) — senão um "aplica a issue" no
