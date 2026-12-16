@@ -988,12 +988,21 @@ def console_routes(
             limit, offset = 100, 0
         q = qp.get("q", "").strip() or None
         runs = await store.list_runs(tenant, limit, offset=offset, q=q)
+        # PR→issue-mãe (#455): runs `review`/`correct` têm issue_id = nº do PR. Resolve o PR p/ a
+        # issue de QUEM o abriu (run com execution_pr.number == nº) → o mapa agrupa sob a issue-mãe,
+        # não num "#PR" solto. Bulk (1 query), não N. Só vale se a issue-mãe está na mesma página.
+        prs = await store.execution_prs([r.id for r in runs])
+        pr_to_issue = {pr.number: r.issue_id for r in runs if (pr := prs.get(r.id)) is not None}
         # "ao vivo": a sessão interativa (co-piloto/resolução) é rastreada pelo hub, não pela
         # máquina de estado do run — que fica "queued". Expõe o sinal p/ a UI mostrar "ao vivo".
         items = []
         for r in runs:
             d = _run_dict(r)
             d["live"] = hub is not None and hub.get(r.id) is not None
+            if r.agent in ("review", "correct") and r.issue_id.isdigit():
+                parent = pr_to_issue.get(int(r.issue_id))
+                if parent is not None and parent != r.issue_id:
+                    d["parent_issue"] = parent
             items.append(d)
         return JSONResponse({"executions": items})
 

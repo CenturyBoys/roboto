@@ -570,6 +570,23 @@ class PostgresStore:
                 diff=row["diff"], updated_at=row["updated_at"],
             )
 
+    async def execution_prs(self, execution_ids: list[int]) -> dict[int, ExecutionPr]:
+        if not execution_ids:
+            return {}
+        async with self._pool.acquire() as conn:
+            rows = await conn.fetch(
+                "SELECT execution_id, number, url, diff, updated_at "
+                "FROM execution_pr WHERE execution_id = ANY($1)",
+                execution_ids,
+            )
+        return {
+            row["execution_id"]: ExecutionPr(
+                execution_id=row["execution_id"], number=row["number"], url=row["url"],
+                diff=row["diff"], updated_at=row["updated_at"],
+            )
+            for row in rows
+        }
+
     async def get_breakdown_draft(self, tenant: str, repo: str, issue_id: str) -> str | None:
         async with self._pool.acquire() as conn:
             row = await conn.fetchrow(

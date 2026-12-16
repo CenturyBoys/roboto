@@ -71,10 +71,13 @@ export function groupConversations(
     }
   }
 
-  // agrupa runs por issue_id
+  // agrupa runs pela issue EFETIVA: runs review/correct têm issue_id = nº do PR, mas o backend
+  // resolve `parent_issue` (a issue de quem abriu o PR) → caem na conversa da issue-mãe, não num
+  // "#PR" solto. Sem parent_issue (run normal, ou mãe fora da página) → agrupa pelo próprio id. #455
   const byIssue = new Map<string, Execution[]>()
   for (const r of runs) {
-    byIssue.set(r.issue_id, [...(byIssue.get(r.issue_id) ?? []), r])
+    const key = r.parent_issue ?? r.issue_id
+    byIssue.set(key, [...(byIssue.get(key) ?? []), r])
   }
 
   const convs: Conversation[] = []

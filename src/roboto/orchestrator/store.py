@@ -239,6 +239,11 @@ class Store(Protocol):
 
     async def get_execution_pr(self, execution_id: int) -> ExecutionPr | None: ...
 
+    async def execution_prs(self, execution_ids: list[int]) -> dict[int, ExecutionPr]:
+        """PRs de VÁRIOS runs numa tacada (map execution_id→PR). Bulk p/ não fazer N queries na
+        listagem de execuções (resolve PR→issue-mãe dos runs review/correct). #455"""
+        ...
+
     async def get_breakdown_draft(
         self, tenant: str, repo: str, issue_id: str
     ) -> str | None: ...
@@ -581,6 +586,9 @@ class InMemoryStore:
 
     async def get_execution_pr(self, execution_id: int) -> ExecutionPr | None:
         return self._execution_prs.get(execution_id)
+
+    async def execution_prs(self, execution_ids: list[int]) -> dict[int, ExecutionPr]:
+        return {i: pr for i in execution_ids if (pr := self._execution_prs.get(i)) is not None}
 
     async def get_breakdown_draft(self, tenant: str, repo: str, issue_id: str) -> str | None:
         return self._breakdown_drafts.get((tenant, repo, issue_id))

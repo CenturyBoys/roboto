@@ -1666,3 +1666,41 @@ async def test_models_put_aceita_conta_valida_e_modelo_de_gateway() -> None:
             "/models", json={"ROBOTO_ENGINE_MODEL": "qwen/qwen3-coder"}, headers=_AUTH
         )
         assert r.status_code == 200
+
+
+async def test_executions_list_resolve_parent_issue_do_pr() -> None:
+    # #455: review/correct têm issue_id = nº do PR → o /executions resolve a issue-MÃE (quem abriu o
+    # PR via execution_pr) p/ o mapa agrupar sob ela, não num "#PR" solto.
+    store = InMemoryStore()
+    impl, _ = await store.insert_run_if_absent(
+        GithubEvent(
+            tenant="acme", repo="acme/app", issue_id="625", agent="impl", idempotency_key="impl625"
+        ),
+        _T0,
+    )
+    await store.set_execution_pr(impl.id, 644, "https://gh/acme/app/pull/644", "diff", _T0)
+    review, _ = await store.insert_run_if_absent(
+        GithubEvent(
+            tenant="acme", repo="acme/app", issue_id="644", agent="review", idempotency_key="rev644"
+        ),
+        _T0,
+    )
+    async with _client(store) as c:
+        items = (await c.get("/executions", headers=_AUTH)).json()["executions"]
+    by_id = {it["id"]: it for it in items}
+    assert by_id[review.id]["parent_issue"] == "625"  # review do PR 644 → issue-mãe 625
+    assert by_id[impl.id].get("parent_issue") is None  # run normal não ganha parent
+
+
+async def test_execution_prs_bulk() -> None:
+    store = InMemoryStore()
+    def _ev(iid: str, key: str) -> GithubEvent:
+        return GithubEvent(
+            tenant="acme", repo="acme/app", issue_id=iid, agent="impl", idempotency_key=key
+        )
+
+    r1, _ = await store.insert_run_if_absent(_ev("1", "a"), _T0)
+    r2, _ = await store.insert_run_if_absent(_ev("2", "b"), _T0)
+    await store.set_execution_pr(r1.id, 10, "u", "d", _T0)
+    prs = await store.execution_prs([r1.id, r2.id, 999])
+    assert set(prs) == {r1.id} and prs[r1.id].number == 10
