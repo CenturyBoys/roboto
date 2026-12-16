@@ -47,6 +47,7 @@ from roboto.app.budget import assess as assess_budget
 from roboto.app.claude_login import ClaudeLogin
 from roboto.app.comment_poll import BOT_MARKER
 from roboto.app.deps import blocking_labels
+from roboto.app.env_metrics import collect as collect_env_metrics
 from roboto.app.epic_driver import drive_epic, plan_epic
 from roboto.app.issue_tree_cache import compute_tree_payload, tree_cache
 from roboto.app.jev_guard import assess as assess_risk
@@ -974,6 +975,16 @@ def console_routes(
                 },
             }
         )
+
+    async def env_metrics(request: Request) -> JSONResponse:
+        # Monitor de AMBIENTE (#467): disco/CPU/memória + uso do docker num golpe. Determinístico
+        # (sem LLM); read-only e barato. O dono precisa ver a máquina chegando no limite ANTES de
+        # estourar (o disco encheu a 92% e matou a CI). O `docker system df` roda num thread (o
+        # subproc bloqueia) p/ não travar o loop; TODO bloco degrada p/ null (a rota nunca 500).
+        if _unauthorized(request):
+            return JSONResponse({"error": "unauthorized"}, status_code=401)
+        snapshot = await asyncio.to_thread(collect_env_metrics)
+        return JSONResponse(snapshot.to_dict())
 
     async def list_executions(request: Request) -> JSONResponse:
         if _unauthorized(request):
@@ -2271,6 +2282,7 @@ def console_routes(
         Route("/interactions/{interaction_id:int}/answer", answer_interaction, methods=["POST"]),
         Route("/costs", costs),
         Route("/overview", overview),
+        Route("/env", env_metrics),
         Route("/models", models_list),
         Route("/models", models_update, methods=["PUT"]),
         Route("/autonomy", autonomy_set, methods=["PUT"]),
