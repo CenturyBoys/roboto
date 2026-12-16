@@ -170,6 +170,14 @@ class Config:
     # persona (âncora de papel) do IMPL por-repo (#331 p2). ';' separa (texto pode ter vírgula).
     # ROBOTO_REPO_PERSONAS="org/fe:você é dev frontend sênior;org/be:1".
     repo_personas: Mapping[str, str] = field(default_factory=dict)
+    # higiene de ambiente (#469/#470/#471, ADR #466): limiares DETERMINÍSTICOS da limpeza/guarda.
+    # disk_gc_pct: disco ≥ isto → roda GC; disk_abort_pct: disco ≥ isto (após GC) → guarda PRÉ-CI
+    # aborta (sem espaço p/ subir serviços); build_cache_cap_gb: teto do build cache do docker;
+    # worktree_max_age_days: worktree/clone efêmero sem uso há mais que isto → recolhe.
+    disk_gc_pct: float = 85.0  # ROBOTO_DISK_GC_PCT
+    disk_abort_pct: float = 92.0  # ROBOTO_DISK_ABORT_PCT
+    build_cache_cap_gb: float = 20.0  # ROBOTO_BUILD_CACHE_CAP_GB
+    worktree_max_age_days: int = 7  # ROBOTO_WORKTREE_MAX_AGE_DAYS
 
 
 _REQUIRED = (
@@ -256,6 +264,10 @@ SETTABLE_KEYS: tuple[str, ...] = (
     "JEV_MODEL",
     "REFINE_PERSONA",
     "IMPL_PERSONA",
+    "ROBOTO_DISK_GC_PCT",  # higiene (#469): disco ≥ % → roda GC do docker
+    "ROBOTO_DISK_ABORT_PCT",  # higiene (#469): disco ≥ % (após GC) → guarda PRÉ-CI aborta
+    "ROBOTO_BUILD_CACHE_CAP_GB",  # higiene (#470): teto do build cache do docker
+    "ROBOTO_WORKTREE_MAX_AGE_DAYS",  # higiene (#471): idade máx. de worktree/clone efêmero
 )
 
 
@@ -365,6 +377,20 @@ def load_config(env: Mapping[str, str]) -> Result[Config, Error]:
     if not maxtok_raw.isdigit():
         return Err(Error("config", f"ROBOTO_MAX_TOKENS inválido: {maxtok_raw!r}"))
 
+    # higiene de ambiente (#469/#470/#471): limiares numéricos — falha-rápido se inválidos.
+    gc_pct_raw = env.get("ROBOTO_DISK_GC_PCT", "85")
+    abort_pct_raw = env.get("ROBOTO_DISK_ABORT_PCT", "92")
+    cache_cap_raw = env.get("ROBOTO_BUILD_CACHE_CAP_GB", "20")
+    try:
+        disk_gc_pct = float(gc_pct_raw)
+        disk_abort_pct = float(abort_pct_raw)
+        build_cache_cap_gb = float(cache_cap_raw)
+    except ValueError:
+        return Err(Error("config", "limiares de higiene inválidos (GC_PCT/ABORT_PCT/CACHE_CAP)"))
+    wt_age_raw = env.get("ROBOTO_WORKTREE_MAX_AGE_DAYS", "7")
+    if not wt_age_raw.isdigit():
+        return Err(Error("config", f"ROBOTO_WORKTREE_MAX_AGE_DAYS inválido: {wt_age_raw!r}"))
+
     # de→para de status POR-PROVEDOR (RF3): JSON objeto nome-nativo→slug. Malformado = falha-rápido.
     jira_status_map = _parse_status_map(env.get("JIRA_STATUS_MAP", ""))
     if jira_status_map is None:
@@ -447,6 +473,10 @@ def load_config(env: Mapping[str, str]) -> Result[Config, Error]:
             repo_bases=_parse_repo_bases(env.get("ROBOTO_REPO_BASES", "")),
             repo_models=_parse_repo_map(env.get("ROBOTO_REPO_MODELS", ""), ";"),
             repo_personas=_parse_repo_map(env.get("ROBOTO_REPO_PERSONAS", ""), ";"),
+            disk_gc_pct=disk_gc_pct,
+            disk_abort_pct=disk_abort_pct,
+            build_cache_cap_gb=build_cache_cap_gb,
+            worktree_max_age_days=int(wt_age_raw),
             trigger_label=env.get("ROBOTO_TRIGGER_LABEL", "roboto"),
             bot_login=env.get("ROBOTO_BOT_LOGIN", ""),
             code_intel=env.get("ROBOTO_CODE_INTEL", "1") not in ("0", "false", "no"),

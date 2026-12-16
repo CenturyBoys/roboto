@@ -49,6 +49,7 @@ from roboto.app.correction import CycleResult, correction_cycle
 from roboto.app.deps import blocked_by, blocking_labels
 from roboto.app.engine_loop import guarded_events
 from roboto.app.git_ops import GitError
+from roboto.app.hygiene import guard_disk_precheck
 from roboto.app.i18n_assist import apply_i18n_stubs
 from roboto.app.jev_guard import assess as assess_risk
 from roboto.app.manager import (
@@ -82,6 +83,7 @@ from roboto.app.secret_scan import (
     scan_diff,
 )
 from roboto.app.self_heal import heal_missing_deps, named_deps
+from roboto.app.service_provision import _docker as _docker_cli
 from roboto.app.service_provision import provision, teardown, wait_ready
 from roboto.app.session_guard import may_resume, session_config_hash
 from roboto.app.session_hub import SessionHub
@@ -982,6 +984,26 @@ async def run_pr_cycle(
                     else []
                 )
                 _provisionado = False
+                # GUARDA DE DISCO PRÉ-CI (#469, determinística): o disco da frota já encheu (92%) e
+                # matou a CI com "No space left" MUDO ao subir o postgres. Antes de provisionar,
+                # confere o disco: ≥ GC_PCT roda o GC do docker (poda build cache/dangling/efêmeros/
+                # volumes órfãos, allowlist intocada); se após o GC ainda ≥ ABORT_PCT, NÃO sobe
+                # serviço e SURFA o motivo no feed (⚠️) — melhor que o erro silencioso. Degrada OK
+                # quando o disco não é legível (não bloqueia a CI por não saber). ROBOTO_DISK_*
+                if _svcs:
+                    _guarda = await asyncio.to_thread(
+                        guard_disk_precheck,
+                        _docker_cli,
+                        gc_pct=float(os.environ.get("ROBOTO_DISK_GC_PCT", "85")),
+                        abort_pct=float(os.environ.get("ROBOTO_DISK_ABORT_PCT", "92")),
+                        cache_cap_gb=float(os.environ.get("ROBOTO_BUILD_CACHE_CAP_GB", "20")),
+                    )
+                    if not _guarda.ok:
+                        if store is not None and now is not None:
+                            await store.append_session_event(
+                                run.tenant, run.id, "message", now, text=_guarda.reason,
+                            )
+                        _svcs = []  # sem espaço: não provisiona (teste roda sem efêmeros; CI juiz)
                 if _svcs:
                     _nomes = await asyncio.to_thread(
                         provision, _svcs, run_id=run.id, self_container=socket.gethostname(),
