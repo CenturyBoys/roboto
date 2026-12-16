@@ -143,6 +143,7 @@ export interface Readiness {
   blockers: ReadinessBlocker[]
   has_pending_proposal: boolean
   pending_execution_id?: number | null
+  epic_hint?: boolean // parece épico (várias entregas) — sugere destrinchar em vez de 1 issue (#455)
 }
 
 export interface RefineStep {

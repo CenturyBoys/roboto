@@ -65,6 +65,23 @@ def _marked_body(msgs: list[str]) -> str:
     return ""
 
 
+def _engine_auth_error(text: str) -> bool:
+    """A mensagem é um erro de AUTENTICAÇÃO do motor (assinatura OAuth)? Frases exatas do CLI — não
+    bare '401'/'oauth' (apareceriam em conteúdo legítimo). Um refino sem corpo + este erro = FALHA,
+    não 'proposta emitida'. #455"""
+    low = text.lower()
+    return any(
+        s in low
+        for s in (
+            "failed to authenticate",
+            "oauth access token",
+            "token has expired",
+            "oauth token revoked",
+            "re-authenticate to continue",
+        )
+    )
+
+
 def _refine_prompt(
     repo: str, issue_id: str, contexto: str, correction: str = "", persona: str = ""
 ) -> str:
@@ -232,6 +249,19 @@ async def process_refine_tick(
             "marcadores. Os itens verificáveis '- [ ]' precisam estar SOB '## Critérios de aceite' "
             "(vale dentro de subtítulos '### ...').\n\nCorpo anterior:\n" + body
         )
+
+    # refino FALHOU, não "concluído": o motor não produziu corpo E deixou um erro de autenticação
+    # (ex.: 401 OAuth expirado/revogado). Antes isso ia a DONE + "Proposta emitida" (status falso).
+    # Agora marca FAILED com o motivo — terminal igual (solta o lock), mas honesto. #455
+    if not body:
+        err = next((m for m in msgs if _engine_auth_error(m)), None)
+        if err:
+            await store.append_session_event(
+                run.tenant, run.id, "message", now(),
+                text=f"⚠️ refino falhou: o motor não autenticou — {err.strip()[:180]}",
+            )
+            await store.set_state(run.id, RunState.FAILED, now())
+            return
 
     # GATE DE VERIFICABILIDADE shift-left (Verifier's Law): classifica os Critérios de aceite.
     # Critério IRREDUTÍVEL (device físico real, QA manual, decisão de produto) → abre issue

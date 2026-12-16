@@ -150,3 +150,17 @@ async def test_poll_tick_persists_and_resumes_cursor() -> None:
     ch2 = _FakeChannel([])  # novo canal (restart) começa zerado
     await poll_tick(ch2, store, **kw)  # type: ignore[arg-type]
     assert ch2.polled_with == "42"  # retomou do store, não do zero
+
+
+def test_engine_auth_error_distingue_erro_de_auth_de_conteudo() -> None:
+    # #455: refino sem corpo + erro de auth do motor → FAILED (não "concluído"/"proposta emitida").
+    from roboto.app.loops import _engine_auth_error
+
+    assert _engine_auth_error(
+        "Failed to authenticate. API Error: 401 OAuth access token has expired. "
+        "Re-authenticate to continue."
+    )
+    assert _engine_auth_error("OAuth token revoked. Please log in again or contact your admin")
+    # conteúdo LEGÍTIMO que menciona oauth/401 NÃO é erro de auth (sem bare '401'/'oauth')
+    assert not _engine_auth_error("A issue trata do fluxo OAuth e do erro 401 na borda do login")
+    assert not _engine_auth_error("## Contexto\nblah\n## Critérios de aceite\n- [ ] x")

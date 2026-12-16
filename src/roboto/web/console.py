@@ -1377,6 +1377,10 @@ def console_routes(
             return JSONResponse({"error": got.error.message}, status_code=502)
         title, body = got.value.title, got.value.body
         v = check_issue_readiness(IssueDraft(title=title, body=body))
+        # right-sizing (#239/#455): esta issue PARECE épico (várias entregas)? Determinístico (sem
+        # LLM — barato p/ poll) → o DorGate surfa "parece épico, considere destrinchar" ANTES de
+        # refinar/implementar como UMA issue só. Só avisa, nunca bloqueia.
+        epic_hint = is_epic(title, body)
         # blockers: MESMO gate por label que barra o implementar (`status:blocked` etc., #1046).
         blockers: list[dict[str, str]] = []
         labs = await issues.get_issue_labels(IssueId.github(repo, number))
@@ -1411,6 +1415,7 @@ def console_routes(
                 "blockers": blockers,
                 "has_pending_proposal": has_pending,
                 "pending_execution_id": pending_id,
+                "epic_hint": epic_hint,
             }
         )
 

@@ -85,6 +85,8 @@ export function DorGate({
   const [loadError, setLoadError] = useState(false)
   // DoR corrente: começa na prop (getIssue) quando ela vem; senão `null` até o self-fetch chegar.
   const [currentDor, setCurrentDor] = useState<Dor | null>(dor ?? null)
+  // right-sizing (#455): a issue parece um ÉPICO? Só AVISA (sugere destrinchar) — nunca bloqueia.
+  const [epicHint, setEpicHint] = useState(false)
   // autonomia corrente: da prop se veio; senão self-fetch (getHealth) seedando aqui. Default 'free'
   // só afeta o passo de APLICAR em modo livre (D30) — nunca o gate de implementar.
   const [currentAutonomy, setCurrentAutonomy] = useState<AutonomyLevel | null>(autonomy ?? null)
@@ -113,6 +115,7 @@ export function DorGate({
       .then((r) => {
         if (!alive) return
         setCurrentDor({ ready: r.ready, missing: r.missing })
+        setEpicHint(!!r.epic_hint)
         if (r.has_pending_proposal && r.pending_execution_id != null) {
           getProposal(r.pending_execution_id)
             .then((p) => {
@@ -301,6 +304,14 @@ export function DorGate({
         <p className={`text-sm font-semibold ${meta.tone}`}>
           <span aria-hidden="true">{meta.icon}</span> {meta.label}
         </p>
+
+        {/* right-sizing (#455): parece ÉPICO → sugere destrinchar. Só AVISA, não bloqueia o fluxo. */}
+        {epicHint && (
+          <p className="mt-2 rounded-lg border border-warning/40 bg-warning/10 px-2.5 py-1.5 text-xs text-warning">
+            🧩 Esta issue parece um <b>épico</b> (várias entregas). Considere <b>destrinchar</b> em
+            issues-filhas em vez de refinar/implementar como uma só.
+          </p>
+        )}
 
         {/* checklist do que falta no DoR (não reescreve as strings do backend). */}
         {state === 'dor_reprovado' && currentDor && currentDor.missing.length > 0 && (
