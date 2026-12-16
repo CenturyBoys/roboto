@@ -93,3 +93,33 @@ async def test_triar_gateway_falha_degrada_conservador() -> None:
     t = await triar_ci("erro", [], "", _Gw("", fail=True))
     assert t.categoria == CAT_INFRA
     assert acao_ci(t) == ACAO_ESCALAR
+
+
+async def test_override_deterministico_pnpm_audit_vira_dep_seguranca() -> None:
+    # #475: o modelo classificou ERRADO (infra_flaky), mas o log tem `pnpm audit` e o PR NÃO tocou
+    # deps → override determinístico p/ dependencia_seguranca (conf alta) → a política ABRE a issue
+    # de fix (não escala-e-abandona, que foi o erro do #646).
+    from roboto.app.ci_triage import ACAO_ABRIR_ISSUE
+
+    gw = _Gw("CATEGORIA: infra_flaky\nNOSSO: nao\nCONFIANCA: media\nDEDUP: x")
+    t = await triar_ci(
+        "verify: scan falhou — pnpm audit --audit-level=high: 3 Vulnerable versions",
+        changed_files=["apps/web/src/coupon.ts"],
+        diff="+++ b/apps/web/src/coupon.ts\n+code",
+        gateway=gw,
+    )
+    assert t.categoria == CAT_SEGURANCA
+    assert t.nosso is False and t.confianca == "alta"
+    assert acao_ci(t) == ACAO_ABRIR_ISSUE
+
+
+async def test_override_nao_dispara_se_pr_tocou_deps() -> None:
+    # se o PR mexeu em package.json, a vuln pode ser DELE (nosso) → confia no modelo, sem override.
+    gw = _Gw("CATEGORIA: nosso_codigo\nNOSSO: sim\nCONFIANCA: alta")
+    t = await triar_ci(
+        "pnpm audit --audit-level=high: 1 vulnerability",
+        changed_files=["package.json"],
+        diff="+++ b/package.json\n+dep",
+        gateway=gw,
+    )
+    assert t.categoria == CAT_NOSSO  # sem override determinístico; o modelo manda
