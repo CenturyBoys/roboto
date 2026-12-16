@@ -25,14 +25,12 @@ class FakeDocker:
         self,
         *,
         exited_containers: str = "",
-        dangling_volumes: str = "",
         absent: bool = False,
         builder_reclaimed: str = "5GB",
         image_reclaimed: str = "2GB",
     ) -> None:
         self.calls: list[list[str]] = []
         self.exited = exited_containers
-        self.dangling = dangling_volumes
         self.absent = absent
         self.builder_reclaimed = builder_reclaimed
         self.image_reclaimed = image_reclaimed
@@ -47,10 +45,6 @@ class FakeDocker:
             return 0, f"Total reclaimed space: {self.image_reclaimed}"
         if args[:1] == ["ps"]:
             return 0, self.exited
-        if args[:2] == ["volume", "ls"]:
-            return 0, self.dangling
-        if args[:2] == ["volume", "rm"]:
-            return 0, ""
         if args[:1] == ["rm"]:
             return 0, ""
         return 0, ""
@@ -89,10 +83,7 @@ def test_is_protected_rejects_ephemeral_roboto_run() -> None:
 
 
 def test_gc_docker_issues_the_right_prunes_and_sums_freed() -> None:
-    docker = FakeDocker(
-        exited_containers="c1\nc2\n",
-        dangling_volumes="roboto-run1-postgres\nroboto-run2-redis\n",
-    )
+    docker = FakeDocker(exited_containers="c1\nc2\n")
     rep = gc_docker(docker, cache_cap_gb=20.0)
     cmds = [c[:2] for c in docker.calls]
     assert ["builder", "prune"] in cmds
@@ -100,31 +91,36 @@ def test_gc_docker_issues_the_right_prunes_and_sums_freed() -> None:
     # build cache podado com teto (--keep-storage), não zerado
     builder = next(c for c in docker.calls if c[:2] == ["builder", "prune"])
     assert any(a.startswith("--keep-storage=") for a in builder)
-    # efêmeros parados removidos por id
+    # efêmeros parados removidos com `rm -fv` (volume anônimo junto), por id
+    rm_calls = [c for c in docker.calls if c[:1] == ["rm"]]
+    assert rm_calls == [["rm", "-fv", "c1", "c2"]]
     assert rep.removed["ephemeral_containers"] == ["c1", "c2"]
-    # volumes efêmeros dangling removidos
-    assert rep.removed["ephemeral_volumes"] == ["roboto-run1-postgres", "roboto-run2-redis"]
     assert rep.freed_gb == 7.0  # 5GB (builder) + 2GB (images)
 
 
-def test_gc_docker_never_prunes_allowlisted_volume() -> None:
-    docker = FakeDocker(
-        dangling_volumes="roboto-run1-postgres\nfleet_pgdata\nroboto_work\napp_vscode\n",
-    )
-    rep = gc_docker(docker)
-    # NENHUM `volume rm` de um durável
-    rm_targets = [c[2] for c in docker.calls if c[:2] == ["volume", "rm"]]
-    assert rm_targets == ["roboto-run1-postgres"]
-    for durable in ("fleet_pgdata", "roboto_work", "app_vscode"):
-        assert durable not in rm_targets
-        assert any(durable in s for s in rep.skipped)
-
-
-def test_gc_docker_never_issues_blind_volume_prune() -> None:
-    docker = FakeDocker(dangling_volumes="roboto-run1-postgres\n")
+def test_gc_docker_removes_ephemeral_containers_with_volume_flag() -> None:
+    """Containers efêmeros PARADOS saem com ``rm -fv`` — o ``-v`` leva o volume ANÔNIMO junto (cura
+    na fonte do acúmulo de 522 órfãos) SEM varrer a máquina."""
+    docker = FakeDocker(exited_containers="c1\n")
     gc_docker(docker)
-    # poda de volume é SEMPRE seletiva por id — nunca `docker volume prune` cego
-    assert ["volume", "prune"] not in [c[:2] for c in docker.calls]
+    rm_calls = [c for c in docker.calls if c[:1] == ["rm"]]
+    assert rm_calls == [["rm", "-fv", "c1"]]
+
+
+def test_gc_docker_never_scans_or_removes_any_volume() -> None:
+    """SEGURANÇA (máquina compartilhada): gc_docker NUNCA varre dangling (``volume ls``) nem remove
+    volume por id/prune — isso apagava volume de OUTRO projeto. O volume anônimo sai só via o ``-v``
+    do container efêmero DO FLEET; nunca se toca em volume de terceiro (``infra_viewer-pg`` etc)."""
+    docker = FakeDocker(exited_containers="c1\n")
+    gc_docker(docker)
+    cmds = [c[:2] for c in docker.calls]
+    assert ["volume", "ls"] not in cmds  # não varre dangling
+    assert ["volume", "rm"] not in cmds  # não remove volume por id
+    assert ["volume", "prune"] not in cmds  # nem prune cego
+    # nenhum `rm` nominal de um volume de terceiro: o único rm é o do container efêmero por id
+    rm_targets = [a for c in docker.calls if c[:1] == ["rm"] for a in c[2:]]
+    for terceiro in ("infra_viewer-pg", "poc_claude_sessions", "poc_target_repo"):
+        assert terceiro not in rm_targets
 
 
 def test_gc_docker_degrades_when_docker_absent() -> None:

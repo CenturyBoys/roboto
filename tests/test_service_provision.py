@@ -76,15 +76,15 @@ def test_teardown_remove_por_label() -> None:
     d.ps_output = "c1\nc2\n"
     n = teardown(42, docker=d)
     assert n == 2
-    rm = next(c for c in d.calls if c[:2] == ["rm", "-f"])
-    assert rm == ["rm", "-f", "c1", "c2"]
+    rm = next(c for c in d.calls if c[:2] == ["rm", "-fv"])
+    assert rm == ["rm", "-fv", "c1", "c2"]  # -v leva o volume anônimo do efêmero junto
 
 
 def test_teardown_sem_container_nao_remove() -> None:
     d = _Docker()
     d.ps_output = ""
     assert teardown(99, docker=d) == 0
-    assert not any(c[:2] == ["rm", "-f"] for c in d.calls)
+    assert not any(c[:2] == ["rm", "-fv"] for c in d.calls)
 
 
 def test_sweep_remove_so_orfaos() -> None:
@@ -92,7 +92,7 @@ def test_sweep_remove_so_orfaos() -> None:
     d.ps_output = "idA 10\nidB 42\nidC 7\n"  # runs 10, 42, 7
     n = sweep_orphans({42}, docker=d)  # só o 42 está ativo → 10 e 7 são órfãos
     assert n == 2
-    rm = next(c for c in d.calls if c[:2] == ["rm", "-f"])
+    rm = next(c for c in d.calls if c[:2] == ["rm", "-fv"])
     assert set(rm[2:]) == {"idA", "idC"}  # removeu os órfãos, não o ativo (idB)
 
 

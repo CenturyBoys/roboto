@@ -3,13 +3,18 @@ guarda de disco PRÉ-CI. OPERAÇÕES chamáveis, DETERMINÍSTICAS (limiar, nunca
 
 Pedido do dono (incidente real): o disco da frota chegou a 92% e MATOU a CI (`No space left on
 device` ao subir o postgres no `service_provision`). Causa: acúmulo de (a) build cache do docker
-(~72GB), (b) imagens dangling (~134), (c) **522 volumes efêmeros** (`roboto-run*-{postgres,redis}`
-que o `service_provision` cria e nunca limpava). Limpeza manual liberou ~90GB. Aqui automatizamos —
-seguro, auditado, determinístico.
+(~72GB), (b) imagens dangling (~134), (c) **522 volumes efêmeros ANÔNIMOS** que os containers
+`roboto-run*` (postgres/redis) criam por default e nunca eram limpos. Limpeza manual liberou ~90GB.
+Aqui automatizamos — seguro, auditado, determinístico.
 
-SEGURANÇA PRIMEIRO: NUNCA podamos volumes da ALLOWLIST (os duráveis da frota: ``*_work``,
-``*_pgdata``, ``*_bot_claude``, ``*_engine_conv``, ``*_vscode``), containers RODANDO, imagens EM USO
-nem worktree/clone ATIVO. Quando a checagem é ambígua, PULA e loga (erra p/ não apagar).
+SEGURANÇA PRIMEIRO (máquina COMPARTILHADA — o fleet só mexe no que é DELE): o volume anônimo órfão
+NÃO dá p/ atribuir a um projeto, então NÃO varremos volumes dangling (varrer apagava volumes de
+OUTROS projetos — perda de dado de terceiros). A cura é na FONTE: o ``-v`` do ``rm`` descarta o
+volume anônimo JUNTO do container efêmero do fleet (toca só o dele); o ``service_provision`` também
+usa ``rm -fv`` p/ não acumular em primeiro lugar. NUNCA tocamos containers RODANDO, imagens EM USO
+nem worktree/clone ATIVO. A ALLOWLIST (``is_protected``: ``*_work``/``*_pgdata``/``*_bot_claude``/
+``*_engine_conv``/``*_vscode``) é a invariante dos volumes DURÁVEIS da frota — cinto-e-suspensório
+caso algum caminho futuro volte a cogitar remoção NOMEADA de volume. Em dúvida, PULA e loga.
 
 Leitores INJETÁVEIS (``docker``/``disk``/``now``) → testável sem docker/disco/relógio real (espelha
 o estilo de ``service_provision`` e ``env_metrics``). Este módulo NÃO roda laço periódico (isso é o
@@ -139,24 +144,18 @@ def _ephemeral_stopped_containers(docker: Docker) -> list[str]:
     return [i for i in out.split() if i]
 
 
-def _unreferenced_volumes(docker: Docker) -> list[str]:
-    """Volumes DANGLING (não referenciados por NENHUM container) — o alvo seguro da poda. Containers
-    rodando/paradós referenciam seus volumes, então estes NÃO aparecem aqui. Ainda assim filtramos a
-    ALLOWLIST por cima (cinto e suspensório). Degrada p/ [] sem docker."""
-    rc, out = _run(docker, ["volume", "ls", "-q", "--filter", "dangling=true"])
-    if rc != 0:
-        return []
-    return [v for v in out.split() if v]
-
-
 def gc_docker(docker: Docker, *, cache_cap_gb: float = BUILD_CACHE_CAP_GB_DEFAULT) -> CleanupReport:
     """GC do docker (determinístico, auditado). Na ordem: (1) build cache — poda acima do teto
     ``cache_cap_gb`` (``--keep-storage``); (2) imagens dangling (``image prune``); (3) containers
-    efêmeros ``roboto-run*`` PARADOS; (4) volumes DANGLING, EXCLUINDO a ALLOWLIST (duráveis).
+    efêmeros ``roboto-run*`` PARADOS, com ``rm -fv`` (leva junto o VOLUME ANÔNIMO do container).
 
-    SEGURANÇA: a poda de volume é SELETIVA por id (nunca ``volume prune`` cego, que mataria um
-    durável recém-desreferenciado) e cada id passa por ``is_protected`` antes. Degrada sem docker
-    (rc=127) → relatório vazio com erro anotado (nunca crasha)."""
+    SEGURANÇA (máquina COMPARTILHADA): NÃO varremos volumes dangling. Os 522 efêmeros do incidente
+    eram volumes ANÔNIMOS (hash) que o postgres/redis criam por default — uma vez órfãos NÃO dá p/
+    atribuí-los a um projeto, e a varredura ``dangling=true`` cega apagava volumes de OUTROS
+    projetos (perda de dado de terceiros). A cura é na FONTE: o ``-v`` do ``rm`` descarta o volume
+    anônimo JUNTO do container efêmero do fleet — toca só o que é DELE, nunca o de terceiro. O
+    ``service_provision`` também usa ``rm -fv`` p/ não acumular em primeiro lugar. Build cache e
+    imagens dangling SÃO globais e reconstruíveis → podar é seguro. Degrada sem docker (rc=127)."""
     report = CleanupReport(operation="gc_docker")
     freed = 0.0
 
@@ -183,33 +182,18 @@ def gc_docker(docker: Docker, *, cache_cap_gb: float = BUILD_CACHE_CAP_GB_DEFAUL
     else:
         report.errors.append(f"image prune falhou (rc={rc})")
 
-    # (3) containers efêmeros roboto-run* PARADOS. Seletivo por id (status=exited) — NUNCA toca um
-    # container rodando (o filtro exclui). ``container prune`` cego também só pega parados, mas ser
-    # seletivo deixa a auditoria por-id e evita qualquer corrida com um run vivo homônimo.
+    # (3) containers efêmeros roboto-run* PARADOS → ``rm -fv``. Seletivo por id (status=exited) —
+    # NUNCA toca um container rodando (o filtro exclui). O ``-v`` leva o VOLUME ANÔNIMO daquele
+    # container junto: é o que os efêmeros do CI (postgres/redis) criam por default e o que acumulou
+    # 522 órfãos. Como o docker só remove o volume AINDA LIGADO ao container, não há como pegar
+    # volume de outro projeto — toca só o que é do fleet.
     parados = _ephemeral_stopped_containers(docker)
     if parados:
-        rc, _ = _run(docker, ["rm", "-f", *parados])
+        rc, _ = _run(docker, ["rm", "-fv", *parados])
         if rc == 0:
-            report.removed["ephemeral_containers"] = parados
+            report.removed["ephemeral_containers"] = parados  # +volumes anônimos (via -v)
         else:
-            report.errors.append(f"rm de containers efêmeros falhou (rc={rc})")
-
-    # (4) volumes DANGLING, EXCLUINDO a allowlist. Seletivo por id + is_protected por cima. Os
-    # 522 volumes efêmeros do incidente eram roboto-run*-{postgres,redis} desreferenciados → entram
-    # aqui; os duráveis (*_work/*_pgdata/...) são pulados e AUDITADOS em ``skipped``.
-    dangling = _unreferenced_volumes(docker)
-    podaveis = [v for v in dangling if not is_protected(v)]
-    protegidos = [v for v in dangling if is_protected(v)]
-    report.skipped.extend(f"volume protegido: {v}" for v in protegidos)
-    if podaveis:
-        removidos: list[str] = []
-        for vol in podaveis:
-            rc, out = _run(docker, ["volume", "rm", vol])
-            if rc == 0:
-                removidos.append(vol)
-            else:
-                report.errors.append(f"volume rm {vol} falhou (rc={rc})")
-        report.removed["ephemeral_volumes"] = removidos
+            report.errors.append(f"rm -fv de containers efêmeros falhou (rc={rc})")
 
     return CleanupReport(
         operation="gc_docker",
