@@ -3,6 +3,7 @@ import type {
   BreakdownStep,
   Costs,
   CreatedSubIssue,
+  EnvMetrics,
   Execution,
   ExecutionDetail,
   FeedEvent,
@@ -74,6 +75,10 @@ export const listExecutions = (opts?: { limit?: number; offset?: number; q?: str
 export const getExecution = (id: number) => api<ExecutionDetail>(`/executions/${id}`)
 export const getCosts = () => api<Costs>('/costs')
 export const getOverview = () => api<Overview>('/overview')
+// Métricas de AMBIENTE (#467): disco/CPU/memória + uso do docker. Determinístico (sem LLM), barato e
+// read-only — o Monitor sonda p/ ver a máquina chegando no limite ANTES de estourar (disco cheio = CI
+// morta). Cada bloco pode vir null (o backend degrada quando o leitor/docker falha).
+export const getEnv = () => api<EnvMetrics>('/env')
 export const listIssues = () => api<IssueList>('/issues')
 export const getIssue = (n: number) => api<IssueDetail>(`/issues/${n}`)
 // Balcão guiado de DoR (#455): veredito DETERMINÍSTICO de prontidão (sem LLM). Gateia o Implementar

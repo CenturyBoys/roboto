@@ -99,6 +99,38 @@ export interface Overview {
   budget: Budget
 }
 
+// Monitor de AMBIENTE (#467): saúde da máquina num golpe — disco/CPU/memória + uso do docker. Cada
+// bloco pode vir null (o backend degrada quando o leitor falha; disco também, embora raro). O cockpit
+// mostra o que tem e sinaliza "sem dado" no resto. Tamanhos em GB; percentuais 0..100.
+export interface DiskMetrics {
+  total_gb: number
+  used_gb: number
+  free_gb: number
+  percent: number
+}
+export interface CpuMetrics {
+  percent: number | null
+  cores: number | null
+  load1: number | null
+}
+export interface MemoryMetrics {
+  total_gb: number | null
+  used_gb: number | null
+  percent: number | null
+}
+export interface DockerMetrics {
+  images_gb: number | null
+  build_cache_gb: number | null
+  volumes_gb: number | null
+  reclaimable_gb: number | null
+}
+export interface EnvMetrics {
+  disk: DiskMetrics | null
+  cpu: CpuMetrics
+  memory: MemoryMetrics
+  docker: DockerMetrics
+}
+
 export interface PrDiff {
   number: number | null
   url: string | null
