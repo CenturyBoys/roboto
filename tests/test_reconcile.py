@@ -22,12 +22,18 @@ class _Github:
         self._merged = merged
         self._closed = closed
         self._ci_red = ci_red or set()
+        self.closed_by_fleet: set[int] = set()  # issues que o fleet FECHOU no merge (#455)
 
     async def pr_merged(self, id: PrId) -> Result[bool, Error]:
         return Ok(id.number in self._merged)
 
     async def get_issue_state(self, id: IssueId) -> Result[str, Error]:
         return Ok("closed" if id.number in self._closed or id.number in self._merged else "open")
+
+    async def set_issue_state(self, id: IssueId, state: str) -> Result[None, Error]:
+        if state == "closed":
+            self.closed_by_fleet.add(id.number)
+        return Ok(None)
 
     async def check_failures(self, id: PrId) -> Result[str, Error]:
         return Ok("verify: teste falhou" if id.number in self._ci_red else "")
@@ -130,3 +136,24 @@ async def test_non_verifying_untouched() -> None:
     r, _ = await store.insert_run_if_absent(ev, _T0)  # fica QUEUED
     await _reconcile(store, _Github({238}, set()))
     assert store._runs[r.id].state is RunState.QUEUED  # type: ignore[attr-defined]
+
+
+async def test_impl_merged_fleet_fecha_a_issue() -> None:
+    # #455: PR mergeado → o fleet FECHA a issue (o "Closes #N" do GitHub não é confiável; a #629
+    # ficou aberta mesmo com o Closes). Só pro run de IMPL (issue_id = issue real).
+    store = InMemoryStore()
+    rid = await _verifying(store, "impl", "629", "k9")
+    await store.set_execution_pr(rid, 645, "https://x/645", "diff", _T0)
+    gh = _Github({645}, set())
+    await _reconcile(store, gh)
+    assert store._runs[rid].state is RunState.DONE  # type: ignore[attr-defined]
+    assert 629 in gh.closed_by_fleet  # a issue-mãe foi fechada pelo fleet no merge
+
+
+async def test_correct_merged_nao_fecha_issue() -> None:
+    # correct: issue_id = nº do PR (não issue) → NÃO fecha nada (senão fecharia um "PR como issue").
+    store = InMemoryStore()
+    await _verifying(store, "correct", "238", "kc")
+    gh = _Github({238}, set())
+    await _reconcile(store, gh)
+    assert 238 not in gh.closed_by_fleet

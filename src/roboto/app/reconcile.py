@@ -34,6 +34,8 @@ class _PrReader(Protocol):
 class _IssueStateReader(Protocol):
     # porta de issue: estado (open|closed) — no GitHub o endpoint serve issue e PR (nº em comum).
     async def get_issue_state(self, id: IssueId) -> Result[str, Error]: ...
+    # fecha a issue ao detectar o merge (o "Closes #N" do GitHub não é confiável, #455).
+    async def set_issue_state(self, id: IssueId, state: str) -> Result[None, Error]: ...
 
 
 def _pr_number(run: Run, pr_num: int | None) -> int | None:
@@ -61,6 +63,13 @@ async def reconcile_verifying(
         merged = await prs.pr_merged(pr_id)
         if isinstance(merged, Ok) and merged.value:
             await store.set_state(r.id, RunState.DONE, now)
+            # issue-close DETERMINÍSTICO (#455): o "Closes #N" do GitHub NÃO é confiável — #625 e
+            # #629 ficaram ABERTAS mesmo com o Closes no corpo (base=main). Ao detectar o merge nós
+            # fechamos a issue: o humano já aprovou ao mergear (gate D7). Só pro run de IMPL (tem
+            # execution_pr ⇒ issue_id é a issue REAL); correct/conflict têm issue_id = nº do PR, não
+            # fecha. O erro de fechar não derruba a reconciliação (best-effort).
+            if pr is not None and r.issue_id.isdigit():
+                await issues.set_issue_state(IssueId.github(r.repo, int(r.issue_id)), "closed")
             # second brain (Fatia 1): registra a DECISÃO "issue implementada e mergeada" — fecha o
             # loop do ciclo (o refino/impl de relacionadas injeta via recall). Dedup por ref.
             # RF7 (Trilha P): o ref é o id CANÔNICO (gh:repo#N), não mais o `#N` nu — distingue o
