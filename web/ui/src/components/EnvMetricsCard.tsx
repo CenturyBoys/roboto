@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useState } from 'react'
 import { getEnv } from '@/lib/api'
-import type { DockerMetrics, EnvMetrics } from '@/types'
+import type { DockerMetrics, EnvMetrics, LastGc } from '@/types'
 import { Card } from './ui/card'
 import { Icon } from './ui/icon'
 
@@ -104,6 +104,36 @@ function DockerUsage({ docker }: { docker: DockerMetrics }) {
   )
 }
 
+// "há X" humano e curto a partir de um ISO 8601 (contexto de monitoramento, não precisão de relógio).
+function haQuanto(iso: string): string {
+  const quando = Date.parse(iso)
+  if (Number.isNaN(quando)) return ''
+  const segs = Math.max(0, Math.round((Date.now() - quando) / 1000))
+  if (segs < 60) return 'agora há pouco'
+  const mins = Math.round(segs / 60)
+  if (mins < 60) return `há ${mins} min`
+  const horas = Math.round(mins / 60)
+  if (horas < 24) return `há ${horas} h`
+  return `há ${Math.round(horas / 24)} d`
+}
+
+// Última limpeza do agente de higiene (#472): linha DISCRETA (contexto de monitoramento). "nunca"
+// quando o fleet ainda não precisou limpar; senão "há 12 min · liberou 3.4 GB".
+function LastGcLine({ lastGc }: { lastGc: LastGc | null }) {
+  const texto = lastGc
+    ? `${haQuanto(lastGc.at)} · liberou ${lastGc.freed_gb.toFixed(1)} GB`
+    : 'nunca'
+  return (
+    <div
+      data-testid="env-last-gc"
+      className="flex items-center gap-1.5 border-t border-border pt-3 text-xs text-muted"
+      title={lastGc?.summary ?? 'O agente de higiene ainda não precisou limpar o ambiente.'}
+    >
+      <span aria-hidden>🧹</span> Última limpeza: {texto}
+    </div>
+  )
+}
+
 export function EnvMetricsCard() {
   const [env, setEnv] = useState<EnvMetrics | null>(null)
   const [error, setError] = useState(false)
@@ -156,6 +186,7 @@ export function EnvMetricsCard() {
           <div className="border-t border-border pt-3">
             <DockerUsage docker={env.docker} />
           </div>
+          <LastGcLine lastGc={env.last_gc} />
         </div>
       )}
     </Card>

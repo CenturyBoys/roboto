@@ -24,6 +24,7 @@ from roboto.app.live_secret_allowlist import LiveSecretAllowlist
 from roboto.app.loops import (
     poll_tick,
     process_driver_tick,
+    process_hygiene_tick,
     process_refine_tick,
     process_run_tick,
     process_stall_watchdog,
@@ -825,6 +826,18 @@ async def _run_daemon(config: Config, store: Store) -> None:
                 store, tenant=config.tenant, repos=sorted(config.repos)
             )
 
+        async def _run_hygiene() -> None:
+            # AGENTE DE HIGIENE periódico (#472): monitora o disco e, SÓ quando aperta (≥ GC_PCT),
+            # roda o GC do docker + o reaper de worktrees velhos — DETERMINÍSTICO (limiar, nunca
+            # LLM) e AUDITADO (grava o 'última limpeza' no app_config p/ o cockpit mostrar). Barato
+            # no caso comum (uma leitura de disco). Docker/disco ausente → no-op (não derruba o
+            # daemon). Limiares vêm da config viva; o tick orquestra as OPERAÇÕES já existentes.
+            await process_hygiene_tick(
+                store, tenant=config.tenant, now=_now,
+                gc_pct=config.disk_gc_pct, cache_cap_gb=config.build_cache_cap_gb,
+                worktree_max_age_days=config.worktree_max_age_days, workdir_root="/work",
+            )
+
         async def _run_graph_doctor() -> None:
             # médico do grafo: remove `status:blocked` obsoleto (deps #N já fechadas) → destrava a
             # cadeia do épico sozinho. RODA ANTES do driver (próximo tick já vê a issue pronta).
@@ -923,6 +936,8 @@ async def _run_daemon(config: Config, store: Store) -> None:
         tasks.append(run_periodic(_run_token_sync, 90.0, stop))  # auto-refresh token assinatura (O)
         tasks.append(run_periodic(_run_stall_watchdog, 60.0, stop))  # mata run zumbi + grava motivo
         tasks.append(run_periodic(_run_worktree_reaper, 300.0, stop))  # recolhe worktree órfão
+        _hygiene_s = float(os.environ.get("ROBOTO_HYGIENE_INTERVAL_S", "1800") or "1800")
+        tasks.append(run_periodic(_run_hygiene, _hygiene_s, stop))  # higiene por limiar (#472)
         tasks.append(run_periodic(_run_tree_snapshot, 30.0, stop))  # snapshot do mapa (#389)
         tasks.append(run_periodic(_run_retention, 21600.0, stop))  # poda texto de fechada (6h)
 

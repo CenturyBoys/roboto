@@ -984,7 +984,20 @@ def console_routes(
         if _unauthorized(request):
             return JSONResponse({"error": "unauthorized"}, status_code=401)
         snapshot = await asyncio.to_thread(collect_env_metrics)
-        return JSONResponse(snapshot.to_dict())
+        payload = snapshot.to_dict()
+        # última limpeza do agente de higiene (#472): blob JSON {at, freed_gb, summary} gravado pelo
+        # process_hygiene_tick no app_config. null = nunca rodou. O Monitor mostra "🧹 Última
+        # limpeza…". Best-effort: JSON corrompido/ausente → null (a rota nunca 500).
+        last_gc: object = None
+        cfg = await store.get_app_config()
+        raw_gc = cfg.get("HYGIENE_LAST_RUN", "")
+        if raw_gc:
+            try:
+                last_gc = json.loads(raw_gc)
+            except ValueError:
+                last_gc = None
+        payload["last_gc"] = last_gc
+        return JSONResponse(payload)
 
     async def list_executions(request: Request) -> JSONResponse:
         if _unauthorized(request):

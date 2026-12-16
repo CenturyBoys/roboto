@@ -124,11 +124,20 @@ export interface DockerMetrics {
   volumes_gb: number | null
   reclaimable_gb: number | null
 }
+// Última limpeza do agente de higiene (#472): quando o disco apertou (≥ limiar), o fleet rodou o
+// GC do docker + reaper de worktrees. null = nunca rodou. `at` = ISO 8601; `freed_gb` = GB
+// liberados; `summary` = resumo curto p/ o Monitor mostrar ("🧹 Última limpeza…").
+export interface LastGc {
+  at: string
+  freed_gb: number
+  summary: string
+}
 export interface EnvMetrics {
   disk: DiskMetrics | null
   cpu: CpuMetrics
   memory: MemoryMetrics
   docker: DockerMetrics
+  last_gc: LastGc | null
 }
 
 export interface PrDiff {

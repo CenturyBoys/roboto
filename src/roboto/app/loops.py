@@ -8,6 +8,7 @@ não derruba o laço.
 from __future__ import annotations
 
 import asyncio
+import json
 import logging
 import os
 from collections.abc import Awaitable, Callable, Mapping
@@ -20,6 +21,7 @@ from roboto.agents.review import check_issue_readiness
 from roboto.app.code_intel_brief import code_intel_brief
 from roboto.app.deps import preserve_links
 from roboto.app.engine_loop import TurnOutcome, drive_turn
+from roboto.app.env_metrics import DiskMetrics
 from roboto.app.epic_closing import extract_children
 from roboto.app.epic_driver import drive_epic
 from roboto.app.epic_signal import assess_epic, epic_advisory
@@ -528,6 +530,77 @@ async def process_worktree_reaper(
             out[repo] = reaped
             log.info("worktree-reaper: %s recolheu %d órfão(s): %s", repo, len(reaped), reaped)
     return out
+
+
+async def process_hygiene_tick(
+    store: Store,
+    *,
+    tenant: str,
+    now: Callable[[], datetime],
+    disk_reader: Callable[[], DiskMetrics | None] | None = None,
+    docker: Callable[[list[str]], tuple[int, str]] | None = None,
+    gc_pct: float = 85.0,
+    cache_cap_gb: float = 20.0,
+    worktree_max_age_days: int = 7,
+    workdir_root: str = "/work",
+) -> dict[str, object] | None:
+    """Agente de higiene PERIÓDICO (#472): monitora o disco e, SÓ quando aperta, roda o GC do docker
+    + o reaper de worktrees velhos. DETERMINÍSTICO (limiar, nunca LLM) e AUDITADO.
+
+    Barato no caso comum: uma leitura de disco. Disco < ``gc_pct`` (ou ilegível) → no-op. Disco ≥
+    ``gc_pct`` → orquestra as OPERAÇÕES JÁ EXISTENTES (``hygiene.gc_docker`` + ``reap_worktrees``) —
+    não reimplementa limpeza — e PERSISTE o 'última limpeza' (``HYGIENE_LAST_RUN`` no app_config:
+    ``{at, freed_gb, summary}``) p/ o cockpit mostrar. REUSA o leitor de disco do ``env_metrics`` e
+    o ``_docker`` do ``service_provision`` (injetáveis → testável sem disco/docker real).
+
+    Degrada com elegância: docker/disco ausente vira log + no-op, NUNCA derruba o daemon (o
+    ``run_periodic`` também já isola o tick, mas aqui não contamos com isso — tratamos na fonte).
+    Devolve o registro gravado (ou ``None`` quando no-op), p/ observabilidade/teste."""
+    from roboto.app.env_metrics import read_disk
+    from roboto.app.hygiene import gc_docker, reap_worktrees
+    from roboto.app.service_provision import _docker as default_docker
+
+    log = logging.getLogger(__name__)
+    reader = disk_reader or (lambda: read_disk("/"))
+    try:
+        disco = reader()
+    except OSError as exc:  # leitor custom pode lançar; o default já degrada p/ None
+        log.warning("higiene: leitura de disco falhou (%s) — pulo o tick", type(exc).__name__)
+        return None
+    if disco is None:
+        return None  # disco ilegível → no-op (não sabemos; não limpamos à toa)
+    pct = disco.percent
+    if pct < gc_pct:
+        return None  # folgado: caso comum, só a leitura de disco (barato)
+
+    dk = docker or default_docker
+    # runs ATIVOS (não-terminais): o reaper por-idade NUNCA recolhe worktree de run vivo.
+    active_ids = {
+        r.id for r in await store.list_runs(tenant, 500)
+        if r.state not in (RunState.DONE, RunState.FAILED, RunState.ABANDONED)
+    }
+    # OPERAÇÕES já existentes/testadas (#469/#471) — este tick só orquestra + audita.
+    gc = gc_docker(dk, cache_cap_gb=cache_cap_gb)
+    reap = reap_worktrees(
+        workdir_root, max_age_days=worktree_max_age_days,
+        now=lambda: now().timestamp(), active_run_ids=active_ids,
+    )
+    freed = round(gc.freed_gb, 2)
+    partes: list[str] = [f"disco a {pct:g}% ≥ {gc_pct:g}%"]
+    if gc.total_removed():
+        partes.append(f"docker: {gc.total_removed()} item(ns), ~{freed:g} GB")
+    reaped = reap.total_removed()
+    if reaped:
+        partes.append(f"worktrees velhos: {reaped}")
+    erros = gc.errors + reap.errors
+    if erros:
+        partes.append(f"{len(erros)} degradação(ões)")
+    summary = " · ".join(partes)
+    record = {"at": now().isoformat(), "freed_gb": freed, "summary": summary}
+    # PERSISTE o 'última limpeza' (1 blob JSON no app_config — o mesmo mecanismo da config viva).
+    await store.set_app_config({"HYGIENE_LAST_RUN": json.dumps(record)}, now())
+    log.info("higiene: %s", summary)
+    return record
 
 
 async def poll_tick(

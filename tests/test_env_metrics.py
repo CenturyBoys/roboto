@@ -137,7 +137,9 @@ async def test_env_route_returns_shape() -> None:
         resp = await client.get("/env", headers=_AUTH)
     assert resp.status_code == 200
     body = resp.json()
-    assert set(body) == {"disk", "cpu", "memory", "docker"}
+    # last_gc (#472): última limpeza do agente de higiene; null quando nunca rodou (store vazio).
+    assert set(body) == {"disk", "cpu", "memory", "docker", "last_gc"}
+    assert body["last_gc"] is None
     assert set(body["cpu"]) == {"percent", "cores", "load1"}
     assert set(body["memory"]) == {"total_gb", "used_gb", "percent"}
     assert set(body["docker"]) == {
@@ -146,6 +148,26 @@ async def test_env_route_returns_shape() -> None:
         "volumes_gb",
         "reclaimable_gb",
     }
+
+
+async def test_env_route_surfaces_last_gc() -> None:
+    # #472: o agente de higiene persiste HYGIENE_LAST_RUN no app_config; /env o devolve em last_gc
+    # p/ o Monitor mostrar a "última limpeza".
+    import json
+    from datetime import UTC, datetime
+
+    store = InMemoryStore()
+    rec = {"at": "2026-01-01T12:00:00+00:00", "freed_gb": 3.4, "summary": "disco a 90% ≥ 85%"}
+    await store.set_app_config(
+        {"HYGIENE_LAST_RUN": json.dumps(rec)}, datetime(2026, 1, 1, tzinfo=UTC)
+    )
+    app = build_console(store, tenant="acme", token=_TOKEN)
+    async with httpx.AsyncClient(
+        transport=httpx.ASGITransport(app=app), base_url="http://console"
+    ) as client:
+        resp = await client.get("/env", headers=_AUTH)
+    assert resp.status_code == 200
+    assert resp.json()["last_gc"] == rec
 
 
 async def test_env_route_requires_auth() -> None:
