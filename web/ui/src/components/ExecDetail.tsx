@@ -101,12 +101,15 @@ export function ExecDetail({
 
   useEffect(() => {
     void loadIssueFeed()
-    const live = data?.live
-    // poll do feed da issue só enquanto há sessão viva (senão é histórico estável)
-    if (!live) return
+    const st = data?.execution.state
+    const terminal = st === 'done' || st === 'failed' || st === 'abandoned'
+    // poll do feed da issue enquanto há sessão VIVA **ou** o run NÃO está terminal (ex.: impl batch
+    // rodando): senão o mapa de fases e o balão do run novo (#15) não aparecem sem refresh manual —
+    // só o header/status atualizava. Terminal + sem sessão viva = histórico estável, não pula. #455
+    if (!data?.live && terminal) return
     const t = setInterval(() => void loadIssueFeed(), 4000)
     return () => clearInterval(t)
-  }, [loadIssueFeed, data?.live])
+  }, [loadIssueFeed, data?.live, data?.execution.state])
 
   async function act(fn: (id: number) => Promise<unknown>) {
     try {
