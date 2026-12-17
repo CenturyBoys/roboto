@@ -17,11 +17,25 @@ import jwt
 from roboto.orchestrator.model import Error
 from roboto.result import Err, Ok, Result
 
+# `##[error]` é o marcador AUTORITATIVO do Actions p/ o passo que falhou (um por falha real). Os
+# sinais FRACOS só valem como fallback — os logs de SERVIÇO no teardown (postgres/redis) têm
+# "ERROR:"/"exit code 1" benignos que, se tratados como âncora, roubam a janela do erro de verdade.
+_CI_ERRO_FORTE = "##[error]"
+_CI_ERRO_FRACO = (
+    "error:", "✖", "✗", "err_pnpm", "exit status", "traceback", "assertionerror",
+    "failed to", "fatal:", "npm err",
+)
 
-def tail_ci_log(texto: str, *, max_linhas: int = 60, max_chars: int = 2000) -> str:
-    """Extrai o TRECHO útil do log de um job de CI que FALHOU: tira o timestamp ISO que o GitHub
-    Actions prefixa em cada linha e fica com o FIM (onde mora o erro real, ex.: a msg do Postgres/
-    tsc). Puro/testável, sem rede. O log vem como ``2026-..Z <conteúdo>`` por linha."""
+
+def salient_ci_error(
+    texto: str, *, antes: int = 30, depois: int = 6, max_chars: int = 2500
+) -> str:
+    """Extrai o TRECHO do ERRO de um log de job de CI que falhou — NÃO o fim do log. O Actions
+    despeja os post-steps (parar serviços, remover containers, limpeza) DEPOIS da falha, então pegar
+    o fim traz só lixo de teardown e esconde o erro real (bug do #652: o P3018 da migração ficava no
+    MEIO, cercado por ~180 linhas de teardown). Ancora no `##[error]` (o passo que falhou) e devolve
+    a JANELA em volta — o contexto ANTES, onde mora a causa. Só cai nos sinais FRACOS se não houver
+    `##[error]`. Tira o timestamp ISO de cada linha. Puro/testável."""
     linhas: list[str] = []
     for raw in texto.splitlines():
         s = raw.rstrip()
@@ -31,7 +45,20 @@ def tail_ci_log(texto: str, *, max_linhas: int = 60, max_chars: int = 2000) -> s
         if len(s) > 20 and s[:4].isdigit() and s[4] == "-" and s[10:11] == "T" and " " in s:
             s = s.split(" ", 1)[1]
         linhas.append(s)
-    return "\n".join(linhas[-max_linhas:])[-max_chars:]
+    if not linhas:
+        return ""
+    ancoras = [i for i, ln in enumerate(linhas) if _CI_ERRO_FORTE in ln.lower()]
+    if not ancoras:  # sem o marcador autoritativo → cai nos sinais fracos
+        ancoras = [
+            i for i, ln in enumerate(linhas) if any(sig in ln.lower() for sig in _CI_ERRO_FRACO)
+        ]
+    if not ancoras:
+        return "\n".join(linhas[-antes:])[-max_chars:]  # nada reconhecível → fim (melhor que nada)
+    manter: set[int] = set()
+    for a in ancoras:
+        manter.update(range(max(0, a - antes), min(len(linhas), a + depois + 1)))
+    sel = [linhas[i] for i in sorted(manter)]
+    return "\n".join(sel)[-max_chars:]
 
 
 @dataclass(frozen=True)
@@ -469,7 +496,7 @@ class GithubAppClient:
                 )
                 if lg.status_code != 200:
                     continue
-                trecho = tail_ci_log(lg.text)
+                trecho = salient_ci_error(lg.text)
             except httpx.HTTPError:
                 continue
             if trecho:

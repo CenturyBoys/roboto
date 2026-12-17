@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import httpx
 
-from roboto.github.app import GithubAppClient, tail_ci_log
+from roboto.github.app import GithubAppClient, salient_ci_error
 from roboto.result import Err, Ok
 
 
@@ -151,16 +151,32 @@ async def test_create_issue_http_error_is_err() -> None:
         await client.aclose()
 
 
-def test_tail_ci_log_tira_timestamp_e_fica_com_o_fim() -> None:
-    # o log do Actions prefixa cada linha com um timestamp ISO; o extrator corta o timestamp e fica
-    # com o FIM (onde mora o erro real). #455
-    log = "\n".join(
-        f"2026-12-17T16:18:4{i}.57Z linha ruído {i}" for i in range(9)
-    ) + "\n2026-12-17T16:18:43.57Z ERROR: functions in index predicate must be marked IMMUTABLE"
-    out = tail_ci_log(log, max_linhas=3)
-    assert "ERROR: functions in index predicate must be marked IMMUTABLE" in out
-    assert "2026-12-17T16" not in out  # timestamp removido
-    assert out.count("\n") == 2  # só as 3 últimas linhas
+def test_salient_ci_error_pega_o_erro_no_meio_nao_o_teardown() -> None:
+    # #652: o erro real (P3018) fica no MEIO do log; os post-steps (parar serviços) floodam o FIM.
+    # salient_ci_error ancora no `##[error]` e devolve a janela do erro — não o lixo de teardown.
+    erro = (
+        "2026-12-17T16:18:43.30Z Applying migration `20261219120000_coupon_reissue`\n"
+        "2026-12-17T16:18:43.57Z Error: P3018\n"
+        "2026-12-17T16:18:43.57Z ERROR: functions in index predicate must be marked IMMUTABLE\n"
+        "2026-12-17T16:18:43.64Z ##[error]Process completed with exit code 1."
+    )
+    teardown = "\n".join(
+        f"2026-12-17T16:18:4{i}.00Z postgres LOG: shutting down; exited with exit code 1"
+        for i in range(60)  # 60 linhas de teardown DEPOIS do erro (como no run real)
+    )
+    out = salient_ci_error(erro + "\n" + teardown)
+    assert "functions in index predicate must be marked IMMUTABLE" in out  # pegou o erro
+    assert "20261219120000_coupon_reissue" in out  # e o nome da migração (p/ a triagem)
+    # o FLOOD de teardown (60 linhas) NÃO entrou — no máx a janelinha `depois` do ##[error]
+    assert out.count("shutting down") <= 6
+    assert "2026-12-17T16:18:43.57Z E" not in out  # timestamp ISO removido das linhas
+
+
+def test_salient_ci_error_sem_marcador_cai_no_fim() -> None:
+    # sem `##[error]` nem sinal fraco reconhecível → devolve o fim (melhor que nada).
+    log = "\n".join(f"2026-12-17T16:18:4{i%10}.0Z linha {i}" for i in range(10))
+    out = salient_ci_error(log, antes=3)
+    assert "linha 9" in out and "linha 0" not in out
 
 
 async def test_check_failures_sem_checks_read_puxa_o_log_do_job(
