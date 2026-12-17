@@ -70,10 +70,13 @@ async def test_get_pr_diff_returns_text() -> None:
         await client.aclose()
 
 
-async def test_get_issue_returns_title_body() -> None:
+async def test_get_issue_returns_title_body_author() -> None:
     def handler(request: httpx.Request) -> httpx.Response:
         assert request.url.path.endswith("/repos/acme/app/issues/7")
-        return httpx.Response(200, json={"title": "feat: x", "body": "corpo da issue"})
+        return httpx.Response(
+            200,
+            json={"title": "feat: x", "body": "corpo da issue", "user": {"login": "alice"}},
+        )
 
     client = httpx.AsyncClient(transport=httpx.MockTransport(handler))
     try:
@@ -82,7 +85,7 @@ async def test_get_issue_returns_title_body() -> None:
         )
         result = await gh.get_issue("acme/app", 7)
         assert isinstance(result, Ok)
-        assert result.value == ("feat: x", "corpo da issue")
+        assert result.value == ("feat: x", "corpo da issue", "alice")  # inclui o autor (#455)
     finally:
         await client.aclose()
 

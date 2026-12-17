@@ -728,12 +728,13 @@ class GithubAppClient:
 
     async def list_open_issues_full(
         self, repo: str, *, limit: int = 20
-    ) -> Result[list[tuple[int, str, str, list[str], str]], Error]:
-        """Issues abertas com CORPO (nº, título, corpo, labels, state), excluindo PRs. Para o mapa
-        de issues (árvore/DAG): o corpo carrega as deps ("Parte do épico #N" / "Depende de #N").
+    ) -> Result[list[tuple[int, str, str, list[str], str, str]], Error]:
+        """Issues abertas com CORPO (nº, título, corpo, labels, state, author), excluindo PRs. Para
+        o mapa de issues: o corpo carrega as deps ("Parte do épico #N" / "Depende de #N"); o author
+        permite pular issue de bot.
 
-        Reusa o mesmo endpoint do ``list_open_issues_rich``, mas devolve também o corpo e o estado —
-        a listagem REST já traz ambos, então não custa uma chamada por issue.
+        Reusa o mesmo endpoint do ``list_open_issues_rich``, mas devolve também corpo/estado/autor —
+        a listagem REST já traz todos, então não custa uma chamada por issue.
         """
         owns = self._client is None
         client = (
@@ -750,7 +751,7 @@ class GithubAppClient:
                 params={"state": "open", "per_page": limit},
             )
             resp.raise_for_status()
-            items: list[tuple[int, str, str, list[str], str]] = []
+            items: list[tuple[int, str, str, list[str], str, str]] = []
             for x in resp.json():
                 if not isinstance(x, dict) or "pull_request" in x:  # exclui PRs
                     continue
@@ -766,6 +767,7 @@ class GithubAppClient:
                         str(x.get("body") or ""),
                         labels,
                         str(x.get("state", "open")),
+                        str((x.get("user") or {}).get("login", "")),
                     )
                 )
             return Ok(items)
@@ -831,8 +833,9 @@ class GithubAppClient:
             if owns:
                 await client.aclose()
 
-    async def get_issue(self, repo: str, number: int) -> Result[tuple[str, str], Error]:
-        """Retorna (title, body) da issue — p/ o gate de prontidão antes de implementar (D28)."""
+    async def get_issue(self, repo: str, number: int) -> Result[tuple[str, str, str], Error]:
+        """Retorna (title, body, author_login) da issue — p/ o gate de prontidão antes de impl (D28)
+        e p/ pular issue de bot (author). O REST já traz `user.login`, sem custo extra."""
         owns = self._client is None
         client = (
             self._client if self._client is not None else httpx.AsyncClient(timeout=self._timeout)
@@ -848,7 +851,8 @@ class GithubAppClient:
             )
             resp.raise_for_status()
             data = resp.json()
-            return Ok((str(data.get("title", "")), str(data.get("body") or "")))
+            author = str((data.get("user") or {}).get("login", ""))
+            return Ok((str(data.get("title", "")), str(data.get("body") or ""), author))
         except httpx.HTTPError as exc:
             return Err(Error("github", f"get_issue {repo}#{number}: {exc}"))
         finally:

@@ -70,7 +70,7 @@ from roboto.config import IssueProvidersConfig
 from roboto.issues.forge_urls import pr_url
 from roboto.issues.jira_provider import DEFAULT_STATUS_MAP as JIRA_DEFAULT_STATUS_MAP
 from roboto.issues.monday_provider import DEFAULT_STATUS_MAP as MONDAY_DEFAULT_STATUS_MAP
-from roboto.issues.port import Forge, IssueId, PrId, StatusCanonico
+from roboto.issues.port import Forge, IssueId, PrId, StatusCanonico, is_bot_issue
 from roboto.issues.trello_provider import DEFAULT_STATUS_MAP as TRELLO_DEFAULT_STATUS_MAP
 from roboto.llm.decide import Decider
 from roboto.llm.port import ModelGateway
@@ -1520,6 +1520,15 @@ def console_routes(
         number = int(request.path_params["number"])
         if not repo:
             return JSONResponse({"error": "repo não configurado"}, status_code=409)
+        # issue de BOT (ex.: Dependency Dashboard do Renovate) não é tarefa — não refina (#455)
+        if issues is not None:
+            got = await issues.get_issue(IssueId.github(repo, number))
+            if isinstance(got, Ok) and is_bot_issue(got.value):
+                return JSONResponse(
+                    {"error": "issue de bot (ex.: Dependency Dashboard) não é tarefa — ignorada",
+                     "author": got.value.author},
+                    status_code=409,
+                )
         when = datetime.now(UTC)
         ev = GithubEvent(
             tenant=tenant,
@@ -1805,6 +1814,13 @@ def console_routes(
         got = await issues.get_issue(IssueId.github(repo, number))
         if isinstance(got, Err):
             return JSONResponse({"error": got.error.message}, status_code=502)
+        # issue de BOT (ex.: Dependency Dashboard do Renovate) não é tarefa — não implementa (#455)
+        if is_bot_issue(got.value):
+            return JSONResponse(
+                {"error": "issue de bot (ex.: Dependency Dashboard) não é tarefa — ignorada",
+                 "author": got.value.author},
+                status_code=409,
+            )
         title, body = got.value.title, got.value.body
         # gate anti-codar-definição (#158): não implementa task de DEFINIÇÃO CONFIANTE (done = spec)
         tclass = classificar_task(title, body)
@@ -1880,7 +1896,9 @@ def console_routes(
             if not isinstance(res, Ok):
                 return []
             return [
-                (it.id.number, it.title, it.body, it.labels, it.state) for it in res.value
+                (it.id.number, it.title, it.body, it.labels, it.state)
+                for it in res.value
+                if not is_bot_issue(it)  # bot (Dependency Dashboard) nunca entra no driver (#455)
             ]
 
         async def _is_active(n: int) -> bool:
