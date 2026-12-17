@@ -139,6 +139,40 @@ def classificar_retry(exc: BaseException, detalhe: str, attempt: int) -> tuple[b
     return (False, None)
 
 
+# #455 (GAP 1): frases que sinalizam um no-op DELIBERADO do motor — "olhei e não há nada a mudar"
+# (issue já resolvida: pnpm audit já passa, deps já atualizadas). Diferente do no-op SILENCIOSO (o
+# motor quebrou e não editou nada, #144): aquele continua FALHA. Match case-insensitive em qualquer
+# uma das marcas na ÚLTIMA mensagem do motor (determinístico, sem LLM).
+_NOOP_MARKS = (
+    "nada a mudar",
+    "nada a corrigir",
+    "nada para corrigir",
+    "já resolvid",
+    "já passa",
+    "já está limpo",
+    "não há o que",
+    "não alterei nada",
+    "não fiz nenhuma alteração",
+    "sem mudança",
+    "exit 0",
+)
+
+
+def _deliberate_noop(msgs: list[str]) -> bool:
+    """True se a ÚLTIMA mensagem do motor concluir, de propósito, que não havia o que mudar
+    (issue já resolvida). Puro/determinístico. Lista vazia → False (no-op silencioso = falha)."""
+    if not msgs:
+        return False
+    ultima = msgs[-1].lower()
+    return any(marca in ultima for marca in _NOOP_MARKS)
+
+
+class DeliberateNoopDone(Exception):
+    """#455 (GAP 1): sinaliza que o motor olhou e, DE PROPÓSITO, não havia o que mudar (issue já
+    resolvida) — diff vazio + conclusão deliberada. O caller (``process_pr_run_tick``) trata como
+    SUCESSO: marca o run DONE, SEM PR, SEM falha. Distinto do no-op silencioso (#144 = FALHA)."""
+
+
 class GitOps(Protocol):
     async def prepare_branch(self, name: str) -> None: ...
     async def reset_to_base(self, base: str) -> None: ...  # limpa /work p/ a base (isolamento #225)
@@ -919,9 +953,25 @@ async def run_pr_cycle(
                 run.tenant, run.id, "message", now,
                 text=f"⚠️ secret-scan OVERRIDE humano: push liberado apesar de — {leak}",
             )
-        # #144: diff vazio = motor não editou nada → FALHA explícita (não revisa "o nada").
+        # #144/#455: diff vazio = o motor não editou nada. DISTINGUE dois casos pela ÚLTIMA mensagem
+        # do motor: (a) no-op DELIBERADO (olhou e a issue JÁ estava resolvida — ex.: pnpm audit já
+        # passa, deps já atualizadas) → SUCESSO sem PR (DONE), não "falha-fantasma"; (b) no-op
+        # SILENCIOSO (o motor quebrou e não fez nada, sem concluir) → FALHA explícita (#144
+        # preservado: não se revisa "o nada"). O sinal é determinístico (_deliberate_noop, sem LLM).
         diff_atual = await git.diff(base)
         if not diff_atual.strip():
+            msgs: list[str] = []
+            if store is not None:
+                events = await store.session_events(run.id, 0, 500)
+                msgs = [e.text for e in events if e.kind == "message" and e.text.strip()]
+            if _deliberate_noop(msgs):
+                if store is not None and now is not None:
+                    await store.append_session_event(
+                        run.tenant, run.id, "message", now,
+                        text="✅ Nada a mudar — issue já resolvida (sem diferença vs base); nenhum "
+                             "PR aberto.",
+                    )
+                raise DeliberateNoopDone  # caller marca DONE sem PR (SUCESSO, não FAILED)
             raise RuntimeError("motor não editou nada (diff vazio vs base) — nada a revisar")
         # MÉTRICA DE REUSO (Ponytail): quantas chamadas do código novo reusam símbolos já no repo —
         # KPI de "reuse-first" por run. Best-effort; ROBOTO_REUSE_METRIC=0 desliga.
@@ -1171,8 +1221,33 @@ async def run_pr_cycle(
                 # #144: open_pr falho NÃO vira PR nº 0 silencioso — propaga e FALHA o run (senão o
                 # review rodava sobre diff vazio). A msg do adapter traz o motivo real (422).
                 if isinstance(opened, Err):
-                    raise RuntimeError(f"open_pr falhou: {opened.error}")
-                state["pr"] = opened.value.id.number
+                    # #455 (GAP 2): o 422 "A pull request already exists"/"Validation Failed" NÃO é
+                    # falha — o motor já abriu o PR via `gh` no chat. Em vez de matar o run, acha o
+                    # PR aberto do branch (find_open_pr) e VINCULA-O ao run, seguindo o ciclo normal
+                    # (review/CI). Só vira falha se NÃO achar PR aberto (preserva #144).
+                    msg_err = str(opened.error.message)
+                    _ja_existe = (
+                        "422" in msg_err
+                        or "already exists" in msg_err.lower()
+                        or "validation failed" in msg_err.lower()
+                    )
+                    achado = (
+                        await github.find_open_pr(run.repo, branch) if _ja_existe else opened
+                    )
+                    if (
+                        _ja_existe and isinstance(achado, Ok) and achado.value is not None
+                    ):
+                        state["pr"] = achado.value.number
+                        if store is not None and now is not None:
+                            await store.append_session_event(
+                                run.tenant, run.id, "message", now,
+                                text=f"🔗 PR #{achado.value.number} já existia (aberto na "
+                                     "sessão) — vinculado ao run, seguindo o ciclo.",
+                            )
+                    else:
+                        raise RuntimeError(f"open_pr falhou: {opened.error}")
+                else:
+                    state["pr"] = opened.value.id.number
         number = state["pr"]
         diff = await github.get_pr_diff(PrId.github(run.repo, number))
         diff_text = diff.value if isinstance(diff, Ok) else ""
@@ -1595,6 +1670,12 @@ async def process_pr_run_tick(
             make_manager=make_manager,
             forge=forge, forge_host=forge_host,  # URL de display por forge (Q6)
         )
+    except DeliberateNoopDone:
+        # #455 (GAP 1): o motor olhou e a issue JÁ estava resolvida (diff vazio DELIBERADO) →
+        # SUCESSO sem PR. O feed ("✅ Nada a mudar…") já foi emitido no ciclo. Marca DONE e sai
+        # (não é FAILED).
+        await store.set_state(run.id, RunState.DONE, moment)
+        return
     except Exception as exc:  # noqa: BLE001 — motor travado (watchdog) / git / PR: tira de RUNNING
         # OBSERVABILIDADE: alguns erros (ex.: engine/CLI) têm str() vazio → a msg virava "execução
         # falhou:" sem nada (inútil p/ diagnóstico). Agora caímos no TIPO do erro + logamos o

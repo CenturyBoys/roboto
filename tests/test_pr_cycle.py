@@ -9,6 +9,7 @@ import pytest
 from roboto.agents.review import Finding
 from roboto.app.git_ops import GitError
 from roboto.app.pr_cycle import (
+    _deliberate_noop,
     _should_polish_minors,
     process_correct_tick,
     process_pr_run_tick,
@@ -1815,3 +1816,129 @@ async def test_pr_run_tick_token_fresh_falha_nao_derruba_o_ciclo() -> None:
         git_factory=lambda ws: _FakeGit(), now=lambda: _T0, ensure_token_fresh=_boom,
     )
     assert github.opened == 1  # seguiu o ciclo apesar do refresh falhar
+
+
+# --- #455 (GAP 1): no-op DELIBERADO (issue já resolvida) vira DONE, não FAILED ---
+def test_deliberate_noop_casa_as_marcas() -> None:
+    # cada marca de "nada a fazer / já resolvido" (na ÚLTIMA msg) conta como no-op deliberado.
+    for frase in (
+        "Analisei e não há nada a mudar aqui.",
+        "Conferi: nada a corrigir.",
+        "nada para corrigir",
+        "Conferido: já resolvido na base.",
+        "pnpm audit JÁ PASSA, deps atualizadas.",
+        "o repo já está limpo",
+        "não há o que fazer",
+        "não alterei nada",
+        "não fiz nenhuma alteração",
+        "sem mudança necessária",
+        "rodei o comando, exit 0.",
+    ):
+        assert _deliberate_noop(["msg qualquer no meio", frase]) is True, frase
+
+
+def test_deliberate_noop_rejeita_msg_generica_ou_vazia() -> None:
+    assert _deliberate_noop([]) is False  # sem msg = no-op SILENCIOSO → falha (#144)
+    assert _deliberate_noop(["Implementei o ajuste pedido."]) is False  # conclusão genérica
+    # só a ÚLTIMA msg manda: uma marca no MEIO não salva um final genérico (motor seguiu e quebrou).
+    assert _deliberate_noop(["nada a mudar", "agora deu erro e parei"]) is False
+
+
+async def test_noop_deliberado_vira_done_sem_pr() -> None:
+    # empty-diff + a última msg do motor conclui "já resolvido" → run DONE, SEM PR, SEM falha.
+    store = InMemoryStore()
+    run = await _run(store)
+    engine = StubEngine([
+        EngineEvent(EngineEventKind.MESSAGE, text="Não alterei nada: pnpm audit já passa."),
+        EngineEvent(EngineEventKind.FINISHED),
+    ])
+    git = _FakeGit()
+    git.diff_text = ""  # motor não editou nada
+    github = _FakeGithub()
+    await process_pr_run_tick(
+        engine, _SeqGateway([""]), github, store,  # type: ignore[arg-type]
+        tenant="acme", workdir_root="/work", reviewer="review",
+        git_factory=lambda ws: git, now=lambda: _T0,
+    )
+    assert store._runs[run.id].state is RunState.DONE  # type: ignore[attr-defined]  # SUCESSO
+    assert github.opened == 0  # nenhum PR aberto
+    assert git.pushes == []  # nem push
+    events = await store.session_events(run.id, 0, 90)
+    assert any("Nada a mudar" in e.text and "já resolvida" in e.text for e in events)
+
+
+async def test_noop_silencioso_sem_conclusao_ainda_falha() -> None:
+    # empty-diff SEM conclusão deliberada = motor quebrou mudo → FALHA explícita (#144 preservado).
+    store = InMemoryStore()
+    run = await _run(store)
+    engine = StubEngine([EngineEvent(EngineEventKind.FINISHED)])  # nenhuma msg de conclusão
+    git = _FakeGit()
+    git.diff_text = ""
+    github = _FakeGithub()
+    await process_pr_run_tick(
+        engine, _SeqGateway([""]), github, store,  # type: ignore[arg-type]
+        tenant="acme", workdir_root="/work", reviewer="review",
+        git_factory=lambda ws: git, now=lambda: _T0,
+    )
+    assert store._runs[run.id].state is RunState.FAILED  # type: ignore[attr-defined]
+    assert github.opened == 0
+
+
+# --- #455 (GAP 2): open_pr 422 "já existe" VINCULA o PR aberto em vez de falhar ---
+class _Github422(_FakeGithub):
+    """open_pr sempre devolve 422 ("já existe"); find_open_pr só acha o PR na 2ª chamada (a 1ª, da
+    idempotência, devolve None p/ o ciclo CHEGAR no open_pr). `found` None = nunca acha (falha)."""
+
+    def __init__(self, found: int | None) -> None:
+        super().__init__()
+        self._found = found
+        self.find_calls = 0
+
+    async def find_open_pr(self, repo: str, head_branch: str):  # type: ignore[no-untyped-def]
+        self.find_calls += 1
+        if self.find_calls == 1:
+            return Ok(None)  # idempotência inicial: ainda não vê o PR
+        return Ok(PrId.github(repo, self._found) if self._found is not None else None)
+
+    async def open_pr(  # type: ignore[override]
+        self, repo: str, *, title: str, body: str, head: str, base: str = "main",
+        draft: bool = False,
+    ):
+        return Err(Error("github", "open_pr acme/app: 422 A pull request already exists"))
+
+
+async def test_open_pr_422_vincula_pr_existente_e_segue() -> None:
+    store = InMemoryStore()
+    run = await _run(store)
+    engine = StubEngine([EngineEvent(EngineEventKind.FINISHED)])
+    github = _Github422(found=77)
+    result = await run_pr_cycle(
+        engine=engine, gateway=_SeqGateway([""]), github=github, git=_FakeGit(),  # type: ignore[arg-type]
+        run=run, workdir="/work/acme/app", reviewer="review", store=store, now=_T0,
+    )
+    assert result.approved is True  # seguiu o ciclo (review/CI), não falhou
+    assert result.pr is not None and result.pr.number == 77  # vinculou o PR existente
+    assert github.opened == 0  # open_pr devolveu 422, não contou
+    # vinculou via set_execution_pr (como o caminho de sucesso)
+    pr = await store.get_execution_pr(run.id)
+    assert pr is not None and pr.number == 77
+    events = await store.session_events(run.id, 0, 90)
+    assert any("#77 já existia" in e.text and "vinculado" in e.text for e in events)
+
+
+async def test_open_pr_422_sem_pr_aberto_mantem_a_falha() -> None:
+    # 422 mas find_open_pr não acha NADA → preserva a falha original (#144: não revisa "o nada").
+    store = InMemoryStore()
+    run = await _run(store)
+    engine = StubEngine([EngineEvent(EngineEventKind.FINISHED)])
+    github = _Github422(found=None)
+    raised = False
+    try:
+        await run_pr_cycle(
+            engine=engine, gateway=_SeqGateway([""]), github=github, git=_FakeGit(),  # type: ignore[arg-type]
+            run=run, workdir="/work/acme/app", reviewer="review", store=store, now=_T0,
+        )
+    except RuntimeError:
+        raised = True
+    assert raised
+    assert github.opened == 0
