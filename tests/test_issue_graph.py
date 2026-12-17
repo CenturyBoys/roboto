@@ -190,6 +190,21 @@ async def test_tree_degrades_when_native_fails() -> None:
     assert {(e["from"], e["to"], e["kind"]) for e in data["edges"]} == {(1, 2, "epic-child")}
 
 
+async def test_tree_esconde_issue_finalizada_status_done() -> None:
+    # #455: issue com `status:done` SAI do mapa (finalizada = finalizada), mesmo que o GitHub a
+    # mantenha OPEN — caso do Dependency Dashboard (bot Renovate nunca fecha). Fica só a aberta.
+    store = InMemoryStore()
+    src = _FakeIssues(
+        full=[
+            (1, "Épico X", "guarda-chuva", ["epic"], "open"),
+            (97, "Dependency Dashboard", "painel do renovate", ["status:done"], "open"),
+        ]
+    )
+    async with _client(store, src) as c:
+        data = (await c.get("/issues/tree", headers=_AUTH)).json()
+    assert [n["number"] for n in data["nodes"]] == [1]  # a #97 (status:done) não aparece
+
+
 async def test_tree_boot_computa_sob_demanda_e_cacheia() -> None:
     # cache vazio (boot): o endpoint computa UMA vez (bate no "GitHub") e popula o snapshot.
     store = InMemoryStore()

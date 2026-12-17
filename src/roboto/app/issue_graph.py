@@ -42,6 +42,14 @@ def _epic_node(title: str, labels: Sequence[str], is_parent: bool) -> bool:
     return bool(_EPIC_TITLE.search(title or ""))
 
 
+def is_done_issue(labels: Sequence[str]) -> bool:
+    """A issue está FINALIZADA pela frota (label `status:done`)? O mapa esconde essas — issue
+    finalizada SAI do mapa, igual a uma fechada. Cobre o caso do Dependency Dashboard (o bot do
+    Renovate mantém a issue OPEN pra sempre) e qualquer issue que a frota concluiu mas o GitHub não
+    auto-fechou. (#455)"""
+    return any((lab or "").strip().lower() == "status:done" for lab in labels)
+
+
 @dataclass(frozen=True)
 class RawIssue:
     """Issue aberta crua, como vem do GitHub (precisa do CORPO p/ parsear as nossas deps)."""
@@ -122,7 +130,7 @@ def build_graph(
 
     for i in issues:
         for epic in epic_parents(i.body):  # "Parte do épico #N": N (pai) → esta (filha)
-            add(epic, i.number, "epic-child")
+            add(epic, i.number, "epic-child")  # épico pode estar off-page: a aresta ainda informa
         for blocker in blocked_by(i.body):  # "Depende de #N": esta (filha) → N (bloqueadora)
             # só é bloqueio se a dep está ABERTA (está em `known` = issues abertas). Dep FECHADA já
             # foi resolvida → não vira aresta/⛔ (o #286 fechado seguia travando a #287 no mapa).
