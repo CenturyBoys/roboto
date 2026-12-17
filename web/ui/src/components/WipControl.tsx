@@ -6,8 +6,8 @@ import { useToast } from './ui/toast'
 
 // Paralelismo (WIP, trilha J): quantos runs rodam EM PARALELO. 0 = sem limite; 1 = sequencial (um
 // por vez); N = no máx N concorrentes. Apresentado VISUALMENTE (ícones) p/ quem configura entender
-// de cara o que é sequencial × paralelo. O valor vale 100% no PRÓXIMO restart (laço lê no boot) —
-// a UI avisa, mas sempre PERSISTE (app_config + env), como a autonomia.
+// de cara o que é sequencial × paralelo. Vale NA HORA (o laço relê o env por-tick) e PERSISTE
+// (app_config + env), como a autonomia.
 
 type Preset = { value: number; icon: IconName; label: string; hint: string }
 
@@ -126,7 +126,7 @@ export function WipControl() {
           ? 'carregando…'
           : 'Atual: ' +
             (limit === 0 ? 'sem limite' : limit === 1 ? 'sequencial (1)' : `até ${limit}`) +
-            '. Aplica nos próximos runs — o cap do laço em execução pode exigir reiniciar o motor.'}
+            '. Vale na hora (sem reiniciar) e nos próximos despachos.'}
       </p>
     </Card>
   )

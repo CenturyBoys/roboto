@@ -437,9 +437,8 @@ def console_routes(
         return JSONResponse({"wip_limit": _wip_now()})
 
     async def wip_set(request: Request) -> JSONResponse:
-        # Persiste no app_config + aplica no os.environ (fonte única, como a autonomia). PORÉM o
-        # laço live lê `config.wip_limit` no BOOT (runtime) e o passa adiante — mudar aqui NÃO
-        # re-cabeia o cap do laço em execução; vale 100% no PRÓXIMO restart. A UI avisa disso.
+        # Persiste no app_config + aplica no os.environ (fonte única, como a autonomia). O laço LIVE
+        # relê `ROBOTO_WIP_LIMIT` do env POR-TICK (runtime._wip_now) → vale NA HORA, sem restart.
         if _unauthorized(request):
             return JSONResponse({"error": "unauthorized"}, status_code=401)
         payload = await request.json()

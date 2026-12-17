@@ -613,6 +613,13 @@ async def _run_daemon(config: Config, store: Store) -> None:
             margin = int(os.environ.get("ROBOTO_TOKEN_SPAWN_MARGIN_MS", "") or 60 * 60 * 1000)
             await _sync_sub_token(margin, "pré-spawn")
 
+        def _wip_now() -> int:
+            # paralelismo (WIP, J) LIVE: relê do env POR-TICK (o /wip atualiza o os.environ) — senão
+            # o cap ficava preso no valor do boot e mudar no cockpit só valia após restart (igual à
+            # autonomia, que já relê). Robusto a env sujo (não-dígito → cai no valor do boot).
+            raw = os.environ.get("ROBOTO_WIP_LIMIT", "")
+            return int(raw) if raw.isdigit() else config.wip_limit
+
         async def _run_impl() -> None:
             # ciclo completo: motor->git->PR->review(≠autor)->correção. Merge = gate humano (D7).
             await process_pr_run_tick(
@@ -626,7 +633,7 @@ async def _run_daemon(config: Config, store: Store) -> None:
                 git_factory=lambda ws: SubprocessGit(ws),
                 now=_now,
                 base=config.base_branch,
-                wip_limit=config.wip_limit,  # backpressure (J)
+                wip_limit=_wip_now(),  # backpressure (J) — LIVE (relê por-tick; /wip vale na hora)
                 self_assign_login=config.bot_login,  # self-assign ao assumir (#150)
                 persona=config.impl_persona,  # âncora de papel (A/B atrás de flag)
                 decider=refine_decider,  # Jev degrau-2 do tier (#242); None = só determinístico
@@ -795,7 +802,7 @@ async def _run_daemon(config: Config, store: Store) -> None:
             _autonomy_now = os.environ.get("ROBOTO_AUTONOMY", "free")
             await process_driver_tick(
                 store, _issue_provider, tenant=config.tenant, repos=poll_repos, now=_now,
-                budget_usd=_epic_budget, wip_limit=config.wip_limit, autonomy=_autonomy_now,
+                budget_usd=_epic_budget, wip_limit=_wip_now(), autonomy=_autonomy_now,
             )
 
         async def _run_budget_guard() -> None:
