@@ -6,6 +6,7 @@ mesma ``Store`` depois — a troca é por interface (determinismo primeiro).
 
 from __future__ import annotations
 
+from collections.abc import Sequence
 from dataclasses import replace
 from datetime import datetime, timedelta
 from typing import Any, Protocol
@@ -188,6 +189,13 @@ class Store(Protocol):
 
     # nº de runs de um agente p/ um alvo (repo+issue_id) — bound de auto-correção por PR (#233)
     async def count_runs(self, tenant: str, repo: str, issue_id: str, agent: str) -> int: ...
+
+    # tentativas REAIS de correção por PR: igual a count_runs("correct"), mas DESCONTA os runs que
+    # morreram em INFRA (worktree/disco/setup) antes de corrigir de fato — eles não são "teimosia",
+    # não podem gastar o cap (#455). Infra = run FAILED com um evento batendo `infra_markers`.
+    async def count_correct_attempts(
+        self, tenant: str, repo: str, issue_id: str, *, infra_markers: Sequence[str]
+    ) -> int: ...
 
     async def get_app_config(self) -> dict[str, str]: ...
 
@@ -740,6 +748,29 @@ class InMemoryStore:
             and r.issue_id == issue_id
             and r.agent == agent
         )
+
+    async def count_correct_attempts(
+        self, tenant: str, repo: str, issue_id: str, *, infra_markers: Sequence[str]
+    ) -> int:
+        corrects = [
+            r
+            for r in self._runs.values()
+            if r.tenant == tenant
+            and r.repo == repo
+            and r.issue_id == issue_id
+            and r.agent == "correct"
+        ]
+        total = 0
+        for r in corrects:
+            if r.state == RunState.FAILED and any(
+                m in e.text
+                for e in self._session_events
+                if e.execution_id == r.id
+                for m in infra_markers
+            ):
+                continue  # morreu em infra antes de corrigir — não conta como tentativa
+            total += 1
+        return total
 
     async def get_app_config(self) -> dict[str, str]:
         # chokepoint da cifra (RNF3): com cipher, decifra os valores-segredo (claro p/ o chamador);

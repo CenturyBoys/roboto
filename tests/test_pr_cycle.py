@@ -1588,6 +1588,51 @@ async def test_correct_tick_bound_escalates_after_max_attempts() -> None:
     assert any(r.state is RunState.FAILED for r in store._runs.values())
 
 
+async def test_correct_tick_falhas_de_infra_nao_gastam_o_bound() -> None:
+    # #455: 3 correct morreram em INFRA (colisão de worktree) ANTES de corrigir → NÃO são teimosia e
+    # não podem gastar o cap. O 4º (1ª tentativa REAL) tem que corrigir, não escalar p/ humano.
+    store = InMemoryStore()
+    for i in range(3):  # 3 correct FAILED por infra (worktree) — não contam como tentativa
+        ev = GithubEvent(
+            tenant="acme", repo="acme/app", issue_id="221",
+            agent="correct", idempotency_key=f"infra-{i}",
+        )
+        r, _ = await store.insert_run_if_absent(ev, _T0)
+        await store.set_state(r.id, RunState.FAILED, _T0)
+        await store.append_session_event(
+            "acme", r.id, "message", _T0,
+            text="⚠️ execução falhou: roboto/run-44 already used by worktree",
+        )
+    ev = GithubEvent(
+        tenant="acme", repo="acme/app", issue_id="221", agent="correct", idempotency_key="real"
+    )
+    run, _ = await store.insert_run_if_absent(ev, _T0)
+    engine = StubEngine(
+        [
+            EngineEvent(EngineEventKind.MESSAGE, text="corrigido"),
+            EngineEvent(EngineEventKind.FINISHED),
+        ]
+    )
+    git, github = _FakeGit(), _FakeGithub()
+    github.ci_errs = "✖ verify: ainda vermelha"  # CI vermelha: sem o fix, o bound estouraria
+    await process_correct_tick(
+        engine,
+        # review(aprova) -> triagem(NOSSO) -> corrige -> re-review(aprova) -> VERIFYING
+        _SeqGateway(["", _TRIAGE_NOSSO, ""]),  # type: ignore[arg-type]
+        github,
+        store,
+        tenant="acme",
+        workdir_root="/work",
+        reviewer="review",
+        git_factory=lambda ws: git,
+        now=lambda: _T0,
+    )
+    assert len(engine.started) == 1  # corrigiu (não escalou mudo)
+    assert git.pushes == ['feature/pr-221']  # empurrou o fix
+    assert not any("🚩" in c and "humano" in c for c in github.comments)  # NÃO escalou
+    assert store._runs[run.id].state is RunState.VERIFYING
+
+
 async def test_correct_tick_ci_nao_nosso_abre_issue_e_nao_corrige() -> None:
     # pedido do dono: vuln de dep PRÉ-EXISTENTE (pnpm audit) não é nosso código → o AGENTE tria e a
     # política NÃO força este PR a consertar; abre issue dedicada (dedup) e segue.

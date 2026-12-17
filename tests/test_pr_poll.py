@@ -135,6 +135,36 @@ async def test_cap_para_de_enfileirar_correct_apos_N_tentativas() -> None:
     assert len(correct_runs) == 3
 
 
+async def test_cap_ignora_correct_que_morreu_em_infra() -> None:
+    # #455: os 3 correct anteriores morreram em INFRA (colisão de worktree) antes de corrigir — não
+    # são tentativa real, não gastam o cap. O poll AINDA enfileira um correct (não barra mudo).
+    from roboto.orchestrator.model import GithubEvent, RunState
+
+    store = InMemoryStore()
+    for i in range(3):
+        ev = GithubEvent(
+            tenant="acme", repo="acme/app", issue_id="77", agent="correct", idempotency_key=f"c{i}"
+        )
+        r, _ = await store.insert_run_if_absent(ev, _T0)
+        await store.set_state(r.id, RunState.FAILED, _T0)
+        await store.append_session_event(
+            "acme", r.id, "message", _T0,
+            text="⚠️ execução falhou: roboto/run-44 already used by worktree",
+        )
+    gh = _FakeGH([(77, "shaNovo", "alice")], ci_failed=True)
+    await process_pr_poll_tick(
+        gh, store, tenant="acme", repos=["acme/app"], now=lambda: _T0,
+        debounce_seconds=1800, max_correct=3,
+    )
+    await process_pr_poll_tick(
+        gh, store, tenant="acme", repos=["acme/app"], now=lambda: _T0 + timedelta(minutes=1),
+        debounce_seconds=1800, max_correct=3,
+    )
+    # enfileirou mais um correct (as 3 falhas de infra não contaram) — 4 no total
+    correct_runs = [r for r in await store.list_runs("acme", 20) if r.agent == "correct"]
+    assert len(correct_runs) == 4
+
+
 async def test_pr_dirty_enfileira_conflict_resolve() -> None:
     # DEADLOCK do #582: PR 'dirty' (conflito) → o review bloqueia (não aprova) e o auto-merge só
     # resolve em APROVADO → encalha. Agora o poll enfileira um `conflict` no dirty (independente de

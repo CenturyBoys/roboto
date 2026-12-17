@@ -51,6 +51,7 @@ from roboto.app.engine_loop import guarded_events
 from roboto.app.git_ops import GitError
 from roboto.app.hygiene import guard_disk_precheck
 from roboto.app.i18n_assist import apply_i18n_stubs
+from roboto.app.infra_signals import INFRA_FAIL_SINAIS
 from roboto.app.jev_guard import assess as assess_risk
 from roboto.app.manager import (
     MakeManager,
@@ -1951,7 +1952,9 @@ async def process_correct_tick(
         # bloqueador) → para e escala p/ humano. Antes só escalava com `ci_errs`, então um juiz que
         # achava bloqueador novo a cada rodada (sem CI) re-disparava pra sempre (#254). O ganho da
         # auto-correção zera por falta de CONTEXTO, não de tentativas.
-        prior = await store.count_runs(run.tenant, run.repo, str(pr_number), "correct")
+        prior = await store.count_correct_attempts(
+            run.tenant, run.repo, str(pr_number), infra_markers=INFRA_FAIL_SINAIS
+        )
         if prior > _CORRECT_MAX_ATTEMPTS and (ci_errs or not verdict.approved):
             motivo = "a CI segue vermelha" if ci_errs else "o review ainda aponta bloqueadores"
             await github.comment_pr(
@@ -1973,7 +1976,7 @@ async def process_correct_tick(
         prompt = _correct_prompt(run.repo, pr_number, workdir, issues)
         # DEGRAU DE ESCALONAMENTO (#242 Fatia 3): 1ª correção no modelo base; da 2ª em diante (não
         # convergiu), a correção sobe pro MODELO FORTE antes de bater o bound e escalar p/ humano.
-        # `prior` conta os runs de correct deste PR (inclui este).
+        # `prior` conta as tentativas REAIS deste PR (inclui esta; desconta falhas de infra).
         _forte_default = "openrouter,anthropic/claude-sonnet-4.6"
         modelo_forte = os.environ.get("ROBOTO_STRONG_MODEL", _forte_default)
         # mesmo guard do ciclo de impl: id forte ausente do ccr → fallback p/ base (senão a 2ª

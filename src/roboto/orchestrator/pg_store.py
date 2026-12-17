@@ -8,6 +8,7 @@ dentro do lock, sem corrida entre workers). Schema = ``migrations/0001_init.sql`
 from __future__ import annotations
 
 import json
+from collections.abc import Sequence
 from datetime import datetime, timedelta
 from typing import Any
 
@@ -728,6 +729,29 @@ class PostgresStore:
                 repo,
                 issue_id,
                 agent,
+            )
+            return int(n or 0)
+
+    async def count_correct_attempts(
+        self, tenant: str, repo: str, issue_id: str, *, infra_markers: Sequence[str]
+    ) -> int:
+        # tentativas REAIS: correct runs que NÃO morreram em infra. Infra = FAILED com um evento
+        # cujo texto casa qualquer marcador (ILIKE ANY sobre o array de padrões). (#455)
+        patterns = ["%" + m + "%" for m in infra_markers]
+        async with self._pool.acquire() as conn:
+            n = await conn.fetchval(
+                """
+                SELECT COUNT(*) FROM run r
+                WHERE r.tenant = $1 AND r.repo = $2 AND r.issue_id = $3 AND r.agent = 'correct'
+                AND NOT (
+                    r.state = 'failed'
+                    AND EXISTS (
+                        SELECT 1 FROM session_event e
+                        WHERE e.execution_id = r.id AND e.text ILIKE ANY($4::text[])
+                    )
+                )
+                """,
+                tenant, repo, issue_id, patterns,
             )
             return int(n or 0)
 
