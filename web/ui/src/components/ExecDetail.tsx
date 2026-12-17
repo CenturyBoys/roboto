@@ -91,14 +91,28 @@ export function ExecDetail({
     return () => clearInterval(t)
   }, [load, data?.execution.state, data?.live])
 
-  // cabeçalho da issue (título+descrição) p/ o 1º card da thread — degrada em silêncio se falhar.
+  // cabeçalho da issue (título+descrição) p/ o 1º card da thread + o DoR que GATEIA o DorGate.
+  // Re-busca enquanto um REFINO está em curso e quando ele CONCLUI: o refino aplica o DoR, então sem
+  // re-buscar o `dor` ficava preso em "não pronto" e o botão "Implementar" só aparecia saindo e
+  // voltando (#455). Degrada em silêncio se falhar.
   useEffect(() => {
     if (issueNum === null) {
       setIssue(null)
       return
     }
-    getIssue(issueNum).then(setIssue).catch(() => setIssue(null))
-  }, [issueNum])
+    void getIssue(issueNum).then(setIssue).catch(() => setIssue(null))
+    const st = data?.execution.state
+    const isRefine = data?.execution.agent === 'refine'
+    const terminal = st === 'done' || st === 'failed' || st === 'abandoned'
+    // refino ativo → poll do DoR (aparece o botão assim que fica pronto); a mudança de `state` p/
+    // terminal re-dispara este efeito e faz a última busca (pega o DoR recém-aplicado).
+    if (!isRefine || terminal) return
+    const t = setInterval(
+      () => void getIssue(issueNum).then(setIssue).catch(() => {}),
+      4000,
+    )
+    return () => clearInterval(t)
+  }, [issueNum, data?.execution.agent, data?.execution.state])
 
   useEffect(() => {
     void loadIssueFeed()

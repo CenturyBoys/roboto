@@ -28,10 +28,12 @@ const DETAIL = {
 
 let posted: string[] = []
 let fetchedEvents = false // vira true quando o feed da issue (/events) é (re)buscado
+let issueDor: Record<string, unknown> = {} // DoR devolvido pelo getIssue (controlável por teste)
 
 beforeEach(() => {
   posted = []
   fetchedEvents = false
+  issueDor = {}
   localStorage.setItem('rtok', 't')
   vi.stubGlobal('confirm', () => true)
   vi.stubGlobal(
@@ -44,11 +46,20 @@ beforeEach(() => {
       }
       const body = u.endsWith('/allow-secret')
         ? { id: 21, state: 'queued' }
-        : u.endsWith('/events')
-          ? { events: [], phases: {} }
-          : /\/issues\/\d+$/.test(u) // getIssue (card de cabeçalho): título+descrição
-            ? { number: 231, title: 'Tela de resgate', body: 'Descrição da issue 231.', dor: {} }
-            : DETAIL
+        : u.endsWith('/healthz') // getHealth (DorGate auto-busca a autonomia)
+          ? { ok: true, mode: 'running', autonomy: 'free', wip_limit: 0 }
+          : u.endsWith('/readiness') // getReadiness (DorGate standalone)
+            ? { ready: !!issueDor.ready, missing: [], blockers: [], has_pending_proposal: false }
+            : u.endsWith('/events')
+              ? { events: [], phases: {} }
+              : /\/issues\/\d+$/.test(u) // getIssue (card de cabeçalho): título+descrição + DoR
+                ? {
+                    number: 231,
+                    title: 'Tela de resgate',
+                    body: 'Descrição da issue 231.',
+                    dor: issueDor,
+                  }
+                : DETAIL
       return new Response(JSON.stringify(body), {
         status: 200,
         headers: { 'content-type': 'application/json' },
@@ -104,4 +115,18 @@ test('"ver descrição completa" abre a descrição numa TELA própria (overlay)
   expect(dialog).toHaveTextContent('Descrição da issue 231.')
   fireEvent.keyDown(dialog, { key: 'Escape' }) // Esc fecha (ganho do Dialog acessível)
   await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull())
+})
+
+test('refino concluído com DoR pronto → o botão Implementar aparece no footer (sem sair/voltar, #455)', async () => {
+  // o refino aplicou o DoR; o ExecDetail re-busca a issue e o DorGate mostra "Implementar" na hora.
+  DETAIL.secret_blocked = false
+  DETAIL.execution.agent = 'refine'
+  DETAIL.execution.state = 'done'
+  issueDor = { ready: true, missing: [] }
+  render(<ExecDetail id={21} onBack={() => {}} onOpenRun={() => {}} />)
+  expect(await screen.findByText('Implementar')).toBeInTheDocument()
+  // restaura p/ os outros testes (DETAIL é compartilhado no módulo)
+  DETAIL.secret_blocked = true
+  DETAIL.execution.agent = 'impl'
+  DETAIL.execution.state = 'failed'
 })
