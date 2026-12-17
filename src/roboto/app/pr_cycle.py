@@ -51,7 +51,7 @@ from roboto.app.engine_loop import guarded_events
 from roboto.app.git_ops import GitError
 from roboto.app.hygiene import guard_disk_precheck
 from roboto.app.i18n_assist import apply_i18n_stubs
-from roboto.app.infra_signals import INFRA_FAIL_SINAIS
+from roboto.app.infra_signals import NAO_TENTATIVA_SINAIS
 from roboto.app.jev_guard import assess as assess_risk
 from roboto.app.manager import (
     MakeManager,
@@ -1972,7 +1972,7 @@ async def process_correct_tick(
         # achava bloqueador novo a cada rodada (sem CI) re-disparava pra sempre (#254). O ganho da
         # auto-correção zera por falta de CONTEXTO, não de tentativas.
         prior = await store.count_correct_attempts(
-            run.tenant, run.repo, str(pr_number), infra_markers=INFRA_FAIL_SINAIS
+            run.tenant, run.repo, str(pr_number), infra_markers=NAO_TENTATIVA_SINAIS
         )
         if prior > _CORRECT_MAX_ATTEMPTS and (ci_errs or not verdict.approved):
             motivo = "a CI segue vermelha" if ci_errs else "o review ainda aponta bloqueadores"

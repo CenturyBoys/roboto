@@ -191,8 +191,8 @@ class Store(Protocol):
     async def count_runs(self, tenant: str, repo: str, issue_id: str, agent: str) -> int: ...
 
     # tentativas REAIS de correção por PR: igual a count_runs("correct"), mas DESCONTA os runs que
-    # morreram em INFRA (worktree/disco/setup) antes de corrigir de fato — eles não são "teimosia",
-    # não podem gastar o cap (#455). Infra = run FAILED com um evento batendo `infra_markers`.
+    # NÃO foram tentativa de verdade — morreram em infra (worktree/disco) ou só bateram o próprio
+    # cap e escalaram. Não são teimosia, não gastam o cap (#455). = FAILED batendo `infra_markers`.
     async def count_correct_attempts(
         self, tenant: str, repo: str, issue_id: str, *, infra_markers: Sequence[str]
     ) -> int: ...

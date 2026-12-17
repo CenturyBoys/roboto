@@ -17,7 +17,7 @@ from collections.abc import Callable
 from dataclasses import dataclass, replace
 from datetime import datetime, timedelta
 
-from roboto.app.infra_signals import INFRA_FAIL_SINAIS
+from roboto.app.infra_signals import NAO_TENTATIVA_SINAIS
 from roboto.issues.port import PrId, PullRequestProvider
 from roboto.orchestrator.model import GithubEvent, PrState
 from roboto.orchestrator.store import Store
@@ -162,7 +162,7 @@ async def process_pr_poll_tick(
                 # (4 correct no mesmo PR). Deixa pro humano; o run fica FAILED e o PR aberto. Conta
                 # só tentativas REAIS: falha de infra (worktree/disco) não gasta o cap (#455).
                 tentativas = await store.count_correct_attempts(
-                    tenant, repo, str(number), infra_markers=INFRA_FAIL_SINAIS
+                    tenant, repo, str(number), infra_markers=NAO_TENTATIVA_SINAIS
                 )
                 if tentativas >= max_correct:
                     if (tenant, repo, number) not in _correct_cap_warned:
