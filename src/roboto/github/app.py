@@ -18,6 +18,22 @@ from roboto.orchestrator.model import Error
 from roboto.result import Err, Ok, Result
 
 
+def tail_ci_log(texto: str, *, max_linhas: int = 60, max_chars: int = 2000) -> str:
+    """Extrai o TRECHO útil do log de um job de CI que FALHOU: tira o timestamp ISO que o GitHub
+    Actions prefixa em cada linha e fica com o FIM (onde mora o erro real, ex.: a msg do Postgres/
+    tsc). Puro/testável, sem rede. O log vem como ``2026-..Z <conteúdo>`` por linha."""
+    linhas: list[str] = []
+    for raw in texto.splitlines():
+        s = raw.rstrip()
+        if not s.strip():
+            continue
+        # linha do Actions: "2026-12-17T16:18:43.57Z <conteúdo>" → corta o timestamp ISO do começo
+        if len(s) > 20 and s[:4].isdigit() and s[4] == "-" and s[10:11] == "T" and " " in s:
+            s = s.split(" ", 1)[1]
+        linhas.append(s)
+    return "\n".join(linhas[-max_linhas:])[-max_chars:]
+
+
 @dataclass(frozen=True)
 class IssueRef:
     repo: str
@@ -388,12 +404,15 @@ class GithubAppClient:
                 await client.aclose()
 
     async def _ci_via_actions(
-        self, client: httpx.AsyncClient, repo: str, sha: str, hdr: dict[str, str]
+        self, client: httpx.AsyncClient, repo: str, sha: str, hdr: dict[str, str],
+        *, with_logs: bool = False,
     ) -> tuple[bool, str]:
         """FALLBACK quando falta a permissão `Checks:read` (API de check-runs dá 403): lê o status
         da CI pela API de ACTIONS (precisa só de `Actions:read`, que o token do fleet costuma ter).
-        Granularidade = WORKFLOW (não job), mas basta p/ saber se falhou e p/ a triagem classificar.
-        Devolve `(algum_falhou, resumo_dos_que_falharam)`."""
+        Com `with_logs` (caminho da CORREÇÃO), BAIXA o log do(s) job(s) que falharam e extrai o ERRO
+        REAL (ex.: a msg do Postgres/tsc) — senão a correção fica cega (adivinha e não fecha o PR,
+        #455). Sem isso (caminho do POLL, a cada 60s) fica só no WORKFLOW (barato). Devolve
+        `(algum_falhou, resumo)`."""
         resp = await client.get(
             f"{self._api}/repos/{repo}/actions/runs",
             headers=hdr, params={"head_sha": sha, "per_page": "50"},
@@ -401,12 +420,62 @@ class GithubAppClient:
         resp.raise_for_status()
         runs = resp.json().get("workflow_runs", [])
         ruins = [r for r in runs if r.get("conclusion") in ("failure", "timed_out")]
-        resumo = "\n".join(
-            f"✖ {r.get('name', 'workflow')}: {r.get('conclusion')}"
-            + (f" ({r.get('html_url')})" if r.get("html_url") else "")
-            for r in ruins
-        )
-        return bool(ruins), resumo[:2000]
+        linhas: list[str] = []
+        for r in ruins:
+            cab = f"✖ {r.get('name', 'workflow')}: {r.get('conclusion')}"
+            if r.get("html_url"):
+                cab += f" ({r.get('html_url')})"
+            linhas.append(cab)
+            if with_logs:
+                detalhe = await self._ci_failed_log(client, repo, int(r.get("id") or 0), hdr)
+                if detalhe:
+                    linhas.append(detalhe)
+        return bool(ruins), "\n".join(linhas)[:4000]
+
+    async def _ci_failed_log(
+        self, client: httpx.AsyncClient, repo: str, run_id: int, hdr: dict[str, str]
+    ) -> str:
+        """Baixa o LOG do(s) job(s) que FALHARAM num workflow run e devolve o trecho do erro (via
+        `tail_ci_log`). É o equivalente a `gh run view --log-failed`, só com `Actions:read`.
+        Best-effort: sem run_id / erro de rede / sem log → '' (a correção segue com o resumo)."""
+        if not run_id:
+            return ""
+        try:
+            jr = await client.get(
+                f"{self._api}/repos/{repo}/actions/runs/{run_id}/jobs",
+                headers=hdr, params={"per_page": "50"},
+            )
+            jr.raise_for_status()
+            jobs = [
+                j for j in jr.json().get("jobs", [])
+                if j.get("conclusion") in ("failure", "timed_out")
+            ]
+        except httpx.HTTPError:
+            return ""
+        partes: list[str] = []
+        for j in jobs[:2]:  # no máx 2 jobs falhos (bound de custo — logs podem ser grandes)
+            jid = int(j.get("id") or 0)
+            if not jid:
+                continue
+            passo = next(
+                (s.get("name") for s in (j.get("steps") or [])
+                 if s.get("conclusion") in ("failure", "timed_out")),
+                "",
+            )
+            try:
+                lg = await client.get(
+                    f"{self._api}/repos/{repo}/actions/jobs/{jid}/logs",
+                    headers=hdr, follow_redirects=True,
+                )
+                if lg.status_code != 200:
+                    continue
+                trecho = tail_ci_log(lg.text)
+            except httpx.HTTPError:
+                continue
+            if trecho:
+                cab = f"  job {j.get('name', '')}" + (f" · passo '{passo}'" if passo else "")
+                partes.append(cab + ":\n" + trecho)
+        return "\n".join(partes)
 
     async def checks_failed(self, repo: str, sha: str) -> Result[bool, Error]:
         """True se algum check-run do commit falhou (gatilho check_suite failed, #166).
@@ -452,8 +521,8 @@ class GithubAppClient:
             cr = await client.get(
                 f"{self._api}/repos/{repo}/commits/{sha}/check-runs", headers=hdr
             )
-            if cr.status_code == 403:  # sem Checks:read → resumo (workflow+conclusão) via Actions
-                _, resumo = await self._ci_via_actions(client, repo, sha, hdr)
+            if cr.status_code == 403:  # sem Checks:read → via Actions, COM o log do job que falhou
+                _, resumo = await self._ci_via_actions(client, repo, sha, hdr, with_logs=True)
                 return Ok(resumo)
             cr.raise_for_status()
             partes: list[str] = []
