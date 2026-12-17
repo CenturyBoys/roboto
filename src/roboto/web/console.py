@@ -2009,12 +2009,15 @@ def console_routes(
                     status_code=409,
                 )
         when = datetime.now(UTC)
+        # prefixo `human-correct`: disparo EXPLÍCITO do operador → process_correct_tick ignora o cap
+        # de tentativas (o cap é anti-spam do POLLER; o humano re-disparando É a "decisão humana" a
+        # que o próprio bound defere). (#455)
         ev = GithubEvent(
             tenant=tenant,
             repo=repo,
             issue_id=str(number),
             agent="correct",
-            idempotency_key=f"correct:{repo}:{number}:{when.isoformat()}",
+            idempotency_key=f"human-correct:{repo}:{number}:{when.isoformat()}",
         )
         run, _ = await store.insert_run_if_absent(ev, when)
         return JSONResponse({"run_id": run.id})

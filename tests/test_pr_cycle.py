@@ -1633,6 +1633,44 @@ async def test_correct_tick_bound_escalates_after_max_attempts() -> None:
     assert any(r.state is RunState.FAILED for r in store._runs.values())
 
 
+async def test_correct_tick_disparo_humano_ignora_o_bound() -> None:
+    # #455: o cap é anti-spam do POLLER. Um disparo EXPLÍCITO do humano (idempotency_key
+    # 'human-correct') passa reto pelo bound — re-disparar É a "decisão humana" a que ele defere
+    # (ex.: consertei o harness e quero tentar de novo).
+    store = InMemoryStore()
+    for i in range(4):  # 4 correct FAILED "reais" (sem marcador) → prior > cap p/ um poll comum
+        ev = GithubEvent(
+            tenant="acme", repo="acme/app", issue_id="221",
+            agent="correct", idempotency_key=f"poll-{i}",
+        )
+        r, _ = await store.insert_run_if_absent(ev, _T0)
+        await store.set_state(r.id, RunState.FAILED, _T0)
+    ev = GithubEvent(
+        tenant="acme", repo="acme/app", issue_id="221", agent="correct",
+        idempotency_key="human-correct:acme/app:221:now",
+    )
+    run, _ = await store.insert_run_if_absent(ev, _T0)
+    engine = StubEngine(
+        [
+            EngineEvent(EngineEventKind.MESSAGE, text="corrigido"),
+            EngineEvent(EngineEventKind.FINISHED),
+        ]
+    )
+    git, github = _FakeGit(), _FakeGithub()
+    github.ci_errs = "✖ verify: ainda vermelha"  # sem o override, bateria o bound e escalaria
+    await process_correct_tick(
+        engine,
+        _SeqGateway(["", _TRIAGE_NOSSO, ""]),  # type: ignore[arg-type]
+        github, store,
+        tenant="acme", workdir_root="/work", reviewer="review",
+        git_factory=lambda ws: git, now=lambda: _T0,
+    )
+    assert len(engine.started) == 1  # corrigiu (ignorou o cap)
+    assert git.pushes == ["feature/pr-221"]
+    assert not any("🚩" in c and "humano" in c for c in github.comments)  # NÃO escalou
+    assert store._runs[run.id].state is RunState.VERIFYING
+
+
 async def test_correct_tick_falhas_de_infra_nao_gastam_o_bound() -> None:
     # #455: 3 correct morreram em INFRA (colisão de worktree) ANTES de corrigir → NÃO são teimosia e
     # não podem gastar o cap. O 4º (1ª tentativa REAL) tem que corrigir, não escalar p/ humano.

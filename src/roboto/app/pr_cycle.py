@@ -1974,7 +1974,10 @@ async def process_correct_tick(
         prior = await store.count_correct_attempts(
             run.tenant, run.repo, str(pr_number), infra_markers=NAO_TENTATIVA_SINAIS
         )
-        if prior > _CORRECT_MAX_ATTEMPTS and (ci_errs or not verdict.approved):
+        # disparo EXPLÍCITO do humano (cockpit) ignora o cap — o bound é anti-spam do POLLER e já
+        # defere à "decisão humana"; re-disparar É essa decisão (ex.: consertei o harness). (#455)
+        humano = run.idempotency_key.startswith("human-correct")
+        if not humano and prior > _CORRECT_MAX_ATTEMPTS and (ci_errs or not verdict.approved):
             motivo = "a CI segue vermelha" if ci_errs else "o review ainda aponta bloqueadores"
             await github.comment_pr(
                 pr_id,
