@@ -8,7 +8,7 @@ from pathlib import Path
 
 import pytest
 
-from roboto.app.git_ops import GitError, SubprocessGit
+from roboto.app.git_ops import GitError, SubprocessGit, worktree_holder_path
 
 pytestmark = pytest.mark.skipif(shutil.which("git") is None, reason="git ausente")
 
@@ -162,3 +162,90 @@ async def test_reset_to_base_limpa_contaminacao_do_run_anterior(tmp_path: Path) 
     assert not (work / "adr.md").exists()  # tracked do run A: some no reset --hard
     assert not (work / "lixo.txt").exists()  # untracked: some no clean -fd
     assert (work / "a.txt").exists()  # base intacta
+
+
+# --- liberar a branch presa por outro worktree (#455 — correct/conflict × impl em VERIFYING) -----
+
+
+def test_worktree_holder_path_extrai_o_path() -> None:
+    # a mensagem real do git traz o path do worktree que prende a branch — parse puro
+    msg = (
+        "fatal: 'roboto/run-44' is already used by worktree at "
+        "'/work/.worktrees/arenavalendo/main/run-44'"
+    )
+    assert worktree_holder_path(msg) == "/work/.worktrees/arenavalendo/main/run-44"
+
+
+def test_worktree_holder_path_none_para_outra_falha() -> None:
+    # falha que NÃO é "branch presa" → None (o checkout não deve mexer em worktree algum)
+    assert worktree_holder_path("fatal: not a commit 'origin/roboto/run-9'") is None
+    assert worktree_holder_path("") is None
+
+
+def _checkout_rc(cwd: Path, branch: str) -> subprocess.CompletedProcess[str]:
+    """`git checkout -B branch origin/branch` CRU (sem o fix) — p/ provar a pré-condição."""
+    return subprocess.run(
+        ["git", "-C", str(cwd), "checkout", "-B", branch, f"origin/{branch}"],
+        capture_output=True, text=True, check=False,
+    )
+
+
+def _pr_branch_held_by_worktree(tmp_path: Path, branch: str) -> tuple[Path, Path]:
+    """Cenário do #455: origin com `main` + a branch do PR (`roboto/run-44`) pushada; um clone
+    principal (o /work do `correct`) e um worktree SEPARADO (o do `impl` em VERIFYING) que PRENDE
+    essa branch. Devolve (clone_principal, path_do_worktree_holder)."""
+    bare = tmp_path / "remote.git"
+    subprocess.run(["git", "init", "--bare", "-q", "-b", "main", str(bare)], check=True)
+    seed = tmp_path / "seed"
+    _init_repo(seed)
+    _git(seed, "branch", "-M", "main")
+    _git(seed, "remote", "add", "origin", str(bare))
+    _git(seed, "push", "-q", "origin", "main")
+    # a branch do PR com 1 commit próprio (o impl já empurrou — o código está no origin)
+    _git(seed, "checkout", "-qb", branch)
+    (seed / "feat.txt").write_text("impl do PR")
+    _git(seed, "add", "-A")
+    _git(seed, "commit", "-qm", "feat: impl")
+    _git(seed, "push", "-q", "origin", branch)
+    # clone principal (o /work onde o correct/conflict roda), já sabendo da branch remota
+    main = tmp_path / "work"
+    subprocess.run(["git", "clone", "-q", str(bare), str(main)], check=True)
+    _git(main, "config", "user.email", "t@t")
+    _git(main, "config", "user.name", "t")
+    _git(main, "fetch", "-q", "origin", branch)
+    # o worktree do impl (em VERIFYING) PRENDE a branch — exatamente o que faz o git recusar
+    holder = tmp_path / "holder"
+    _git(main, "worktree", "add", "-q", str(holder), branch)
+    return main, holder
+
+
+async def test_checkout_remote_libera_branch_presa_por_outro_worktree(tmp_path: Path) -> None:
+    # MUST-HAVE #455: o `correct`/`conflict` dá checkout da branch do PR que o worktree do `impl`
+    # (em VERIFYING) prende → antes morria "already used by worktree"; agora LIBERA o holder pushado
+    # (worktree remove --force) e segue. Prova com git de verdade (não mock).
+    branch = "roboto/run-44"
+    main, holder = _pr_branch_held_by_worktree(tmp_path, branch)
+    # pré-condição: um checkout CRU dessa branch falha com "already used by worktree" (o que
+    # derrubava o correct/conflict antes do fix)
+    cru = _checkout_rc(main, branch)
+    assert cru.returncode != 0
+    assert worktree_holder_path(cru.stderr + cru.stdout) == str(holder)
+
+    git = SubprocessGit(str(main))
+    await git.checkout_remote(branch)  # NÃO pode levantar — libera o holder e dá o checkout
+
+    # o correct agora está NA branch do PR, no clone principal
+    assert _git(main, "rev-parse", "--abbrev-ref", "HEAD").strip() == branch
+    assert (main / "feat.txt").exists()  # estado do PR materializado (o impl do holder)
+    # o holder pushado foi removido (branch liberada) — não aparece mais no `worktree list`
+    lista = _git(main, "worktree", "list", "--porcelain")
+    assert str(holder) not in lista
+
+
+async def test_checkout_remote_nao_mexe_em_worktree_para_outra_falha(tmp_path: Path) -> None:
+    # SAFETY: falha de checkout que NÃO é "branch presa" (ex.: ref inexistente) propaga GitError —
+    # não tenta remover worktree nenhum (o parser devolve None → caminho de erro normal).
+    _init_repo(tmp_path)
+    git = SubprocessGit(str(tmp_path))
+    with pytest.raises(GitError):
+        await git.checkout_remote("roboto/nao-existe")
