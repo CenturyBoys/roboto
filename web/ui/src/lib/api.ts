@@ -268,6 +268,17 @@ export const setAutonomy = (level: string) =>
     headers: { 'content-type': 'application/json' },
     body: JSON.stringify({ level }),
   })
+// Paralelismo (WIP, trilha J): quantos runs rodam EM PARALELO. 0 = sem limite; 1 = sequencial (um
+// por vez); N = no máx N concorrentes. Persiste no app_config + env (como a autonomia), mas o cap
+// do laço é lido no BOOT → vale 100% no PRÓXIMO restart (a UI avisa). GET lê; POST clampa/persiste.
+export type Wip = { wip_limit: number }
+export const getWip = () => api<Wip>('/wip')
+export const setWip = (wip_limit: number) =>
+  api<Wip>('/wip', {
+    method: 'POST',
+    headers: { 'content-type': 'application/json' },
+    body: JSON.stringify({ wip_limit }),
+  })
 // Flags booleanas do fleet (ao vivo). close_minors = polir menores; auto_merge = mergear PR
 // aprovado+CI verde (inverte D7 "merge humano"; default off).
 export type FleetFlags = { close_minors: boolean; auto_merge: boolean }

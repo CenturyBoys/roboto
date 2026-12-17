@@ -45,6 +45,7 @@ async def test_healthz_is_public() -> None:
         # front distingue de "setup"; engine "" = sem motor (aviso no cockpit, #277)
         body = resp.json()
         assert body.pop("autonomy") in ("careful", "normal", "free")  # modo (robusto ao env)
+        assert isinstance(body.pop("wip_limit"), int)  # paralelismo (J), robusto ao env
         assert body == {"ok": True, "mode": "running", "engine": ""}
 
 
@@ -60,6 +61,27 @@ async def test_autonomy_set_valida_e_persiste() -> None:
         # nível inválido → 400; sem token → 401
         assert (await c.put("/autonomy", json={"level": "x"}, headers=hdr)).status_code == 400
         assert (await c.put("/autonomy", json={"level": "free"})).status_code == 401
+
+
+async def test_wip_get_e_set_valida_e_persiste(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("ROBOTO_WIP_LIMIT", "3")
+    store = InMemoryStore()
+    hdr = {"authorization": f"Bearer {_TOKEN}"}
+    async with _client(store) as c:
+        # GET lê o valor corrente (do env)
+        assert (await c.get("/wip", headers=hdr)).json() == {"wip_limit": 3}
+        # POST clampa/persiste no app_config (fonte única) + reflete no env e no healthz
+        ok = await c.post("/wip", json={"wip_limit": 2}, headers=hdr)
+        assert ok.status_code == 200 and ok.json() == {"wip_limit": 2}
+        assert (await store.get_app_config())["ROBOTO_WIP_LIMIT"] == "2"
+        assert (await c.get("/wip", headers=hdr)).json() == {"wip_limit": 2}
+        assert (await c.get("/healthz")).json()["wip_limit"] == 2
+        # 0 = sem limite (sequencial é 1); valores válidos passam
+        assert (await c.post("/wip", json={"wip_limit": 0}, headers=hdr)).json() == {"wip_limit": 0}
+        # negativo e não-inteiro → 400; sem token → 401
+        assert (await c.post("/wip", json={"wip_limit": -1}, headers=hdr)).status_code == 400
+        assert (await c.post("/wip", json={"wip_limit": "x"}, headers=hdr)).status_code == 400
+        assert (await c.post("/wip", json={"wip_limit": 1})).status_code == 401
 
 
 async def test_flags_toggles_e_persiste(monkeypatch: pytest.MonkeyPatch) -> None:

@@ -26,6 +26,12 @@ const PATHS: Record<string, React.ReactNode> = {
   cpu: <path d="M7 7h10v10H7zM9 9h6v6H9M9 2v3M15 2v3M9 19v3M15 19v3M2 9h3M2 15h3M19 9h3M19 15h3" />,
   memory: <path d="M4 7h16v10H4zM7 7v10M12 7v10M17 7v10M4 20h16" />,
   docker: <path d="M4 12h3v3H4zM8 12h3v3H8zM12 12h3v3h-3M8 8h3v3H8zM12 8h3v3h-3M3 15h14a4 4 0 004-4 3 3 0 00-3 2" />,
+  // Paralelismo (WIP): um bloco em fila (sequencial), blocos lado a lado (paralelo), ∞ (sem limite)
+  sequential: <path d="M9 4h6v6H9zM12 10v4M9 14h6v6H9z" />,
+  parallel: <path d="M3 5h6v14H3zM15 5h6v14h-6z" />,
+  infinity: (
+    <path d="M7 12a3 3 0 100-.01M17 12a3 3 0 100-.01M9.5 10.5l5 3M9.5 13.5l5-3" />
+  ),
 }
 
 export type IconName = keyof typeof PATHS

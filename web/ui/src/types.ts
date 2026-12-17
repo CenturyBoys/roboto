@@ -293,6 +293,7 @@ export interface Health {
   mode: 'setup' | 'running'
   engine?: string // ROBOTO_ENGINE; '' = sem motor → runs ficam na fila (#277)
   autonomy?: string // régua de autonomia atual (careful/normal/free)
+  wip_limit?: number // paralelismo (J): 0 = sem limite; 1 = sequencial; N = máx N concorrentes
 }
 
 export interface SetupStatus {

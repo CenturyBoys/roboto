@@ -1,4 +1,5 @@
 import { AutonomyControl } from './AutonomyControl'
+import { WipControl } from './WipControl'
 import { EngineControl } from './EngineControl'
 import { VscodeControl } from './VscodeControl'
 import { IssueProviderControl } from './IssueProviderControl'
@@ -21,6 +22,7 @@ export function BehaviorPanel() {
       data-testid="behavior-panel"
     >
       <AutonomyControl />
+      <WipControl />
       <EngineControl />
       <VscodeControl />
       <IssueProviderControl />

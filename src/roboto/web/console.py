@@ -408,6 +408,7 @@ def console_routes(
         return JSONResponse({
             "ok": True, "mode": "running", "engine": engine,
             "autonomy": os.environ.get("ROBOTO_AUTONOMY", "free"),
+            "wip_limit": _wip_now(),  # paralelismo (J): 0 = sem limite; 1 = sequencial; N = máx N
         })
 
     async def autonomy_set(request: Request) -> JSONResponse:
@@ -423,6 +424,35 @@ def console_routes(
         os.environ["ROBOTO_AUTONOMY"] = level
         await store.set_app_config({"ROBOTO_AUTONOMY": level}, datetime.now(UTC))
         return JSONResponse({"autonomy": level})
+
+    def _wip_now() -> int:
+        # paralelismo (WIP, trilha J): quantos runs rodam EM PARALELO. 0 = sem limite; 1 =
+        # sequencial (um por vez); N = no máx N concorrentes. Robusto a env sujo (não-dígito → 0).
+        raw = os.environ.get("ROBOTO_WIP_LIMIT", "0")
+        return int(raw) if raw.isdigit() else 0
+
+    async def wip_get(request: Request) -> JSONResponse:
+        if _unauthorized(request):
+            return JSONResponse({"error": "unauthorized"}, status_code=401)
+        return JSONResponse({"wip_limit": _wip_now()})
+
+    async def wip_set(request: Request) -> JSONResponse:
+        # Persiste no app_config + aplica no os.environ (fonte única, como a autonomia). PORÉM o
+        # laço live lê `config.wip_limit` no BOOT (runtime) e o passa adiante — mudar aqui NÃO
+        # re-cabeia o cap do laço em execução; vale 100% no PRÓXIMO restart. A UI avisa disso.
+        if _unauthorized(request):
+            return JSONResponse({"error": "unauthorized"}, status_code=401)
+        payload = await request.json()
+        raw = payload.get("wip_limit") if isinstance(payload, dict) else None
+        try:
+            n = int(raw)  # type: ignore[arg-type]
+        except (TypeError, ValueError):
+            return JSONResponse({"error": f"wip_limit inválido: {raw!r}"}, status_code=400)
+        if n < 0:
+            return JSONResponse({"error": f"wip_limit inválido: {n} (>= 0)"}, status_code=400)
+        os.environ["ROBOTO_WIP_LIMIT"] = str(n)
+        await store.set_app_config({"ROBOTO_WIP_LIMIT": str(n)}, datetime.now(UTC))
+        return JSONResponse({"wip_limit": n})
 
     # flags booleanas do fleet, ao vivo (env → chave de app_config). close_minors = polir menores;
     # auto_merge = mergear PR aprovado+CI verde (inverte D7; default off).
@@ -2304,6 +2334,8 @@ def console_routes(
         Route("/models", models_list),
         Route("/models", models_update, methods=["PUT"]),
         Route("/autonomy", autonomy_set, methods=["PUT"]),
+        Route("/wip", wip_get),
+        Route("/wip", wip_set, methods=["POST"]),
         Route("/flags", flags_get),
         Route("/flags", flags_set, methods=["PUT"]),
         Route("/engine", engine_get),
