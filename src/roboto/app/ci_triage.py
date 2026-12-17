@@ -107,6 +107,32 @@ def _deterministic_category(ci_log: str, changed_files: list[str]) -> str | None
     return None
 
 
+# segmentos de caminho GENÉRICOS (não distinguem um arquivo específico) — não servem de prova de que
+# o log cita um arquivo NOSSO. Casar por eles daria falso-positivo em quase todo PR.
+_SEG_GENERICOS = frozenset({
+    "src", "lib", "app", "apps", "packages", "prisma", "migrations", "test", "tests", "dist",
+    "node_modules", "public", "build", "main", "index.ts", "index.js", "migration.sql",
+    "schema.sql",
+})
+
+
+def _ci_refs_changed_file(ci_log: str, changed_files: list[str]) -> bool:
+    """O log da CI CITA um arquivo (ou segmento DISTINTIVO dele) que o PR mudou? Então a falha é
+    NOSSA — mesmo que o modelo tenha chutado `infra_flaky` por ver "database/migrate/postgres" (caso
+    #652: migração nova com SQL inválido). Conservador: exige o caminho COMPLETO ou um segmento
+    específico (≥12 chars, não genérico) — senão `src`/`index.ts` casariam com tudo."""
+    low = ci_log.lower()
+    for f in changed_files:
+        fl = f.lower()
+        if len(fl) >= 8 and fl in low:  # caminho completo citado no log → forte
+            return True
+        for seg in fl.replace("\\", "/").split("/"):
+            s = seg.strip()
+            if len(s) >= 12 and s not in _SEG_GENERICOS and s in low:
+                return True
+    return False
+
+
 def acao_ci(t: CiTriage) -> str:
     """POLÍTICA pura: do veredito do agente → a ação. Conservador: baixa confiança NÃO conserta
     cego nem abre issue à toa (escala); infra/flaky escala; só nosso vai pra correção no PR."""
@@ -150,6 +176,10 @@ async def triar_ci(
         det = _deterministic_category(ci_log, changed_files)
         if det is not None:
             t = replace(t, categoria=det, nosso=False, confianca="alta")
+        elif acao_ci(t) != ACAO_CORRIGIR and _ci_refs_changed_file(ci_log, changed_files):
+            # o log cita um arquivo que o PR mudou → é NOSSO, mesmo que o modelo tenha dito
+            # infra/alheio/baixa-confiança. Resgata o caso #652 (migração nova com P3018). (#455)
+            t = replace(t, categoria=CAT_NOSSO, nosso=True, confianca="alta")
         return t
     return CiTriage(CAT_INFRA, False, "baixa", "", "triagem indisponível", "")
 
