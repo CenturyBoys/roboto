@@ -2251,12 +2251,16 @@ def console_routes(
             return JSONResponse(
                 {"error": tok.error.message, "kind": tok.error.kind}, status_code=code
             )
-        # grava o token colhido como conta de assinatura (anthropic_subscription)
+        # grava o trio colhido como conta de assinatura (anthropic_subscription): access +
+        # refresh_token + expires. Sem o refresh_token o auto-refresh não teria com o que renovar e
+        # o access venceria (~8h) → 401 "OAuth access token has expired" → motor morto (#455).
         saved = await live_accounts.save({
             "id": data.get("id", "max"),
             "kind": "anthropic_subscription",
             "label": data.get("label", "Claude (assinatura)"),
-            "oauth_token": tok.value,
+            "oauth_token": tok.value.access,
+            "refresh_token": tok.value.refresh,
+            "expires_at_ms": str(tok.value.expires_at_ms),
         })
         if isinstance(saved, Err):
             return JSONResponse({"error": saved.error.message}, status_code=400)

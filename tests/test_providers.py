@@ -145,3 +145,49 @@ def test_conta_legada_sem_campos_novos_mantem_comportamento() -> None:
     assert len(legada) == 1
     assert legada[0].blocked is False
     assert legada[0].use_gateway is True and legada[0].use_engine is True
+    # #455: sem refresh_token/expires (conta pré-#455) → "" / 0 (o auto-refresh degrada, não quebra)
+    assert legada[0].refresh_token == "" and legada[0].expires_at_ms == 0
+
+
+def test_roundtrip_preserva_refresh_token_e_expires() -> None:
+    # #455: refresh_token + expires_at_ms sobrevivem ao round-trip from_json/to_json (persistência)
+    orig = [
+        ProviderAccount(
+            id="max", kind=ProviderKind.ANTHROPIC_SUBSCRIPTION,
+            oauth_token="sk-ant-oat01-A", refresh_token="sk-ant-ort-R", expires_at_ms=1_700_000,
+        ),
+    ]
+    back = accounts_from_json(accounts_to_json(orig))
+    assert back[0].oauth_token == "sk-ant-oat01-A"
+    assert back[0].refresh_token == "sk-ant-ort-R"
+    assert back[0].expires_at_ms == 1_700_000
+
+
+def test_redacted_nao_expoe_refresh_token_so_presenca() -> None:
+    # #455: o refresh_token é SEGREDO — a UI vê só a presença (has_refresh_token), nunca o valor
+    acc = ProviderAccount(
+        id="max", kind=ProviderKind.ANTHROPIC_SUBSCRIPTION,
+        oauth_token="sk-ant-oat01-A", refresh_token="sk-ant-ort-SECRETO", expires_at_ms=99,
+    )
+    pub = acc.redacted()
+    assert "SECRETO" not in str(pub)  # NUNCA vaza o refresh_token
+    assert pub["has_refresh_token"] is True
+    assert pub["expires_at_ms"] == 99
+    # sem refresh → presença False
+    sem = ProviderAccount(id="o", kind=ProviderKind.ANTHROPIC_SUBSCRIPTION, oauth_token="t")
+    assert sem.redacted()["has_refresh_token"] is False
+
+
+def test_with_secret_preserva_e_sobrepoe_refresh_e_expires() -> None:
+    # #455: vazio/0 preserva o atual (não apaga ao salvar só o access); preenchido sobrepõe
+    acc = ProviderAccount(
+        id="max", kind=ProviderKind.ANTHROPIC_SUBSCRIPTION,
+        oauth_token="old", refresh_token="rt-old", expires_at_ms=100,
+    )
+    # salvar só o access novo → refresh/expires preservados
+    so_access = with_secret(acc, oauth_token="new")
+    assert so_access.oauth_token == "new"
+    assert so_access.refresh_token == "rt-old" and so_access.expires_at_ms == 100
+    # renovação completa → tudo sobreposto
+    rotacionado = with_secret(acc, oauth_token="new", refresh_token="rt-new", expires_at_ms=200)
+    assert rotacionado.refresh_token == "rt-new" and rotacionado.expires_at_ms == 200

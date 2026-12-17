@@ -19,6 +19,7 @@ from roboto.app.claude_login import (
     build_token_payload,
     make_pkce,
     parse_code,
+    parse_token_full,
     parse_token_response,
 )
 from roboto.result import Err, Ok
@@ -99,6 +100,30 @@ def test_parse_token_response_rejeita_formato_invalido() -> None:
     assert parse_token_response({"access_token": 123}) is None
 
 
+def test_parse_token_full_extrai_access_refresh_e_calcula_expires() -> None:
+    # #455: a troca também traz refresh_token + expires_in (segundos) — guardamos os TRÊS. O
+    # expires_in vira expires_at_ms ABSOLUTO a partir do now_ms injetado (determinístico).
+    out = parse_token_full(
+        {"access_token": "sk-ant-oat01-A", "refresh_token": "sk-ant-ort-R", "expires_in": 28800},
+        now_ms=1_000_000,
+    )
+    assert out is not None
+    assert out.access == "sk-ant-oat01-A"
+    assert out.refresh == "sk-ant-ort-R"
+    assert out.expires_at_ms == 1_000_000 + 28800 * 1000
+
+
+def test_parse_token_full_sem_refresh_ou_expires_degrada() -> None:
+    # resposta mínima (só access): refresh "" e expires 0 — o auto-refresh degrada, não quebra
+    out = parse_token_full({"access_token": "sk-ant-oat01-A"}, now_ms=42)
+    assert out is not None
+    assert out.access == "sk-ant-oat01-A"
+    assert out.refresh == ""
+    assert out.expires_at_ms == 0
+    # access inválido → None (nunca inventa)
+    assert parse_token_full({"access_token": "lixo"}, now_ms=0) is None
+
+
 def _fake_post(status: int, body: dict[str, object]) -> object:
     captured: dict[str, object] = {}
 
@@ -127,13 +152,22 @@ async def test_fluxo_start_devolve_login_e_url() -> None:
 
 @pytest.mark.asyncio
 async def test_fluxo_submit_troca_codigo_por_token() -> None:
-    post = _fake_post(200, {"access_token": "sk-ant-oat01-XYZ", "refresh_token": "r"})
-    login = ClaudeLogin(gen_verifier=lambda: "v" * 64, gen_state=lambda: "STATE", post=post)
+    post = _fake_post(
+        200,
+        {"access_token": "sk-ant-oat01-XYZ", "refresh_token": "sk-ant-ort-R", "expires_in": 28800},
+    )
+    login = ClaudeLogin(
+        gen_verifier=lambda: "v" * 64, gen_state=lambda: "STATE", post=post,
+        now_ms=lambda: 1_000_000,
+    )
     start = await login.start()
     assert isinstance(start, Ok)
     tok = await login.submit(start.value["login_id"], "thecode#STATE")
     assert isinstance(tok, Ok)
-    assert tok.value == "sk-ant-oat01-XYZ"
+    # #455: o submit devolve o TRIO (access + refresh + expires), não só o access
+    assert tok.value.access == "sk-ant-oat01-XYZ"
+    assert tok.value.refresh == "sk-ant-ort-R"
+    assert tok.value.expires_at_ms == 1_000_000 + 28800 * 1000
     # o POST recebeu o code SEM o #state e o verifier guardado
     payload = post.captured["payload"]  # type: ignore[attr-defined]
     assert payload["code"] == "thecode"

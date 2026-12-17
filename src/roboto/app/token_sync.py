@@ -179,6 +179,9 @@ async def sync_subscription_token(
     now_ms: int,
     host_path: str,
     cache_path: str,
+    seed_refresh: str = "",
+    seed_expires_at_ms: int = 0,
+    save_credentials: Callable[[Credentials], Awaitable[object]] | None = None,
     margin_ms: int = REFRESH_MARGIN_MS,
     token_url: str = OAUTH_TOKEN_URL,
     client_id: str = OAUTH_CLIENT_ID,
@@ -186,15 +189,26 @@ async def sync_subscription_token(
 ) -> Credentials | None:
     """Um ciclo de sync do token de assinatura: escolhe o mais FRESCO (host vs cache), renova pelo
     `refreshToken` se dentro da `margin_ms` de vencimento (persistindo no cache, que ROTACIONA), e
-    HOT-RELOAD da conta (`save_token`) se o accessToken mudou. I/O todo injetado → puro-testável.
+    HOT-RELOAD da conta se o token mudou. I/O todo injetado → puro-testável.
+
+    Fecha o laço do #455: o container do cockpit NÃO tem o credentials.json do host — a semente vem
+    da CONTA (`seed_*`). Antes a semente era só o access (sem refresh) → `cur.refresh_token` vazio →
+    NUNCA renovava → o access vencia (~8h) → 401. Agora `seed_refresh`/`seed_expires_at_ms` dão a
+    base de refresh, e quando renova chamamos `save_credentials` com o TRIO novo (access rotacionado
+    + refresh rotacionado + novo expires) p/ gravar de volta na conta — o motor lê o access por-run.
+    Sem refresh_token (conta antiga, pré-#455) degrada p/ o comportamento de hoje (não renova, não
+    quebra). `save_token` (back-comp) recebe só o access p/ quem ainda quer a string.
 
     `margin_ms` é o botão de agressividade: o TICK periódico usa a margem padrão (20min); o chamador
     PRÉ-SPAWN passa uma margem do tamanho de um run INTEIRO — assim o run nasce com TTL cheio e não
     estoura o token no meio (401 mid-run), já que o motor lê o token só 1x no spawn. Ver token_sync.
     """
     cur = fresher(read_credentials(host_path), read_credentials(cache_path))
-    if cur is None and seed_token:  # sem arquivo: usa o token já na conta como base de refresh
-        cur = Credentials(access_token=seed_token)
+    if cur is None and seed_token:  # sem arquivo (cockpit): a CONTA é a base de refresh
+        cur = Credentials(
+            access_token=seed_token, refresh_token=seed_refresh, expires_at_ms=seed_expires_at_ms
+        )
+    refreshed = False
     if cur is not None and needs_refresh(cur, now_ms, margin_ms) and cur.refresh_token:
         novo = await refresh_oauth(
             cur.refresh_token, now_ms, post=post, token_url=token_url, client_id=client_id
@@ -202,8 +216,14 @@ async def sync_subscription_token(
         if novo is not None:
             write_credentials(cache_path, novo)  # persiste (refreshToken rotaciona!)
             cur = novo
+            refreshed = True
             if on_refresh is not None:
                 on_refresh()
     if cur is not None and cur.access_token and cur.access_token != seed_token:
-        await save_token(cur.access_token)  # hot-reload: lido POR-RUN, não toca run em curso
+        # hot-reload: lido POR-RUN, não toca run em curso. Grava o TRIO novo (refresh+expires) na
+        # conta quando renovou — senão o próximo boot volta a semear sem refresh e o laço reabre.
+        if refreshed and save_credentials is not None:
+            await save_credentials(cur)
+        else:
+            await save_token(cur.access_token)
     return cur

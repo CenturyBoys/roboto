@@ -560,17 +560,37 @@ async def _run_daemon(config: Config, store: Store) -> None:
                 DEFAULT_CREDENTIALS_PATH,
                 OAUTH_CLIENT_ID,
                 OAUTH_TOKEN_URL,
+                Credentials,
                 sync_subscription_token,
             )
 
             acc = live_accounts.engine_subscription()
             if acc is None:
                 return
+
+            async def _save_access(t: str) -> object:
+                # back-comp / sem rotação: só o access renovado (host já tinha refresh próprio)
+                return await live_accounts.save(
+                    {"id": acc.id, "kind": acc.kind.value, "oauth_token": t}
+                )
+
+            async def _save_full(c: Credentials) -> object:
+                # #455: grava o TRIO renovado de volta na conta (access + refresh rotacionado + novo
+                # expires) — o motor lê o oauth_token por-run; sem isto o laço de 401/~8h reabria.
+                return await live_accounts.save({
+                    "id": acc.id,
+                    "kind": acc.kind.value,
+                    "oauth_token": c.access_token,
+                    "refresh_token": c.refresh_token,
+                    "expires_at_ms": str(c.expires_at_ms),
+                })
+
             await sync_subscription_token(
                 seed_token=acc.oauth_token,
-                save_token=lambda t: live_accounts.save(
-                    {"id": acc.id, "kind": acc.kind.value, "oauth_token": t}
-                ),
+                seed_refresh=acc.refresh_token,  # #455: base de refresh vinda da CONTA (sem host)
+                seed_expires_at_ms=acc.expires_at_ms,
+                save_token=_save_access,
+                save_credentials=_save_full,
                 post=_oauth_post,
                 now_ms=int(_now().timestamp() * 1000),
                 host_path=os.environ.get(

@@ -121,6 +121,36 @@ def parse_token_response(data: dict[str, object]) -> str | None:
     return None
 
 
+@dataclass(frozen=True)
+class TokenExchange:
+    """Resultado COMPLETO da troca OAuth: o access EFÊMERO + o que permite renovar sozinho (#455).
+
+    Antes só o ``access`` sobrevivia à troca — o ``refresh``/``expires`` eram descartados, então o
+    auto-refresh não tinha com o que renovar e o access vencia (~8h) → 401. Guardar os três fecha o
+    laço: ``expires_at_ms`` é o vencimento ABSOLUTO (epoch ms), já calculado do ``expires_in``."""
+
+    access: str
+    refresh: str = ""
+    expires_at_ms: int = 0
+
+
+def parse_token_full(data: dict[str, object], now_ms: int) -> TokenExchange | None:
+    """Extrai access + refresh_token + expires da resposta da troca. ``expires_in`` (segundos) vira
+    ``expires_at_ms`` ABSOLUTO (``now_ms`` injetável p/ teste determinístico), no mesmo formato que
+    o token_sync espera (ver ``parse_refresh_response``). None sem access. Puro — não loga."""
+    at = parse_token_response(data)
+    if at is None:
+        return None
+    rt = data.get("refresh_token")
+    exp_in = data.get("expires_in")
+    exp_ms = now_ms + int(exp_in) * 1000 if isinstance(exp_in, (int, float)) else 0
+    return TokenExchange(
+        access=at,
+        refresh=rt if isinstance(rt, str) else "",
+        expires_at_ms=exp_ms,
+    )
+
+
 def _error_hint(data: dict[str, object]) -> str:
     """Resumo NÃO-secreto do erro da resposta (campos `error`/`error_description`), p/ a mensagem ao
     operador. Nunca inclui token/segredo."""
@@ -160,6 +190,7 @@ class ClaudeLogin:
         self,
         *,
         now: Callable[[], float] = time.monotonic,
+        now_ms: Callable[[], int] = lambda: int(time.time() * 1000),
         post: PostJson | None = None,
         gen_verifier: Callable[[], str] | None = None,
         gen_state: Callable[[], str] | None = None,
@@ -171,7 +202,8 @@ class ClaudeLogin:
     ) -> None:
         self._sessions: dict[str, _Session] = {}
         self._seq = 0
-        self._now = now  # injetável em teste
+        self._now = now  # relógio monotônico (TTL de sessão) — injetável em teste
+        self._now_ms = now_ms  # relógio epoch-ms (p/ calcular expires_at_ms) — injetável em teste
         self._post = post or _httpx_post  # I/O injetável (default httpx)
         self._gen_verifier = gen_verifier  # PKCE determinístico em teste
         self._gen_state = gen_state or (lambda: secrets.token_urlsafe(24))
@@ -211,8 +243,9 @@ class ClaudeLogin:
         self._sessions[login_id] = _Session(verifier=verifier, state=state, created=self._now())
         return Ok({"login_id": login_id, "url": url})
 
-    async def submit(self, login_id: str, code: str) -> Result[str, Error]:
-        """Troca o código colado pelo token durável. Trata `CODE#STATE`. Fecha a sessão no fim."""
+    async def submit(self, login_id: str, code: str) -> Result[TokenExchange, Error]:
+        """Troca o código colado pelo token. Devolve o TRIO (access + refresh + expires) p/ o
+        auto-refresh (#455), não só o access. Trata `CODE#STATE`. Fecha a sessão no fim."""
         self._gc()
         sess = self._sessions.get(login_id)
         if sess is None:
@@ -247,7 +280,7 @@ class ClaudeLogin:
                 "Se precisar agora, cole um token existente (sk-ant-oat…) no card da conta.",
             ))
         self._sessions.pop(login_id, None)  # sessão é de uso único (sucesso ou falha definitiva)
-        token = parse_token_response(data)
+        token = parse_token_full(data, self._now_ms())
         if status != 200 or token is None:
             hint = _error_hint(data)
             if status != 200 and not hint:
