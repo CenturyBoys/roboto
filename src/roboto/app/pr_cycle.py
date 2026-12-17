@@ -323,6 +323,113 @@ def _hook_fix_prompt(saida: str) -> str:
     )
 
 
+async def resilient_commit(
+    *,
+    git: GitOps,
+    workdir: str,
+    message: str,
+    hook_turn: Callable[[str, str | None], Awaitable[None]],
+    modelo_base: str,
+    modelo_fin: str,
+    modelo_forte: str,
+    baseline_red: str = "",
+    store: Store | None,
+    run: Run,
+    now: datetime | None,
+) -> None:
+    """Commita resiliente ao pre-commit hook do repo-alvo (determinismo 1º, depois motor).
+
+    Fonte ÚNICA usada pelo ciclo de impl E pela correção (process_correct_tick) — antes a correção
+    só tratava `prettier` e doc-sync/i18n morriam secos (#455: PR #652 barrava no doc-sync e falhava
+    sem nunca pedir o doc ao motor). Escada: prettier → autoformat; i18n → stub determinístico;
+    QUALQUER outro hook (doc-sync/lint/tipo) → devolve a saída ao motor p/ corrigir e re-tenta
+    (bounded), com degrau p/ o MODELO FORTE; esgotou → escala LIMPO p/ humano e propaga o GitError.
+
+    `hook_turn(prompt, model)` roda UM turno do motor (edita o repo + alimenta o feed); injetado p/
+    o helper não saber como cada caller dirige o motor. `baseline_red` != "" = o hook já falhava na
+    base (dívida do repo) → a nota de escalada diz que não é culpa da mudança.
+    """
+    formatados = await autoformat(workdir)  # motor esquece de formatar; formata antes do 1º commit
+    if formatados and store is not None and now is not None:
+        await store.append_session_event(
+            run.tenant, run.id, "message", now,
+            text=f"🎨 auto-format: {len(formatados)} arquivo(s) formatado(s) antes do commit.",
+        )
+    fmt_tries = hook_tries = i18n_tries = 0
+    escalado = False  # degrau (#242): 1 turno no modelo forte se o base travar
+    while True:
+        try:
+            await git.commit_all(message)
+            return
+        except GitError as _exc:
+            low = str(_exc).lower()
+            if ("prettier" in low or "code style" in low) and fmt_tries < _FMT_FIX_ATTEMPTS:
+                fmt_tries += 1
+                refmt = await autoformat(workdir)
+                if refmt and store is not None and now is not None:
+                    await store.append_session_event(
+                        run.tenant, run.id, "message", now,
+                        text=f"🎨 commit barrado por formatação → reformatei {len(refmt)}.",
+                    )
+                continue
+            # i18n DETERMINÍSTICO (#247): o check:i18n ENTREGA a chave exata faltando — o harness a
+            # stuba nos locales (imune ao drift do modelo). Antes do motor (determinismo 1º). 1×.
+            if "i18n" in low and i18n_tries < 1:
+                i18n_tries += 1
+                stubbed = apply_i18n_stubs(workdir, str(_exc))
+                if stubbed and store is not None and now is not None:
+                    await store.append_session_event(
+                        run.tenant, run.id, "message", now,
+                        text=f"🌐 i18n: stub determinístico de {len(stubbed)} chave(s) "
+                             "(revise as traduções no PR).",
+                    )
+                if stubbed:
+                    await autoformat(workdir)
+                    continue
+            if hook_tries < _HOOK_FIX_ATTEMPTS:
+                hook_tries += 1
+                if store is not None and now is not None:
+                    await store.append_session_event(
+                        run.tenant, run.id, "message", now,
+                        text=f"↻ commit barrado por hook → motor corrige (try {hook_tries}).",
+                    )
+                await hook_turn(_hook_fix_prompt(str(_exc)), modelo_fin)
+                await autoformat(workdir)  # motor pode ter criado locales → reformata pré-commit
+                continue
+            # DEGRAU (#242): base esgotou o hook → 1 turno com o MODELO FORTE antes de desistir.
+            if modelo_forte and modelo_base != modelo_forte and not escalado:
+                escalado = True
+                if store is not None and now is not None:
+                    await store.append_session_event(
+                        run.tenant, run.id, "message", now,
+                        text="⚡ hook não cedeu no modelo base → escalando p/ o MODELO FORTE.",
+                    )
+                await hook_turn(_hook_fix_prompt(str(_exc)), modelo_forte)
+                await autoformat(workdir)
+                continue
+            # não-mecânico (i18n/doc-sync) não cedeu nem no forte → escala LIMPO p/ humano.
+            if store is not None and now is not None:
+                extra = (
+                    " NOTA: este hook JÁ estava vermelho na BASE (dívida pré-existente do "
+                    "repo) — precisa de LIMPEZA do repo, não é a sua mudança."
+                    if baseline_red else ""
+                )
+                await store.append_session_event(
+                    run.tenant, run.id, "message", now,
+                    text=(f"🚩 hook de pre-commit não passou após {_HOOK_FIX_ATTEMPTS} "
+                          f"tentativas (não é mecânico). Precisa de humano.{extra}"),
+                )
+                if run.origin_chat_id:
+                    await store.enqueue_effect(
+                        run.tenant, run.id, "telegram_notify",
+                        {"chat_id": run.origin_chat_id,
+                         "text": f"🚩 #{run.issue_id}: hook de pre-commit (i18n/doc-sync) "
+                                 f"não passou após {_HOOK_FIX_ATTEMPTS} tentativas — humano."},
+                        f"hookfail:{run.id}", now,
+                    )
+            raise  # esgotou as tentativas → propaga (FAILED), agora com sinal claro p/ humano
+
+
 def _should_polish_minors(
     *, aprovado: bool, close_minors: bool, n_minores: int,
     minor_done: bool, review_calls: int, max_attempts: int,
@@ -830,104 +937,16 @@ async def run_pr_cycle(
                     diag = await asyncio.to_thread(code_intel_diagnostics, workdir, amostra)
             except Exception:  # noqa: BLE001 — diagnostics é best-effort; não derruba o ciclo
                 pass
-        # auto-format (F/B, determinismo): o motor costuma esquecer de formatar e o pre-commit hook
-        # (prettier --check) barra o commit. O harness formata os arquivos alterados pré-commit.
-        formatados = await autoformat(workdir)
-        if formatados and store is not None and now is not None:
-            await store.append_session_event(
-                run.tenant, run.id, "message", now,
-                text=f"🎨 auto-format: {len(formatados)} arquivo(s) formatado(s) antes do commit.",
-            )
-        # commit resiliente ao pre-commit hook: a saída do hook é a fonte da verdade (determinismo).
-        # - formatação (#228, prettier --check): o harness formata e re-tenta (não gasta o motor).
-        # - qualquer OUTRO hook (doc-sync, lint, i18n, tipo): devolve a saída ao motor p/ corrigir e
-        #   re-tenta — bounded. Era o buraco que matava motor bom (#57: doc-sync exige doc da rota
-        #   nova; o motor tinha implementado tudo, só faltava o doc).
+        # commit resiliente ao pre-commit hook (determinismo 1º, depois motor): prettier→autoformat,
+        # i18n→stub, outro hook (doc-sync)→devolve a saída ao motor e re-tenta. Fonte ÚNICA com a
+        # correção (resilient_commit) — era o buraco que matava motor bom (#57/#455).
         _msg = title if not feedback else f"{title} (correção)"
-        fmt_tries = hook_tries = i18n_tries = 0
-        escalado = False  # degrau (#242): 1 turno no modelo forte se o base travar
-        while True:
-            try:
-                await git.commit_all(_msg)
-                break
-            except GitError as _exc:
-                low = str(_exc).lower()
-                if ("prettier" in low or "code style" in low) and fmt_tries < _FMT_FIX_ATTEMPTS:
-                    fmt_tries += 1
-                    refmt = await autoformat(workdir)
-                    if refmt and store is not None and now is not None:
-                        await store.append_session_event(
-                            run.tenant, run.id, "message", now,
-                            text=f"🎨 commit barrado por formatação → reformatei {len(refmt)}.",
-                        )
-                    continue
-                # i18n DETERMINÍSTICO (#247): o check:i18n ENTREGA a chave exata faltando — o
-                # harness a stuba nos locales (imune ao drift do modelo, que inventa camelCase).
-                # Antes do modelo (determinismo 1º). 1×: se não resolver, cai no motor/forte.
-                if "i18n" in low and i18n_tries < 1:
-                    i18n_tries += 1
-                    stubbed = apply_i18n_stubs(workdir, str(_exc))
-                    if stubbed and store is not None and now is not None:
-                        await store.append_session_event(
-                            run.tenant, run.id, "message", now,
-                            text=f"🌐 i18n: stub determinístico de {len(stubbed)} chave(s) "
-                                 "(revise as traduções no PR).",
-                        )
-                    if stubbed:
-                        await autoformat(workdir)
-                        continue
-                if hook_tries < _HOOK_FIX_ATTEMPTS:
-                    hook_tries += 1
-                    if store is not None and now is not None:
-                        await store.append_session_event(
-                            run.tenant, run.id, "message", now,
-                            text=f"↻ commit barrado por hook → motor corrige (try {hook_tries}).",
-                        )
-                    await _engine_turn(
-                        _hook_fix_prompt(str(_exc)), coder.get("native"), model=modelo_fin
-                    )
-                    # determinismo: o motor pode ter criado/editado arquivos no turno acima (ex.:
-                    # locales i18n) → re-formata com o prettier ANTES do próximo commit; senão o
-                    # `--check` barra e a correção à mão do modelo nunca casa (buraco do #245).
-                    await autoformat(workdir)
-                    continue
-                # DEGRAU DE ESCALONAMENTO (#242): o modelo BASE esgotou o hook → antes de desistir,
-                # 1 turno com o MODELO FORTE (Sonnet) corrigindo o hook. O forte fecha
-                # i18n/doc-sync que o qwen não fecha (medido: Sonnet corrige limpo). Bounded (1×).
-                if modelo_forte and modelo_do_motor != modelo_forte and not escalado:
-                    escalado = True
-                    if store is not None and now is not None:
-                        await store.append_session_event(
-                            run.tenant, run.id, "message", now,
-                            text="⚡ hook não cedeu no modelo base → escalando p/ o MODELO FORTE.",
-                        )
-                    await _engine_turn(
-                        _hook_fix_prompt(str(_exc)), coder.get("native"), model=modelo_forte
-                    )
-                    await autoformat(workdir)
-                    continue
-                # hook NÃO-prettier não cedeu nem no forte (i18n/doc-sync não são mecânicos). Escala
-                # LIMPO p/ humano em vez de FAILED seco com GitError cru (exec #80: morreu no i18n).
-                if store is not None and now is not None:
-                    extra = (
-                        " NOTA: este hook JÁ estava vermelho na BASE (dívida pré-existente do "
-                        "repo) — precisa de LIMPEZA do repo, não é a sua mudança."
-                        if baseline_red else ""
-                    )
-                    await store.append_session_event(
-                        run.tenant, run.id, "message", now,
-                        text=(f"🚩 hook de pre-commit não passou após {_HOOK_FIX_ATTEMPTS} "
-                              f"tentativas (não é mecânico). Precisa de humano.{extra}"),
-                    )
-                    if run.origin_chat_id:
-                        await store.enqueue_effect(
-                            run.tenant, run.id, "telegram_notify",
-                            {"chat_id": run.origin_chat_id,
-                             "text": f"🚩 #{run.issue_id}: hook de pre-commit (i18n/doc-sync) "
-                                     f"não passou após {_HOOK_FIX_ATTEMPTS} tentativas — humano."},
-                            f"hookfail:{run.id}", now,
-                        )
-                raise  # esgotou as tentativas → propaga (FAILED), agora com sinal claro p/ humano
+        await resilient_commit(
+            git=git, workdir=workdir, message=_msg,
+            hook_turn=lambda p, m: _engine_turn(p, coder.get("native"), model=m),
+            modelo_base=modelo_do_motor, modelo_fin=modelo_fin, modelo_forte=modelo_forte,
+            baseline_red=baseline_red, store=store, run=run, now=now,
+        )
         # H: secret-scan com AUTO-CORREÇÃO — bloqueia o push e devolve ao motor p/ trocar o literal
         # por placeholder/env, re-escaneando. Esgotou → aborta (o push nunca sai com segredo).
         leak = await _guard_secrets(
@@ -1997,54 +2016,52 @@ async def process_correct_tick(
                 run.tenant, run.id, "message", moment,
                 text=f"⚡ correção não convergiu no base ({prior}ª rodada) → MODELO FORTE.",
             )
-        await engine.start(
-            RunSpec(
-                tenant=run.tenant, repo=run.repo, workdir=workdir, prompt=prompt, model=model_corr
-            )
-        )
-        tin = tout = 0
-        try:
-            async for event in guarded_events(engine.events()):  # feed ao vivo no cockpit
-                if event.kind is EngineEventKind.MESSAGE and event.text:
-                    await store.append_session_event(
-                        run.tenant, run.id, "message", moment, text=event.text
-                    )
-                elif event.kind is EngineEventKind.TOOL_CALL:
-                    await store.append_session_event(
-                        run.tenant, run.id, "tool_call", moment, tool=event.tool
-                    )
-                elif event.kind is EngineEventKind.FINISHED:
-                    tin, tout = event.tokens_in, event.tokens_out
-        finally:
-            # custo do coder da correção (L): registra SEMPRE (inclusive em stall → acumulado do
-            # motor), com o modelo REAL — sem isto o run de correct aparecia com custo 0 no cockpit.
-            if not (tin or tout):
-                tin = getattr(engine, "tokens_in", 0) or 0
-                tout = getattr(engine, "tokens_out", 0) or 0
-            if tin or tout:
-                await store.record_llm_call(
-                    tenant=run.tenant, run_id=run.id, provider="openrouter",
-                    model=model_corr or "openrouter", tier="frontier",
-                    tokens_in=tin, tokens_out=tout,
-                    cost_usd=(tin + tout) / 1_000_000 * _COST_PER_MTOK, now=moment,
+        async def _corrige_turn(p: str, model: str | None) -> None:
+            # UM turno do motor na correção: edita o repo, alimenta o feed e mede o token (L).
+            # Reusado pelo resilient_commit p/ os hook-fixes (doc-sync/i18n), igual ao impl.
+            await engine.start(
+                RunSpec(
+                    tenant=run.tenant, repo=run.repo, workdir=workdir, prompt=p, model=model or ""
                 )
-
-        # commit resiliente ao prettier (mesmo motivo do run_pr_cycle): o correct tick tem commit
-        # próprio e, sem isto, o pre-commit `prettier --check` barra os arquivos que a correção
-        # tocou e MATA a correção (PR #254). Formata (determinístico) e re-tenta; bounded.
-        await autoformat(workdir)
-        _fmt_tries = 0
-        while True:
+            )
+            tin = tout = 0
             try:
-                await git.commit_all(f"fix(review): corrige apontamentos (PR #{pr_number})")
-                break
-            except GitError as _exc:
-                low = str(_exc).lower()
-                if ("prettier" in low or "code style" in low) and _fmt_tries < _FMT_FIX_ATTEMPTS:
-                    _fmt_tries += 1
-                    await autoformat(workdir)
-                    continue
-                raise  # outro hook (doc-sync/i18n): sem turno de modelo aqui → propaga
+                async for event in guarded_events(engine.events()):  # feed ao vivo no cockpit
+                    if event.kind is EngineEventKind.MESSAGE and event.text:
+                        await store.append_session_event(
+                            run.tenant, run.id, "message", moment, text=event.text
+                        )
+                    elif event.kind is EngineEventKind.TOOL_CALL:
+                        await store.append_session_event(
+                            run.tenant, run.id, "tool_call", moment, tool=event.tool
+                        )
+                    elif event.kind is EngineEventKind.FINISHED:
+                        tin, tout = event.tokens_in, event.tokens_out
+            finally:
+                # custo SEMPRE (inclusive em stall → acumulado do motor), com o modelo REAL — senão
+                # o run de correct aparecia com custo 0 no cockpit.
+                if not (tin or tout):
+                    tin = getattr(engine, "tokens_in", 0) or 0
+                    tout = getattr(engine, "tokens_out", 0) or 0
+                if tin or tout:
+                    await store.record_llm_call(
+                        tenant=run.tenant, run_id=run.id, provider="openrouter",
+                        model=model or "openrouter", tier="frontier",
+                        tokens_in=tin, tokens_out=tout,
+                        cost_usd=(tin + tout) / 1_000_000 * _COST_PER_MTOK, now=moment,
+                    )
+
+        await _corrige_turn(prompt, model_corr)
+        # commit resiliente ao pre-commit hook (prettier/i18n/doc-sync): fonte ÚNICA com o ciclo de
+        # impl (resilient_commit). Antes o correct SÓ tratava prettier → doc-sync/i18n matavam a
+        # correção seca (PR #652 barrava no doc-sync sem nunca pedir o doc ao motor). (#455)
+        await resilient_commit(
+            git=git, workdir=workdir,
+            message=f"fix(review): corrige apontamentos (PR #{pr_number})",
+            hook_turn=_corrige_turn,
+            modelo_base=model_corr, modelo_fin=model_corr, modelo_forte=modelo_forte,
+            store=store, run=run, now=moment,
+        )
         leak = await _guard_secrets(  # H: antes do push (com a allowlist humana, #455)
             git, base, store=store, run=run, now=moment, allowlist=secret_allowlist
         )

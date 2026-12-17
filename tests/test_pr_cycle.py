@@ -1375,6 +1375,51 @@ async def test_correct_tick_prettier_barra_reformata_e_segue() -> None:
     assert store._runs[run.id].state is RunState.VERIFYING  # type: ignore[attr-defined]
 
 
+async def test_correct_tick_doc_sync_devolve_ao_motor_e_recupera() -> None:
+    # #455: o pre-commit `doc-sync` barra a correção (migração sem doc). Antes o correct SÓ tratava
+    # prettier → doc-sync matava a correção seca (PR #652). Agora devolve a saída ao motor p/ criar
+    # o doc no MESMO commit e re-tenta — igual ao ciclo de impl (resilient_commit).
+    store = InMemoryStore()
+    ev = GithubEvent(
+        tenant="acme", repo="acme/app", issue_id="221", agent="correct", idempotency_key="cd"
+    )
+    run, _ = await store.insert_run_if_absent(ev, _T0)
+    engine = StubEngine(
+        [
+            EngineEvent(EngineEventKind.MESSAGE, text="corrigido"),
+            EngineEvent(EngineEventKind.FINISHED),
+        ]
+    )
+
+    class _DocSyncOnce(_FakeGit):
+        def __init__(self) -> None:
+            super().__init__()
+            self._barrou = False
+
+        async def commit_all(self, message: str) -> None:
+            if not self._barrou:
+                self._barrou = True
+                raise GitError(
+                    "git -c falhou (code 1): ▶ doc-sync\n"
+                    "✖ doc-sync: mudança de regra SEM doc no mesmo commit: migration.sql"
+                )
+            self.commits.append(message)
+
+    git, github = _DocSyncOnce(), _FakeGithub()
+    gw = _SeqGateway([_FIND_REPROVA, ""])  # reprova → corrige → aprova
+    await process_correct_tick(
+        engine, gw, github, store,  # type: ignore[arg-type]
+        tenant="acme", workdir_root="/work", reviewer="review",
+        git_factory=lambda ws: git, now=lambda: _T0,
+    )
+    # recuperou: commitou e empurrou (não morreu seco no doc-sync)
+    assert git.commits and git.pushes == ["feature/pr-221"]
+    assert store._runs[run.id].state is RunState.VERIFYING
+    # o motor recebeu um TURNO de hook-fix com a saída do doc-sync (correção + 1 hook-fix = 2)
+    assert len(engine.started) == 2
+    assert "doc-sync" in engine.started[1].prompt
+
+
 async def test_correct_tick_rereview_recebe_contexto_previo() -> None:
     # convergência (#254): o RE-review tem de receber os pontos anteriores como contexto_previo —
     # senão revisa do zero e inventa bloqueadores novos a cada rodada, e o PR nunca fecha.
