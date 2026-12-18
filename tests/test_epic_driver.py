@@ -303,6 +303,31 @@ def test_plan_epic_adota_filha_do_indice_sem_marcador() -> None:
     assert plan.total == 1 and plan.ready == [10]
 
 
+def test_plan_epic_dep_status_done_nao_bloqueia() -> None:
+    # #455: a dep #11 está `status:done` (feita por no-op) mas o GitHub não a FECHOU → segue aberta.
+    # ANTES isso bloqueava o #10 pra sempre (travava o épico, caso #663←#659-662). Agora: dep done =
+    # resolvida → #10 fica PRONTA; e a própria #11 (done) sai do plano (não é mais tarefa).
+    opens = [
+        _issue(10, "Parte do épico #7.\nDepende de #11", ["status:to-do"]),
+        _issue(11, "Parte do épico #7.", ["status:done"]),  # feita, mas ainda aberta
+    ]
+    plan = plan_epic(7, opens)
+    assert plan.ready == [10]          # dep done não bloqueia → #10 pronta
+    assert 11 not in plan.ready and 11 not in plan.waiting  # a done saiu do plano
+    assert plan.total == 1             # só o #10 conta como filha a fazer
+
+
+def test_plan_epic_dep_aberta_nao_feita_ainda_bloqueia() -> None:
+    # controle: dep aberta e NÃO feita (status:to-do) continua bloqueando (não afrouxamos demais).
+    opens = [
+        _issue(10, "Parte do épico #7.\nDepende de #11", ["status:to-do"]),
+        _issue(11, "Parte do épico #7.", ["status:to-do"]),
+    ]
+    plan = plan_epic(7, opens)
+    assert plan.waiting == [10] or 10 in plan.waiting  # #10 espera a #11 (aberta, não feita)
+    assert 10 not in plan.ready
+
+
 def test_plan_epic_folha_com_checkbox_nao_vira_filha_epico() -> None:
     # filha-épico é sinal ESTRUTURAL (título/label), não prosa+checkbox: folha citando o épico
     # prosa + muitos checkboxes NÃO vai p/ subdivisão (bug #526) — tem de ser implementada.
