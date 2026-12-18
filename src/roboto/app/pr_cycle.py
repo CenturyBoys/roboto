@@ -153,7 +153,11 @@ _NOOP_MARKS = (
     "já está limpo",
     "não há o que",
     "não alterei nada",
+    "não alterei nenhum arquivo",  # revalidação: "não alterei nenhum arquivo, como a issue pede"
     "não fiz nenhuma alteração",
+    "já implementad",  # REVALIDAR: "já implementado em develop" = verificação PASSOU (#455)
+    "já está implementad",
+    "já consta em",  # "já consta em develop"
     "sem mudança",
     "exit 0",
 )

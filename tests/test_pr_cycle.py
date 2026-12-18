@@ -1961,6 +1961,10 @@ def test_deliberate_noop_casa_as_marcas() -> None:
         "não fiz nenhuma alteração",
         "sem mudança necessária",
         "rodei o comando, exit 0.",
+        # tarefas de REVALIDAR contra develop (épico de auditoria #632): verificação PASSOU (#455)
+        "Veredito: já implementado em origin/develop.",
+        "Não alterei nenhum arquivo, como a issue pede.",
+        "A mudança já consta em develop.",
     ):
         assert _deliberate_noop(["msg qualquer no meio", frase]) is True, frase
 
@@ -1968,6 +1972,7 @@ def test_deliberate_noop_casa_as_marcas() -> None:
 def test_deliberate_noop_rejeita_msg_generica_ou_vazia() -> None:
     assert _deliberate_noop([]) is False  # sem msg = no-op SILENCIOSO → falha (#144)
     assert _deliberate_noop(["Implementei o ajuste pedido."]) is False  # conclusão genérica
+    assert _deliberate_noop(["recurso ainda não implementado"]) is False  # "não implementado" ≠ já
     # só a ÚLTIMA msg manda: uma marca no MEIO não salva um final genérico (motor seguiu e quebrou).
     assert _deliberate_noop(["nada a mudar", "agora deu erro e parei"]) is False
 
