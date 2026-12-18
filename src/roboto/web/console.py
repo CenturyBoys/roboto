@@ -1911,13 +1911,17 @@ def console_routes(
             ]
 
         async def _is_active(n: int) -> bool:
-            # refine TAMBÉM conta como ativo: um esqueleto despachado pra refine não pode ser
-            # re-despachado a cada drive (senão enfileira refine em cima de refine).
-            return any(
-                x.agent in ("impl", "refine") and x.repo == repo and x.issue_id == str(n)
-                and x.state in active_states
-                for x in runs
-            )
+            # "não despachar": impl/refine RODANDO (refine conta — não enfileira refine em cima de
+            # refine) OU um impl que já CONCLUIU (DONE) — impl DONE = issue já implementada/no-op
+            # deliberado; re-despachar gera loop. Refine DONE não bloqueia (segue pro impl). (#455)
+            for x in runs:
+                if x.repo != repo or x.issue_id != str(n):
+                    continue
+                if x.agent in ("impl", "refine") and x.state in active_states:
+                    return True
+                if x.agent == "impl" and x.state is RunState.DONE:
+                    return True
+            return False
 
         async def _dispatch(n: int) -> bool:
             # roteia por DoR: esqueleto de breakdown (DoR incompleto: sem Contexto/Escopo/Critérios/

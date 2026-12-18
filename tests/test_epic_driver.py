@@ -219,6 +219,28 @@ async def _seed_failed_impl(store: InMemoryStore, n: int) -> None:
     await store.set_state(run.id, RunState.FAILED, _T0)
 
 
+async def _seed_done_impl(store: InMemoryStore) -> None:
+    ev = GithubEvent(
+        tenant="acme", repo="acme/app", issue_id="287", agent="impl",
+        idempotency_key="impl:acme/app:287:done",
+    )
+    run, _ = await store.insert_run_if_absent(ev, _T0)
+    await store.set_state(run.id, RunState.DONE, _T0)
+
+
+async def test_driver_nao_redispacha_issue_com_impl_done() -> None:
+    # #455: um impl que CONCLUIU (DONE: PR aberto/mergeado OU no-op "já feito/revalidado") marca a
+    # issue como resolvida p/ o driver → NÃO re-despacha. Era o loop #86→#90→#95 na revalidação.
+    store = InMemoryStore()
+    await _seed_done_impl(store)
+    await process_driver_tick(
+        store, _backoff_github(), tenant="acme", repos=["acme/app"],
+        now=lambda: _T0, autonomy="free",
+    )
+    impl = await _impl_runs_287(store)
+    assert len(impl) == 1 and impl[0].state is RunState.DONE  # nada NOVO despachado
+
+
 def _backoff_github() -> _FakeEpicGithub:
     issues = [
         (73, "Épico: Matchmaking", "", [], "open"),

@@ -388,11 +388,18 @@ async def process_driver_tick(
             return _as_rows(res.value) if isinstance(res, Ok) else []
 
         async def _is_active(n: int, _repo: str = repo) -> bool:
-            return any(
-                x.agent in ("impl", "refine") and x.repo == _repo and x.issue_id == str(n)
-                and x.state in active
-                for x in runs
-            )
+            # "não despachar": impl/refine RODANDO, OU já houve um impl que CONCLUIU (DONE). impl
+            # DONE = issue já implementada (PR aberto/mergeado) ou no-op deliberado ("já feito/
+            # revalidado") — re-despachar gera o LOOP (#86→#90→#95 na mesma issue). Refine DONE NÃO
+            # bloqueia (refinada → segue pro impl). (#455)
+            for x in runs:
+                if x.repo != _repo or x.issue_id != str(n):
+                    continue
+                if x.agent in ("impl", "refine") and x.state in active:
+                    return True
+                if x.agent == "impl" and x.state is RunState.DONE:
+                    return True
+            return False
 
         async def _dispatch(n: int, _repo: str = repo) -> bool:
             # BACKOFF: issue que já falhou demais → não re-despacha (para o burn; chama humano).
