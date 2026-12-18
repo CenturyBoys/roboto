@@ -234,16 +234,20 @@ class PostgresStore:
             # WIP limit / backpressure (J): cap global de runs ATIVOS por tenant. Atingiu → não pega
             # novo (fica QUEUED até abrir vaga). 0 = sem limite. Evita pilha de review a jusante.
             if wip_limit > 0:
+                # WAITING NÃO conta: é run ESTACIONADO (parado num gate/dep), sem motor/worktree/
+                # token — não consome vaga. Senão WAITINGs parados entopem o WIP e nada novo roda, e
+                # o driver (que re-despacha WAITING) nunca consegue reivindicar o novo run (#455).
                 active = await conn.fetchval(
                     "SELECT COUNT(*) FROM run WHERE tenant = $1 "
-                    "AND state IN ('running', 'waiting', 'verifying')",
+                    "AND state IN ('running', 'verifying')",
                     tenant,
                 )
                 if int(active or 0) >= wip_limit:
                     return None
             # concurrency-lock por (tenant, issue) (#165): advisory xact lock impede dois workers de
-            # pegarem runs da MESMA issue em paralelo; o NOT EXISTS pula issues com irmão ativo
-            # (running/waiting/verifying). Juntos serializam por entidade, sem travar outras.
+            # pegarem runs da MESMA issue em paralelo; o NOT EXISTS pula issues com irmão ATIVO
+            # (running/verifying). WAITING NÃO conta — run ESTACIONADO que o driver re-despacha; se
+            # o lock o tratasse como ativo, o novo run ficava preso em QUEUED (deadlock #455).
             picked = await conn.fetchrow(
                 """
                 SELECT r.id, r.issue_id FROM run r
@@ -252,7 +256,7 @@ class PostgresStore:
                   AND NOT EXISTS (
                       SELECT 1 FROM run s
                       WHERE s.tenant = r.tenant AND s.issue_id = r.issue_id
-                        AND s.state IN ('running', 'waiting', 'verifying')
+                        AND s.state IN ('running', 'verifying')
                   )
                   AND pg_try_advisory_xact_lock(hashtext(r.tenant || ':' || r.issue_id))
                 ORDER BY r.id

@@ -31,8 +31,10 @@ from roboto.orchestrator.model import (
 )
 from roboto.orchestrator.secretbox import ConfigCipher
 
-# estados em que uma issue está "sendo trabalhada" — base do concurrency-lock por entidade (#165).
-_ACTIVE_STATES = frozenset({RunState.RUNNING, RunState.WAITING, RunState.VERIFYING})
+# estados que OCUPAM vaga/lock no claim — base do WIP e do concurrency-lock por entidade (#165).
+# WAITING NÃO entra: é run ESTACIONADO (parado num gate/dep), sem motor/worktree/token; o driver o
+# re-despacha, então contá-lo entopia o WIP e trava o novo run em QUEUED pra sempre (deadlock #455).
+_ACTIVE_STATES = frozenset({RunState.RUNNING, RunState.VERIFYING})
 
 
 def interaction_qa_events(prompt: str, answer: str) -> list[tuple[str, str, str]]:
