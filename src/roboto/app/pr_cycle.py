@@ -52,6 +52,7 @@ from roboto.app.git_ops import GitError
 from roboto.app.hygiene import guard_disk_precheck
 from roboto.app.i18n_assist import apply_i18n_stubs
 from roboto.app.infra_signals import NAO_TENTATIVA_SINAIS
+from roboto.app.issue_graph import is_done_issue
 from roboto.app.jev_guard import assess as assess_risk
 from roboto.app.manager import (
     MakeManager,
@@ -1605,13 +1606,20 @@ async def process_pr_run_tick(
             # Serializa o que colide (ex.: #220 depende do #79) e evita codar sobre o inexistente.
             for bloq in blocked_by(f"{title}\n{body}"):
                 st = await github.get_issue_state(IssueId.github(run.repo, bloq))
-                if isinstance(st, Ok) and st.value == "open":
-                    await github.comment(
-                        IssueId.github(run.repo, int(run.issue_id)),
-                        f"Bloqueada por #{bloq} (ainda aberta) — não implemento até ela fechar.",
-                    )
-                    await store.set_state(run.id, RunState.WAITING, moment)
-                    return
+                if not (isinstance(st, Ok) and st.value == "open"):
+                    continue  # fechada → resolvida
+                # aberta MAS `status:done` = feita (no-op "já revalidado"), o GitHub só não fechou →
+                # RESOLVIDA, não bloqueia. Senão o dependente fica WAITING pra sempre e o driver
+                # re-despacha em loop (bug do #663←#659-662, todas status:done+open). (#455)
+                labs = await github.get_issue_labels(IssueId.github(run.repo, bloq))
+                if isinstance(labs, Ok) and is_done_issue(labs.value):
+                    continue
+                await github.comment(
+                    IssueId.github(run.repo, int(run.issue_id)),
+                    f"Bloqueada por #{bloq} (ainda aberta) — não implemento até ela fechar.",
+                )
+                await store.set_state(run.id, RunState.WAITING, moment)
+                return
             # gate anti-codar-definição (#158): task de DEFINIÇÃO não vira código — seu "done" é a
             # spec aprovada. Só bloqueia quando a classificação é CONFIANTE (keyword); "sem critério
             # + sem keyword" é ambíguo (dev incompleto) → deixa o gate de DoR pedir pra completar.

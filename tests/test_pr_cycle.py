@@ -1025,6 +1025,29 @@ async def test_blocked_label_issue_waits_not_implemented() -> None:
     assert any("não-pronta" in c for c in github.comments)  # motivo comentado na issue
 
 
+async def test_dep_status_done_aberta_nao_bloqueia_impl() -> None:
+    # #455: a dep (#42) está ABERTA mas com label `status:done` (feita por no-op, GitHub não fechou)
+    # → conta como RESOLVIDA, NÃO manda o run pra WAITING. Senão o dependente trava pra sempre e o
+    # driver re-despacha em loop (bug do #663←#659-662). Dep aberta e NÃO-feita segue bloqueando.
+    from roboto.orchestrator.model import RunState
+
+    store = InMemoryStore()
+    run = await _run(store)  # type: ignore[assignment]
+    engine = StubEngine([EngineEvent(EngineEventKind.FINISHED)])
+    ready = "## Contexto\nx\n## Escopo\ny\n## Critérios de aceite\n- [ ] z\n## DoD\n- ci"
+    github = _FakeGithub(custom_body=ready + "\nDepende de #42")
+    github.blocker_state = "open"     # a #42 está aberta…
+    github.labels = ["status:done"]   # …mas FEITA → resolvida (não bloqueia)
+    await process_pr_run_tick(
+        engine, _SeqGateway([""]), github, store,  # type: ignore[arg-type]
+        tenant="acme", workdir_root="/work", reviewer="review",
+        git_factory=lambda ws: _FakeGit(), now=lambda: _T0,
+    )
+    assert store._runs[run.id].state is not RunState.WAITING  # passou do gate de dependência
+    assert len(engine.started) >= 1  # chegou a rodar o motor (não ficou esperando a dep)
+    assert not any("Bloqueada por #42" in c for c in github.comments)  # sem comentário de bloqueio
+
+
 async def test_self_heal_abre_deps_nomeadas_faltantes(monkeypatch) -> None:  # type: ignore[no-untyped-def]  # noqa: E501
     # SELF-HEAL (fatia 2, #322): issue bloqueada que depende de "T1/T2" (nomeadas, sem issue) →
     # o harness ABRE a issue de cada dep e comenta no pai. Toggle ROBOTO_SELF_HEAL_DEPS.
