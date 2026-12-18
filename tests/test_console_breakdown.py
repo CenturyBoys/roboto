@@ -55,6 +55,25 @@ def _console(store: InMemoryStore, **kw: object) -> httpx.AsyncClient:
     return httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://console")
 
 
+async def test_implement_recusa_epico_por_label() -> None:
+    # #455: implementar uma issue com label `epic` é barrado (épico se DESTRINCHA, não se implementa
+    # direto). Era o buraco do run #75 no #632 (motor abriu, viu "é épico", não editou → FAILED).
+    store = InMemoryStore()
+    ready = "## Contexto\nx\n## Escopo\ny\n## Critérios de aceite\n- [ ] z\n## DoD\n- [ ] ci"
+
+    class _EpicIssues(_Issues):
+        async def get_issue_labels(self, id: IssueId) -> Result[list[str], Error]:
+            return Ok(["epic", "status:in-progress"])
+
+    issues = _EpicIssues(ready)
+    async with _console(store, issues=issues, default_repo="acme/app") as c:
+        r = await c.post("/issues/632/implement", headers=_AUTH)
+    assert r.status_code == 409
+    assert r.json().get("epic") is True
+    # nada foi enfileirado (o épico não virou run de impl)
+    assert [x for x in await store.list_runs("acme", 10) if x.agent == "impl"] == []
+
+
 async def test_propose_returns_items_without_creating() -> None:
     store = InMemoryStore()
     issues = _Issues(_EPIC_BODY)

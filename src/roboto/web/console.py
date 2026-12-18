@@ -1845,6 +1845,15 @@ def console_routes(
                 {"error": f"issue não está pronta (bloqueada: {', '.join(bl)})", "labels": bl},
                 status_code=409,
             )
+        # gate de ÉPICO por LABEL (#455): épico se DESTRINCHA (breakdown), não se implementa — senão
+        # o motor abre o run, vê "é épico de rastreio", não edita nada e o run morre (ex.: #75 no
+        # #632). É o label `epic` EXPLÍCITO (não a heurística de critérios, que foi revertida).
+        if isinstance(labs, Ok) and any((x or "").strip().lower() == "epic" for x in labs.value):
+            return JSONResponse(
+                {"error": "é um épico — destrinche em sub-issues (não implemente direto)",
+                 "epic": True},
+                status_code=409,
+            )
         # right-sizing NÃO bloqueia o implementar (revertido): contar critério é proxy ruim de épico
         # — feature coesa / análise pode ter 9 critérios (#297). O sinal é advisory no refino
         # (`app/epic_signal` + Jev); o implementar confia que o refino já right-sizou.
