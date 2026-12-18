@@ -31,10 +31,12 @@ from roboto.orchestrator.model import (
 )
 from roboto.orchestrator.secretbox import ConfigCipher
 
-# estados que OCUPAM vaga/lock no claim — base do WIP e do concurrency-lock por entidade (#165).
-# WAITING NÃO entra: é run ESTACIONADO (parado num gate/dep), sem motor/worktree/token; o driver o
-# re-despacha, então contá-lo entopia o WIP e trava o novo run em QUEUED pra sempre (deadlock #455).
+# lock por-issue (#165): não rodar 2 runs da MESMA issue — running OU verifying (PR aberto) segura;
+# WAITING não (estacionado, o driver re-despacha → senão deadlock, #455).
 _ACTIVE_STATES = frozenset({RunState.RUNNING, RunState.VERIFYING})
+# WIP (cap de compute, = UI "quantos rodam em paralelo"): SÓ running. VERIFYING (PR aguardando CI/
+# merge) e WAITING (estacionado) não usam motor; contá-los travava a frota com PRs presos (#455).
+_WIP_STATES = frozenset({RunState.RUNNING})
 
 
 def interaction_qa_events(prompt: str, answer: str) -> list[tuple[str, str, str]]:
@@ -343,7 +345,7 @@ class InMemoryStore:
         if wip_limit > 0:
             active = sum(
                 1 for r in self._runs.values()
-                if r.tenant == tenant and r.state in _ACTIVE_STATES
+                if r.tenant == tenant and r.state in _WIP_STATES
             )
             if active >= wip_limit:
                 return None

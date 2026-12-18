@@ -234,12 +234,13 @@ class PostgresStore:
             # WIP limit / backpressure (J): cap global de runs ATIVOS por tenant. Atingiu → não pega
             # novo (fica QUEUED até abrir vaga). 0 = sem limite. Evita pilha de review a jusante.
             if wip_limit > 0:
-                # WAITING NÃO conta: é run ESTACIONADO (parado num gate/dep), sem motor/worktree/
-                # token — não consome vaga. Senão WAITINGs parados entopem o WIP e nada novo roda, e
-                # o driver (que re-despacha WAITING) nunca consegue reivindicar o novo run (#455).
+                # WIP = runs RODANDO (compute do motor), = UI "quantos em paralelo". Só RUNNING
+                # conta: WAITING é estacionado e VERIFYING é PR aguardando CI/merge — nenhum usa
+                # motor. Contá-los travava a frota com PRs presos: zumbis verifying entopiam o WIP e
+                # o épico parava (#455).
                 active = await conn.fetchval(
                     "SELECT COUNT(*) FROM run WHERE tenant = $1 "
-                    "AND state IN ('running', 'verifying')",
+                    "AND state = 'running'",
                     tenant,
                 )
                 if int(active or 0) >= wip_limit:
