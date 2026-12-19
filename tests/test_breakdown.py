@@ -7,6 +7,7 @@ from roboto.agents.breakdown import (
     DecomposeVerdict,
     SubIssueSkeleton,
     breakdown_verdict,
+    fold_dod_phases,
     fold_research_pairs,
     is_architectural,
     is_decomposable,
@@ -347,6 +348,70 @@ def test_fold_research_pairs_preserva_pesquisa_sem_impl_par() -> None:
     folded, titles = fold_research_pairs(bd)
     assert titles == []  # assuntos diferentes → nada a dobrar
     assert len(folded.items) == 2
+
+
+# --- fold_dod_phases: contrato/validação/teste/doc = DoD interno da fatia vertical ---
+
+
+def test_fold_dod_dobra_validacao_e_doc_na_impl() -> None:
+    # fatia vertical: impl + validação + doc → 1 entrega com validação/doc como DoD interno.
+    bd = parse_breakdown(
+        "ITEM: Implementar consulta de auditoria\n- endpoint\n"
+        "ITEM: Implementar validação funcional\n- cobrir casos\nDEPENDE: #1\n"
+        "ITEM: Registrar decisões e atualizar documentação\n- adr\nDEPENDE: #2\n"
+    )
+    folded, titles = fold_dod_phases(bd)
+    assert [it.title for it in folded.items] == ["Implementar consulta de auditoria"]
+    assert len(titles) == 2  # validação + doc absorvidas
+    pts = folded.items[0].points
+    assert any("(DoD)" in p for p in pts)  # fase virou checkbox de DoD
+    assert "cobrir casos" in pts and "adr" in pts
+
+
+def test_fold_dod_guard_fundacao_compartilhada() -> None:
+    # contrato do qual VÁRIOS dependem = fundação compartilhada → NÃO dobra (fica issue própria).
+    bd = parse_breakdown(
+        "ITEM: Definir contrato dos eventos\n- schema\n"
+        "ITEM: Implementar consulta\n- q\nDEPENDE: #1\n"
+        "ITEM: Implementar jornada e UI\n- ui\nDEPENDE: #1\n"
+    )
+    folded, titles = fold_dod_phases(bd)
+    assert titles == []  # contrato é hub (2 dependentes) → preservado
+    assert len(folded.items) == 3
+
+
+def test_fold_dod_cadeia_de_resgate_508_513() -> None:
+    # o shape real: contrato(hub) + auditar + consulta + UI + validação + doc. Validação e doc
+    # (tail, 1 dependente cada) dobram na entrega; contrato-hub e entregas ficam. 6 → 4.
+    bd = parse_breakdown(
+        "ITEM: Definir contrato dos eventos de resgate\n- schema\n"
+        "ITEM: Auditar o resgate digital existente\n- mapear\nDEPENDE: #1\n"
+        "ITEM: Implementar consulta de auditoria\n- query\nDEPENDE: #1\n"
+        "ITEM: Implementar jornada e UI de resgate\n- tela\nDEPENDE: #1\n"
+        "ITEM: Implementar validação funcional\n- testes\nDEPENDE: #3\n"
+        "ITEM: Registrar decisões e atualizar documentação\n- doc\nDEPENDE: #1\n"
+    )
+    folded, titles = fold_dod_phases(bd)
+    sobrou = [it.title for it in folded.items]
+    assert len(sobrou) == 4  # saiu de 6
+    assert "Implementar validação funcional" not in sobrou
+    assert "Registrar decisões e atualizar documentação" not in sobrou
+    assert "Definir contrato dos eventos de resgate" in sobrou  # hub preservado
+
+
+def test_fold_dod_tudo_fase_nao_esvazia() -> None:
+    # se NÃO há entrega (tudo DoD), não dobra nada (não esvazia o breakdown).
+    bd = parse_breakdown(
+        "ITEM: Definir contrato\n- a\nITEM: Documentar fluxo\n- b\nDEPENDE: #1\n"
+    )
+    folded, titles = fold_dod_phases(bd)
+    assert titles == [] and len(folded.items) == 2
+
+
+def test_fold_dod_sem_fase_nao_mexe() -> None:
+    bd = parse_breakdown("ITEM: Implementar X\n- x\nITEM: Implementar Y\n- y\n")
+    folded, titles = fold_dod_phases(bd)
+    assert titles == [] and folded is bd
 
 
 def test_normalize_nao_toca_cadeia_de_implementacao() -> None:

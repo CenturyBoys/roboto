@@ -403,6 +403,85 @@ def fold_research_pairs(breakdown: Breakdown) -> tuple[Breakdown, list[str]]:
     return Breakdown(items=out), folded
 
 
+# FASES DE DoD (não entregável próprio): contrato/validação/teste/documentação são FASES da fatia
+# vertical — o "done" interno de uma entrega, não issues separadas. Quebrá-las serializa a feature
+# (contrato→impl→validação→doc) e trava os dependentes (a cadeia de resgate #508→#513: 6 issues p/
+# 1 feature, #513 esperando 5). A pesquisa (SWE-bench/vertical-slice) confirma: unidade = 1 fatia
+# vertical num PR coerente; contrato/teste/doc são DoD interno. Casa por PALAVRA no título.
+_DOD_PHASE = re.compile(
+    r"valida(?:r|ç[ãa]o|cao)\s+funcional|validar\s+|definir\s+(?:o\s+)?(?:contrato|schema|"
+    r"modelo\s+de\s+dados)|\bdocumenta(?:r|ç[ãa]o|cao)\b|registrar\s+(?:as\s+)?decis|"
+    r"escrever\s+(?:os\s+)?testes|\btestar\b|atualizar\s+(?:a\s+)?document",
+    re.IGNORECASE,
+)
+
+
+def _is_dod_phase(item: SubIssueSkeleton) -> bool:
+    """O item é uma FASE de DoD (contrato/validação/teste/documentação) — não entregável próprio?"""
+    return bool(_DOD_PHASE.search(item.title or ""))
+
+
+def fold_dod_phases(breakdown: Breakdown) -> tuple[Breakdown, list[str]]:
+    """Dobra FASES DE DoD (contrato/validação/teste/doc) na ENTREGA da fatia vertical — o princípio
+    "1 unidade = 1 fatia vertical num PR" (vertical slice / SWE-bench). Os pontos da fase viram
+    checkboxes de DoD na entrega; as dependências são re-mapeadas (dep que apontava p/ a fase passa
+    a apontar p/ a entrega que a absorveu).
+
+    GUARD (achado 4 da pesquisa: TIPO importa): fase da qual ≥2 itens dependem é FUNDAÇÃO
+    COMPARTILHADA real (contrato de eventos usado por vários módulos) — fica como issue própria. E
+    se TODOS os itens forem fase de DoD (nenhuma entrega), não dobra nada (não há onde absorver).
+    Conservador: só dobra fase que tem uma ENTREGA-alvo clara. Devolve o breakdown + fases dobradas.
+    """
+    items = breakdown.items
+    deliverable = [i for i, it in enumerate(items) if not _is_dod_phase(it)]
+    if not deliverable:
+        return breakdown, []  # tudo DoD → nada a absorver (não esvazia o breakdown)
+    parents = {i: _explicit_parents(it, i) for i, it in enumerate(items)}
+    children: dict[int, list[int]] = {}
+    for i, ps in parents.items():
+        for p in ps:
+            children.setdefault(p, []).append(i)
+    fold: dict[int, int] = {}  # fase → entrega-alvo (ambos índices originais)
+    for i, it in enumerate(items):
+        if not _is_dod_phase(it):
+            continue
+        if len(children.get(i, [])) >= 2:  # fundação compartilhada (hub) → não dobra
+            continue
+        # alvo: entrega que é PAI (fase segue a impl), senão FILHA (fase precede a impl), senão a
+        # entrega mais próxima por índice.
+        cand = [p for p in parents[i] if p in deliverable]
+        cand += [c for c in children.get(i, []) if c in deliverable]
+        if not cand:
+            cand = sorted(deliverable, key=lambda d: abs(d - i))
+        if cand:
+            fold[i] = cand[0]
+    if not fold:
+        return breakdown, []
+    folded_titles = [items[i].title for i in sorted(fold)]
+    extra: dict[int, list[str]] = {}
+    for phase_i, target_i in fold.items():  # pontos da fase viram DoD da entrega (rotulados)
+        extra.setdefault(target_i, []).append(f"(DoD) {items[phase_i].title}")
+        extra[target_i].extend(items[phase_i].points or [])
+    kept = [i for i in range(len(items)) if i not in fold]
+    remap = {old: new for new, old in enumerate(kept)}
+
+    def _redirect(p: int) -> int:  # pai dobrado → entrega que o absorveu (sempre em kept)
+        return fold.get(p, p)
+
+    out = [
+        _with_parents(
+            dataclasses.replace(items[old], points=[*items[old].points, *extra.get(old, [])]),
+            [
+                remap[_redirect(p)]
+                for p in _explicit_parents(items[old], old)
+                if _redirect(p) in remap and _redirect(p) != old  # drop auto-laço pós-dobra
+            ],
+        )
+        for old in kept
+    ]
+    return Breakdown(items=out), folded_titles
+
+
 # frentes PARALELIZÁVEIS: pesquisa/discovery/documentação de facetas independentes (não sequência
 # real de implementação, onde B pode precisar do artefato de A).
 _PARALLEL_FACET = re.compile(
