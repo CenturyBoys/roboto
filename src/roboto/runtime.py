@@ -866,15 +866,16 @@ async def _run_daemon(config: Config, store: Store) -> None:
             )
 
         async def _run_graph_doctor() -> None:
-            # médico do grafo: remove `status:blocked` obsoleto (deps #N já fechadas) → destrava a
-            # cadeia do épico sozinho. RODA ANTES do driver (próximo tick já vê a issue pronta).
+            # médico do grafo: destrava `status:blocked` obsoleto, re-ancora órfão de épico
+            # fechado e limpa `status:failed` espúrio → cura a cadeia sozinho. RODA ANTES do
+            # driver (próximo tick já vê a issue destravada).
             from roboto.app.graph_doctor import process_graph_doctor_tick
 
             curados = await process_graph_doctor_tick(
-                _issue_provider, repos=poll_repos, now=_now
+                _issue_provider, repos=poll_repos, now=_now, store=store, tenant=config.tenant
             )
             if curados:
-                logger.info("graph-doctor: destravei %s", curados)
+                logger.info("graph-doctor: curei %s", curados)
 
         # autoclose: completo+0 lacunas → fecha o épico; lacuna → abre follow-up. DEFAULT OFF
         # (opt-in): criar issue nova = ação de escopo. Mesmo ligado, o circuit-breaker (max_fu)
