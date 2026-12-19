@@ -414,6 +414,24 @@ def test_fold_dod_sem_fase_nao_mexe() -> None:
     assert titles == [] and folded is bd
 
 
+def test_run_breakdown_pipeline_ponto_unico() -> None:
+    # a pipeline unificada aplica cerimônia + pesquisa→impl + DoD→entrega + fan-in de uma vez.
+    from roboto.agents.breakdown import run_breakdown_pipeline
+    bd = parse_breakdown(
+        "ITEM: Pesquisar consulta de auditoria\n- estudar\n"
+        "ITEM: Implementar consulta de auditoria\n- endpoint\nDEPENDE: #1\n"
+        "ITEM: Implementar validação funcional\n- testes\nDEPENDE: #2\n"
+        "ITEM: Registrar decisões e atualizar documentação\n- adr\nDEPENDE: #3\n"
+        "ITEM: Fechar a issue\n- done\nDEPENDE: #4\n"
+    )
+    r = run_breakdown_pipeline(bd)
+    titulos = [it.title for it in r.breakdown.items]
+    assert titulos == ["Implementar consulta de auditoria"]  # 5 → 1 entrega
+    assert r.removed_ceremony  # "Fechar a issue"
+    assert r.folded_research == ["Pesquisar consulta de auditoria"]  # mesmo assunto → dobra
+    assert len(r.folded_dod) == 2  # validação + doc
+
+
 def test_normalize_nao_toca_cadeia_de_implementacao() -> None:
     # sequência REAL (implementar): B pode precisar de A — NÃO colapsa.
     bd = parse_breakdown(

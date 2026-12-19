@@ -520,6 +520,37 @@ def normalize_dependencies(breakdown: Breakdown) -> Breakdown:
 
 
 @dataclass(frozen=True)
+class PipelineResult:
+    """Saída da pipeline determinística de right-sizing do breakdown: o breakdown JÁ limpo +
+    os detalhes de cada passo (p/ warnings/veredito no cockpit)."""
+
+    breakdown: Breakdown
+    removed_ceremony: list[str]
+    folded_research: list[str]
+    folded_dod: list[str]
+    normalized: bool
+
+
+def run_breakdown_pipeline(breakdown: Breakdown) -> PipelineResult:
+    """Aplica a pipeline determinística de right-sizing em ORDEM (a mesma nos dois callsites:
+    preview do cockpit e ▶ auto-breakdown): tira cerimônia → dobra ``Pesquisar X`` na impl (🔎) →
+    fases de DoD (contrato/validação/teste/doc) na entrega (vertical slice) → desfaz cadeia linear
+    espúria (fan-in). A ordem importa: cerimônia no fim confundiria o fan-in. Ponto ÚNICO de
+    verdade — o ▶ auto-breakdown materializava o breakdown CRU (super-granular) por pular isto."""
+    stripped, removed = strip_ceremony(breakdown)
+    folded_bd, folded = fold_research_pairs(stripped)
+    dod_bd, dod_folded = fold_dod_phases(folded_bd)
+    final = normalize_dependencies(dod_bd)
+    return PipelineResult(
+        breakdown=final,
+        removed_ceremony=removed,
+        folded_research=folded,
+        folded_dod=dod_folded,
+        normalized=final is not dod_bd,
+    )
+
+
+@dataclass(frozen=True)
 class BreakdownVerdict:
     """Veredito ESTRUTURADO do gate pré-apply: CONCATENA os sinais determinísticos (átomo,
     cerimônia, cadeia espúria, cobertura) + Jev (via ``DecomposeVerdict.source``) num só parecer."""

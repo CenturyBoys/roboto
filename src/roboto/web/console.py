@@ -27,12 +27,10 @@ from roboto.agents.breakdown import (
     Breakdown,
     SubIssueSkeleton,
     breakdown_verdict,
-    fold_dod_phases,
-    fold_research_pairs,
     is_decomposable,
     is_epic,
-    normalize_dependencies,
     review_breakdown,
+    run_breakdown_pipeline,
     strip_ceremony,
 )
 from roboto.agents.refiner import IssueDraft, breakdown_converse, converse
@@ -1587,22 +1585,23 @@ def console_routes(
             return JSONResponse({"error": step.error.message}, status_code=502)
         s = step.value
         if s.breakdown is not None:
-            # pipeline: T2 tira cerimônia → #372 dobra "Pesquisar X" na "Implementar X" (🔎) →
-            # dobra FASES DE DoD (contrato/validação/teste/doc) na entrega (vertical slice) → T3
-            # desfaz cadeia espúria (fan-in). A ordem importa (cerimônia no fim confunde o fan-in).
-            stripped, removed = strip_ceremony(s.breakdown)
-            folded_bd, folded = fold_research_pairs(stripped)
-            dod_bd, dod_folded = fold_dod_phases(folded_bd)
-            bd = normalize_dependencies(dod_bd)
-            did_normalize = bd is not dod_bd
+            # pipeline determinística de right-sizing (ponto único: run_breakdown_pipeline) — tira
+            # cerimônia → dobra "Pesquisar X" na impl (🔎) → dobra fases de DoD na entrega (vertical
+            # slice) → desfaz cadeia espúria (fan-in).
+            pipe = run_breakdown_pipeline(s.breakdown)
+            bd = pipe.breakdown
             warnings = review_breakdown(title, body, bd)
-            if dod_folded:
-                warnings = [f"fases de DoD dobradas na entrega: {', '.join(dod_folded)}", *warnings]
-            if folded:
-                warnings = [f"pesquisa dobrada na impl (🔎): {', '.join(folded)}", *warnings]
+            if pipe.folded_dod:
+                warnings = [
+                    f"fases de DoD dobradas na entrega: {', '.join(pipe.folded_dod)}", *warnings
+                ]
+            if pipe.folded_research:
+                warnings = [
+                    f"pesquisa dobrada na impl (🔎): {', '.join(pipe.folded_research)}", *warnings
+                ]
             verdict = breakdown_verdict(
-                atom=atom, items_left=len(bd.items), removed_ceremony=removed,
-                normalized=did_normalize, warnings=warnings,
+                atom=atom, items_left=len(bd.items), removed_ceremony=pipe.removed_ceremony,
+                normalized=pipe.normalized, warnings=warnings,
             )
             items = [
                 {
@@ -1968,7 +1967,10 @@ def console_routes(
             )
             if not isinstance(step, Ok) or step.value.breakdown is None:
                 return []
-            applied = await materialize_breakdown(issues, repo, n, step.value.breakdown)
+            # right-sizing: dobra fases de DoD/pesquisa/cerimônia ANTES de criar (o ▶ materializava
+            # o breakdown CRU, gerando a cadeia super-granular #508→#513). Ponto único de verdade.
+            sized = run_breakdown_pipeline(step.value.breakdown).breakdown
+            applied = await materialize_breakdown(issues, repo, n, sized)
             return [c.number for c in applied.value] if isinstance(applied, Ok) else []
 
         # AUTO-BREAKDOWN do épico-RAIZ (▶ cria as issues): épico sem filhas → destrincha ELE MESMO
