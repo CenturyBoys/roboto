@@ -15,6 +15,7 @@ Determinístico e testável: lê arquivos, parseia o frontmatter (name/descripti
 
 from __future__ import annotations
 
+import asyncio
 import json
 import re
 from dataclasses import dataclass, field
@@ -227,6 +228,202 @@ def discover_pr_template(workdir: str, *, max_chars: int = 4000) -> str:
         if content:
             return content[:max_chars].rstrip()
     return ""
+
+
+# --- STACK poliglota (repo_profile é JS-only; aqui cobre Python/Go/Rust) ----------------------
+
+# (linguagem, arquivo-manifesto, comandos típicos de check) — o fleet DESCOBRE a stack do repo em
+# vez de assumir JS. Comandos são o DEFAULT da toolchain; o repo pode sobrescrever via scripts.
+_STACKS = (
+    ("js", "package.json", ""),  # tratado pelo repo_profile (scripts reais do package.json)
+    ("python", "pyproject.toml", "ruff check . ; pytest -q ; mypy ."),
+    ("python", "setup.py", "pytest -q"),
+    ("python", "requirements.txt", "pytest -q"),
+    ("go", "go.mod", "go vet ./... ; go test ./... ; go build ./..."),
+    ("rust", "Cargo.toml", "cargo clippy ; cargo test ; cargo build"),
+)
+
+
+def discover_stack(workdir: str) -> list[str]:
+    """Linguagens/ecossistemas que o repo-alvo declara (por manifesto), dedup e em ordem estável.
+    Multi-stack (monorepo poliglota) devolve várias. Vazio = nenhum manifesto conhecido."""
+    root = Path(workdir)
+    out: list[str] = []
+    for lang, manifest, _cmds in _STACKS:
+        if (root / manifest).is_file() and lang not in out:
+            out.append(lang)
+    return out
+
+
+def polyglot_profile_block(workdir: str) -> str:
+    """Bloco de perfil p/ stacks NÃO-JS (Python/Go/Rust) — o `repo_profile.build_repo_profile` é
+    JS-only e deixava esses repos sem o perfil de operação no prompt. Lista a stack + os comandos
+    típicos de check da toolchain. Vazio p/ repo só-JS (repo_profile cobre) ou sem stack."""
+    root = Path(workdir)
+    linhas: list[str] = []
+    seen: set[str] = set()
+    for lang, manifest, cmds in _STACKS:
+        if lang == "js" or lang in seen or not (root / manifest).is_file() or not cmds:
+            continue
+        seen.add(lang)
+        linhas.append(f"- {lang} ({manifest}): checks típicos → `{cmds}` (confirme no repo).")
+    if not linhas:
+        return ""
+    return "PERFIL DE STACK (não-JS, descoberto do repo — rode os checks reais do repo):\n" + \
+        "\n".join(linhas)
+
+
+# --- MONOREPO: enumeração de workspaces -------------------------------------------------------
+
+_PNPM_WS_PKG = re.compile(r"^\s*-\s*['\"]?([^'\"\n]+)['\"]?\s*$", re.MULTILINE)
+
+
+def discover_workspaces(workdir: str) -> list[str]:
+    """Pacotes de um MONOREPO (globs de workspace), de pnpm-workspace.yaml OU package.json
+    "workspaces" OU a presença de nx.json/turbo.json. Devolve os GLOBS declarados (ex.: `apps/*`,
+    `packages/*`), dedup/ordenado. Vazio = não é monorepo (ou single-package). Determinístico."""
+    root = Path(workdir)
+    globs: list[str] = []
+    pnpm = root / "pnpm-workspace.yaml"
+    if pnpm.is_file():
+        try:
+            txt = pnpm.read_text(errors="replace")
+            body = txt.split("packages:", 1)[1] if "packages:" in txt else ""
+            globs += [g.strip() for g in _PNPM_WS_PKG.findall(body) if g.strip()]
+        except OSError:
+            pass
+    try:
+        pkg = json.loads((root / "package.json").read_text(encoding="utf-8"))
+        ws = pkg.get("workspaces") if isinstance(pkg, dict) else None
+        if isinstance(ws, dict):
+            ws = ws.get("packages")
+        if isinstance(ws, list):
+            globs += [str(g) for g in ws]
+    except Exception:  # noqa: BLE001
+        pass
+    # nx/turbo sem globs explícitos: sinaliza monorepo (o enumerador fino fica pro futuro).
+    if not globs and (root / "nx.json").is_file():
+        globs.append("(nx workspace)")
+    if not globs and (root / "turbo.json").is_file():
+        globs.append("(turbo workspace)")
+    out: list[str] = []
+    for g in globs:
+        if g not in out:
+            out.append(g)
+    return out
+
+
+# --- DEPLOY / RELEASE: como o repo libera versão -----------------------------------------------
+
+# (sinal no filesystem, nome da ferramenta) — o fleet NÃO deve editar à mão o que a ferramenta de
+# release gerencia (version/CHANGELOG/tags); descobre quem manda e avisa o motor.
+_RELEASE_SIGNALS = (
+    ("release-please-config.json", "release-please"),
+    (".release-please-manifest.json", "release-please"),
+    (".changeset", "changesets"),
+    (".releaserc", "semantic-release"),
+    (".releaserc.json", "semantic-release"),
+    ("release.config.js", "semantic-release"),
+)
+
+
+@dataclass(frozen=True)
+class ReleasePolicy:
+    tool: str  # "release-please" | "changesets" | "semantic-release" | "" (nenhum detectado)
+    hint: str = ""
+
+
+def discover_release(
+    workdir: str, repo_skills: list[DiscoveredSkill] | None = None
+) -> ReleasePolicy:
+    """Ferramenta de RELEASE/deploy que o repo usa (release-please/changesets/semantic-release, ou
+    uma skill `release` do repo). Se detectada, o fleet NÃO deve editar version/CHANGELOG/tags à
+    mão — isso é da ferramenta. Vazio se nada detectado. Determinístico."""
+    root = Path(workdir)
+    tool = ""
+    for sig, name in _RELEASE_SIGNALS:
+        if (root / sig).exists():
+            tool = name
+            break
+    if not tool:
+        skills = repo_skills if repo_skills is not None else discover_repo_skills(str(root))
+        if any(s.name.strip().lower() == "release" for s in skills):
+            tool = "skill:release"
+    if not tool:
+        return ReleasePolicy(tool="")
+    hint = (
+        f"RELEASE DO REPO: o repo gerencia versão/release via `{tool}` — NÃO edite version, "
+        "CHANGELOG nem crie tags à mão; a ferramenta/fluxo do repo cuida disso."
+    )
+    return ReleasePolicy(tool=tool, hint=hint)
+
+
+# --- CODEOWNERS: quem revisa ------------------------------------------------------------------
+
+_CODEOWNERS_PATHS = (".github/CODEOWNERS", "CODEOWNERS", "docs/CODEOWNERS")
+_OWNER = re.compile(r"(@[\w/-]+|[\w.+-]+@[\w.-]+)")
+
+
+def discover_codeowners(workdir: str) -> list[str]:
+    """Donos declarados no CODEOWNERS do repo (logins @org/time ou e-mails), dedup/ordem de
+    aparição. Alimenta 'quem revisa' no PR do fleet. Vazio se não há CODEOWNERS. Determinístico."""
+    root = Path(workdir)
+    for rel in _CODEOWNERS_PATHS:
+        path = root / rel
+        try:
+            text = path.read_text(errors="replace")
+        except OSError:
+            continue
+        owners: list[str] = []
+        for line in text.splitlines():
+            stripped = line.strip()
+            if not stripped or stripped.startswith("#"):
+                continue
+            for owner in _OWNER.findall(stripped):
+                if owner not in owners:
+                    owners.append(owner)
+        if owners:
+            return owners
+    return []
+
+
+# --- BRANCH PROTECTION: o que o merge EXIGE ----------------------------------------------------
+
+
+def required_checks_from_protection(protection: dict[str, object]) -> list[str]:
+    """Contextos de status-check OBRIGATÓRIOS p/ mergear, extraídos do JSON de branch-protection do
+    GitHub (`required_status_checks.contexts`/`checks[].context`). PURO/testável — o fetch via API
+    é do chamador. Saber o que o merge EXIGE deixa o fleet garantir esses checks antes de fechar."""
+    rsc = protection.get("required_status_checks") if isinstance(protection, dict) else None
+    if not isinstance(rsc, dict):
+        return []
+    out: list[str] = []
+    for ctx in rsc.get("contexts", []) or []:
+        if isinstance(ctx, str) and ctx not in out:
+            out.append(ctx)
+    for chk in rsc.get("checks", []) or []:
+        ctx = chk.get("context") if isinstance(chk, dict) else None
+        if isinstance(ctx, str) and ctx not in out:
+            out.append(ctx)
+    return out
+
+
+async def fetch_required_checks(repo: str, base: str) -> list[str]:
+    """Checks OBRIGATÓRIOS p/ mergear a ``base`` do ``repo`` (GitHub), via ``gh api`` (best-effort:
+    sem gh/sem permissão/sem proteção → ``[]``, nunca levanta). Deixa o fleet SABER o que o merge
+    exige — surfa no PR. Parsing puro em ``required_checks_from_protection`` (testado)."""
+    try:
+        async with asyncio.timeout(15.0):
+            proc = await asyncio.create_subprocess_exec(
+                "gh", "api", f"repos/{repo}/branches/{base}/protection",
+                stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.DEVNULL,
+            )
+            out, _ = await proc.communicate()
+        if (proc.returncode or 1) != 0:
+            return []
+        return required_checks_from_protection(json.loads(out.decode(errors="replace")))
+    except Exception:  # noqa: BLE001 — best-effort: proteção é informativa, nunca derruba o ciclo
+        return []
 
 
 def skills_prompt_block(skills: list[DiscoveredSkill], *, max_skills: int = 20) -> str:

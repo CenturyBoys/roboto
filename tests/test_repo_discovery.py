@@ -9,11 +9,17 @@ from roboto.app.repo_discovery import (
     CommitConvention,
     DiscoveredSkill,
     commit_convention_hint,
+    discover_codeowners,
     discover_commit_convention,
     discover_doc_policy,
     discover_pr_template,
+    discover_release,
     discover_repo_skills,
+    discover_stack,
+    discover_workspaces,
     merge_skills,
+    polyglot_profile_block,
+    required_checks_from_protection,
     safe_commit_type,
     skills_prompt_block,
 )
@@ -150,3 +156,98 @@ def test_discover_pr_template_le_github(tmp_path: Path) -> None:
 
 def test_discover_pr_template_vazio_sem_template(tmp_path: Path) -> None:
     assert discover_pr_template(str(tmp_path)) == ""
+
+
+# --- stack poliglota ---
+
+
+def test_discover_stack_python_go_rust(tmp_path: Path) -> None:
+    (tmp_path / "pyproject.toml").write_text("[project]\nname='x'")
+    (tmp_path / "go.mod").write_text("module x")
+    assert set(discover_stack(str(tmp_path))) == {"python", "go"}
+
+
+def test_polyglot_profile_block_nao_js(tmp_path: Path) -> None:
+    (tmp_path / "Cargo.toml").write_text("[package]\nname='x'")
+    bloco = polyglot_profile_block(str(tmp_path))
+    assert "rust" in bloco and "cargo" in bloco
+
+
+def test_polyglot_profile_block_vazio_so_js(tmp_path: Path) -> None:
+    (tmp_path / "package.json").write_text("{}")
+    assert polyglot_profile_block(str(tmp_path)) == ""  # repo_profile cobre JS
+
+
+# --- monorepo workspaces ---
+
+
+def test_discover_workspaces_package_json(tmp_path: Path) -> None:
+    (tmp_path / "package.json").write_text(json.dumps({"workspaces": ["apps/*", "packages/*"]}))
+    assert discover_workspaces(str(tmp_path)) == ["apps/*", "packages/*"]
+
+
+def test_discover_workspaces_pnpm(tmp_path: Path) -> None:
+    (tmp_path / "pnpm-workspace.yaml").write_text("packages:\n  - 'apps/*'\n  - 'libs/*'\n")
+    assert discover_workspaces(str(tmp_path)) == ["apps/*", "libs/*"]
+
+
+def test_discover_workspaces_single_repo_vazio(tmp_path: Path) -> None:
+    (tmp_path / "package.json").write_text(json.dumps({"name": "x"}))
+    assert discover_workspaces(str(tmp_path)) == []
+
+
+# --- deploy/release ---
+
+
+def test_discover_release_release_please(tmp_path: Path) -> None:
+    (tmp_path / "release-please-config.json").write_text("{}")
+    pol = discover_release(str(tmp_path))
+    assert pol.tool == "release-please" and "NÃO edite version" in pol.hint
+
+
+def test_discover_release_changesets(tmp_path: Path) -> None:
+    (tmp_path / ".changeset").mkdir()
+    assert discover_release(str(tmp_path)).tool == "changesets"
+
+
+def test_discover_release_por_skill(tmp_path: Path) -> None:
+    pol = discover_release(
+        str(tmp_path), repo_skills=[DiscoveredSkill("release", "faz o release", "repo")]
+    )
+    assert pol.tool == "skill:release"
+
+
+def test_discover_release_nenhum(tmp_path: Path) -> None:
+    assert discover_release(str(tmp_path), repo_skills=[]).tool == ""
+
+
+# --- CODEOWNERS ---
+
+
+def test_discover_codeowners(tmp_path: Path) -> None:
+    gh = tmp_path / ".github"
+    gh.mkdir()
+    (gh / "CODEOWNERS").write_text("# comentário\n* @org/core\napps/web/ @alice @org/web\n")
+    owners = discover_codeowners(str(tmp_path))
+    assert "@org/core" in owners and "@alice" in owners and "@org/web" in owners
+
+
+def test_discover_codeowners_vazio(tmp_path: Path) -> None:
+    assert discover_codeowners(str(tmp_path)) == []
+
+
+# --- branch protection ---
+
+
+def test_required_checks_contexts() -> None:
+    prot = {"required_status_checks": {"contexts": ["ci/lint", "ci/test"]}}
+    assert required_checks_from_protection(prot) == ["ci/lint", "ci/test"]
+
+
+def test_required_checks_novo_formato_checks() -> None:
+    prot = {"required_status_checks": {"checks": [{"context": "verify"}, {"context": "scan"}]}}
+    assert required_checks_from_protection(prot) == ["verify", "scan"]
+
+
+def test_required_checks_sem_protecao() -> None:
+    assert required_checks_from_protection({}) == []

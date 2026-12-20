@@ -666,9 +666,22 @@ async def run_pr_cycle(
         risk_md = await _risk_section()
         if risk_md:
             parts.append(risk_md)
+        # CODEOWNERS do repo (agnosticismo): sugere quem revisa (o merge costuma exigir o dono) —
+        # o fleet não impõe seus revisores, aponta os que o repo declara.
+        from roboto.app.repo_discovery import (
+            discover_codeowners,
+            discover_pr_template,
+            fetch_required_checks,
+        )
+        owners = discover_codeowners(workdir)
+        if owners:
+            parts.append("## Revisão (CODEOWNERS do repo)\n" + " ".join(owners[:10]))
+        # BRANCH PROTECTION: o que o merge EXIGE (checks obrigatórios) — informativo p/ o humano.
+        req = await fetch_required_checks(run.repo, base)
+        if req:
+            parts.append("## Merge exige (branch protection)\n" + ", ".join(f"`{c}`" for c in req))
         # PR TEMPLATE do repo (agnosticismo): se o repo versiona um PULL_REQUEST_TEMPLATE, inclui-o
         # pro PR seguir o checklist que o time espera (não impõe o formato do roboto).
-        from roboto.app.repo_discovery import discover_pr_template
         tpl = discover_pr_template(workdir)
         if tpl:
             parts.append(f"## Checklist do repo (PULL_REQUEST_TEMPLATE)\n{tpl}")
@@ -760,6 +773,13 @@ async def run_pr_cycle(
     # doc / não cace convenção" (regra §5 do PRÓPRIO roboto) — conflitava com o doc-sync do alvo.
     from roboto.app.repo_discovery import discover_doc_policy
     doc_policy_hint = discover_doc_policy(workdir).hint
+    # STACK poliglota + RELEASE descobertos (agnosticismo): repo não-JS ganha o perfil de stack (o
+    # repo_profile é JS-only); se o repo usa release-please/changesets/semantic-release/skill, avisa
+    # o motor p/ NÃO editar version/CHANGELOG/tags à mão (é da ferramenta do repo).
+    from roboto.app.repo_discovery import discover_release, polyglot_profile_block
+    _poly = polyglot_profile_block(workdir)
+    _rel = discover_release(workdir).hint
+    extra_block = "".join(f"\n{b}\n" for b in (_poly, _rel) if b)
     # second brain (G): o harness recalla decisões/fatos relevantes e injeta — continuidade entre
     # runs sem sessão gigante. Recall determinístico (FTS/overlap), capado por orçamento (F).
     memory = await recall_block(store, run.tenant, f"{pr_title} {contexto}") if store else ""
@@ -789,7 +809,7 @@ async def run_pr_cycle(
         f"{anchor_line(persona)}"
         f"Implement issue {run.issue_id} in repo {run.repo} (cwd {workdir}).{contexto}"
         f"{profile_block}{test_block}{ci_block}{symbols_block}{map_block}"
-        f"{conventions_block}{skills_block}{memory_block}{aprendizado_block}\n"
+        f"{conventions_block}{skills_block}{extra_block}{memory_block}{aprendizado_block}\n"
         "MINIMAL SCOPE: deliver ONLY what the issue's Acceptance Criteria ask — nothing more. Do "
         "NOT create extra docs/files (e.g. a breakdown or epic 'update'), do NOT edit the epic nor "
         "other issues, do NOT touch unrelated code, do NOT commit lockfile/deps unless the issue "
