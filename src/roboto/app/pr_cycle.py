@@ -741,6 +741,14 @@ async def run_pr_cycle(
     # manda o motor "ler sozinho" (gasta token F e pode ignorar). Capado pelo orçamento de token.
     conventions = read_agents_conventions(workdir)
     conventions_block = f"\n{conventions}\n" if conventions else ""
+    # SKILLS do repo-alvo (P0.3/#455): o Claude Code as descobre NATIVO pelo cwd (`.claude/skills`)
+    # — não injeta (progressive disclosure poupa token). Motor SEM discovery (aider/codex) ficaria
+    # cego: pra ele o harness DESCOBRE e ANUNCIA as skills no prompt (precedência repo > roboto).
+    skills_block = ""
+    if engine.engine != "claude_code":
+        from roboto.app.repo_discovery import discover_repo_skills, skills_prompt_block
+        _sk = skills_prompt_block(discover_repo_skills(workdir))
+        skills_block = f"\n{_sk}\n" if _sk else ""
     # second brain (G): o harness recalla decisões/fatos relevantes e injeta — continuidade entre
     # runs sem sessão gigante. Recall determinístico (FTS/overlap), capado por orçamento (F).
     memory = await recall_block(store, run.tenant, f"{pr_title} {contexto}") if store else ""
@@ -770,7 +778,7 @@ async def run_pr_cycle(
         f"{anchor_line(persona)}"
         f"Implement issue {run.issue_id} in repo {run.repo} (cwd {workdir}).{contexto}"
         f"{profile_block}{test_block}{ci_block}{symbols_block}{map_block}"
-        f"{conventions_block}{memory_block}{aprendizado_block}\n"
+        f"{conventions_block}{skills_block}{memory_block}{aprendizado_block}\n"
         "MINIMAL SCOPE: deliver ONLY what the issue's Acceptance Criteria ask — nothing more. Do "
         "NOT create extra docs/files (e.g. a breakdown or epic 'update'), do NOT edit the epic nor "
         "other issues, do NOT touch unrelated code, do NOT commit lockfile/deps unless the issue "

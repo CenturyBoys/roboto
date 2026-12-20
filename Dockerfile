@@ -63,6 +63,9 @@ RUN mkdir -p /home/roboto/.claude/projects && chown -R roboto:roboto /home/robot
 COPY --chown=roboto:roboto pyproject.toml ./
 COPY --chown=roboto:roboto src ./src
 COPY --chown=roboto:roboto migrations ./migrations
+# fleet skills (Trilha C): o motor as descobre em ~/.claude/skills (ver entrypoint). Antes só a
+# imagem PoC copiava fleet → em PRODUÇÃO as skills do roboto não existiam (gap de agnosticismo P0.3).
+COPY --chown=roboto:roboto fleet ./fleet
 # ccr (template do router → OpenRouter) + entrypoint que o sobe antes do daemon.
 COPY --chown=roboto:roboto docker/ccr.config.json ./docker/ccr.config.json
 COPY docker/engine-entrypoint.sh /usr/local/bin/engine-entrypoint.sh
