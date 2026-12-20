@@ -11,6 +11,7 @@ from roboto.app.repo_discovery import (
     commit_convention_hint,
     discover_commit_convention,
     discover_doc_policy,
+    discover_pr_template,
     discover_repo_skills,
     merge_skills,
     safe_commit_type,
@@ -134,3 +135,18 @@ def test_doc_policy_skill_de_doc_impoe(tmp_path: Path) -> None:
         str(tmp_path), repo_skills=[DiscoveredSkill("doc-check", "valida doc", "repo")]
     )
     assert pol.enforced is True
+
+
+# --- PR template ---
+
+
+def test_discover_pr_template_le_github(tmp_path: Path) -> None:
+    gh = tmp_path / ".github"
+    gh.mkdir()
+    (gh / "PULL_REQUEST_TEMPLATE.md").write_text("## Checklist\n- [ ] testes\n- [ ] doc atualizada")
+    tpl = discover_pr_template(str(tmp_path))
+    assert "Checklist" in tpl and "testes" in tpl
+
+
+def test_discover_pr_template_vazio_sem_template(tmp_path: Path) -> None:
+    assert discover_pr_template(str(tmp_path)) == ""

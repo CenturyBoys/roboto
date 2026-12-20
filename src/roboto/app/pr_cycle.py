@@ -666,6 +666,12 @@ async def run_pr_cycle(
         risk_md = await _risk_section()
         if risk_md:
             parts.append(risk_md)
+        # PR TEMPLATE do repo (agnosticismo): se o repo versiona um PULL_REQUEST_TEMPLATE, inclui-o
+        # pro PR seguir o checklist que o time espera (não impõe o formato do roboto).
+        from roboto.app.repo_discovery import discover_pr_template
+        tpl = discover_pr_template(workdir)
+        if tpl:
+            parts.append(f"## Checklist do repo (PULL_REQUEST_TEMPLATE)\n{tpl}")
         parts.append(f"_Gerado pelo fleet roboto (run {run.id}). Revisar antes do merge._")
         return "\n\n".join(parts)
 

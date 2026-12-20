@@ -203,6 +203,32 @@ def discover_doc_policy(
     return DocPolicy(enforced=enforced, hint=hint)
 
 
+# --- PR template do repo (o PR do fleet deve seguir o padrão do repo) -------------------------
+
+# lugares canônicos do template de PR (GitHub/GitLab). O 1º que existir manda.
+_PR_TEMPLATE_PATHS = (
+    ".github/PULL_REQUEST_TEMPLATE.md", ".github/pull_request_template.md",
+    ".gitlab/merge_request_templates/Default.md", "docs/PULL_REQUEST_TEMPLATE.md",
+    "PULL_REQUEST_TEMPLATE.md",
+)
+
+
+def discover_pr_template(workdir: str, *, max_chars: int = 4000) -> str:
+    """Template de PR que o repo-alvo versiona (`.github/PULL_REQUEST_TEMPLATE.md` etc.). O PR do
+    fleet deve seguir o padrão do repo (checklist/seções que o time espera). Vazio se o repo não tem
+    template. Capado por orçamento. Determinístico."""
+    root = Path(workdir)
+    for rel in _PR_TEMPLATE_PATHS:
+        path = root / rel
+        try:
+            content = path.read_text(errors="replace").strip()
+        except OSError:
+            continue
+        if content:
+            return content[:max_chars].rstrip()
+    return ""
+
+
 def skills_prompt_block(skills: list[DiscoveredSkill], *, max_skills: int = 20) -> str:
     """Bloco de prompt que ANUNCIA as skills disponíveis (p/ motores SEM discovery nativo —
     aider/codex). Repo primeiro (precedência). O motor decide qual usar pela ``description`` — o
