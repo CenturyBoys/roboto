@@ -749,6 +749,11 @@ async def run_pr_cycle(
         from roboto.app.repo_discovery import discover_repo_skills, skills_prompt_block
         _sk = skills_prompt_block(discover_repo_skills(workdir))
         skills_block = f"\n{_sk}\n" if _sk else ""
+    # DOC POLICY descoberta (P0 agnosticismo): se o repo IMPÕE doc (gate doc-sync/skill), o prompt
+    # manda SEGUIR a doc do repo; senão mantém a política enxuta. Antes era cravado "não precisa de
+    # doc / não cace convenção" (regra §5 do PRÓPRIO roboto) — conflitava com o doc-sync do alvo.
+    from roboto.app.repo_discovery import discover_doc_policy
+    doc_policy_hint = discover_doc_policy(workdir).hint
     # second brain (G): o harness recalla decisões/fatos relevantes e injeta — continuidade entre
     # runs sem sessão gigante. Recall determinístico (FTS/overlap), capado por orçamento (F).
     memory = await recall_block(store, run.tenant, f"{pr_title} {contexto}") if store else ""
@@ -796,9 +801,7 @@ async def run_pr_cycle(
         "for. Non-trivial logic (branch/loop/parser/money/security) ships with 1 small test. "
         "A deliberate shortcut that cuts a real corner → a `shortcut: <limit>, <when to revisit>` "
         "comment on the line (the review treats that as a decision, not a bug). "
-        "Follow AGENTS.md. doc-in-sync (§5): update docs ONLY if you CHANGED a rule/domain; a new "
-        "endpoint/code that FOLLOWS the existing pattern needs no doc and no hunting for a doc "
-        "convention (don't spend turns looking for where to document). "
+        f"Follow AGENTS.md. {doc_policy_hint} "
         "Do ONE quick self-check: lint/typecheck + the TEST of the file(s) you changed (e.g. "
         "`vitest run <path-to-your-test>`). If it passes, great; if the environment won't let it "
         "run (infra/DB missing, slowness) or a PRE-EXISTING test fails on infra, do NOT insist — "
@@ -2092,9 +2095,13 @@ async def process_correct_tick(
         # commit resiliente ao pre-commit hook (prettier/i18n/doc-sync): fonte ÚNICA com o ciclo de
         # impl (resilient_commit). Antes o correct SÓ tratava prettier → doc-sync/i18n matavam a
         # correção seca (PR #652 barrava no doc-sync sem nunca pedir o doc ao motor). (#455)
+        # tipo de commit VÁLIDO no repo (lê o commitlint do alvo; `fix` se permitido/sem convenção)
+        # — antes `fix(review):` era cravado e um commitlint com outros tipos podia rejeitá-lo.
+        from roboto.app.repo_discovery import discover_commit_convention, safe_commit_type
+        _ctype = safe_commit_type(discover_commit_convention(workdir), "fix")
         await resilient_commit(
             git=git, workdir=workdir,
-            message=f"fix(review): corrige apontamentos (PR #{pr_number})",
+            message=f"{_ctype}(review): corrige apontamentos (PR #{pr_number})",
             hook_turn=_corrige_turn,
             modelo_base=model_corr, modelo_fin=model_corr, modelo_forte=modelo_forte,
             store=store, run=run, now=moment,

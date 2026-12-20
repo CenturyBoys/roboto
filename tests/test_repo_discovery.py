@@ -2,12 +2,18 @@
 
 from __future__ import annotations
 
+import json
 from pathlib import Path
 
 from roboto.app.repo_discovery import (
+    CommitConvention,
     DiscoveredSkill,
+    commit_convention_hint,
+    discover_commit_convention,
+    discover_doc_policy,
     discover_repo_skills,
     merge_skills,
+    safe_commit_type,
     skills_prompt_block,
 )
 
@@ -71,3 +77,60 @@ def test_skills_prompt_block_anuncia_repo_primeiro() -> None:
 
 def test_skills_prompt_block_vazio_nao_polui() -> None:
     assert skills_prompt_block([]) == ""
+
+
+# --- commit convention ---
+
+
+def test_commit_convention_sem_commitlint_nao_enforced(tmp_path: Path) -> None:
+    conv = discover_commit_convention(str(tmp_path))
+    assert conv.enforced is False and conv.types == []
+
+
+def test_commit_convention_commitlint_config_assume_conventional(tmp_path: Path) -> None:
+    (tmp_path / "commitlint.config.js").write_text(
+        "module.exports = { extends: ['@commitlint/config-conventional'] };"
+    )
+    conv = discover_commit_convention(str(tmp_path))
+    assert conv.enforced is True and "feat" in conv.types and "fix" in conv.types
+
+
+def test_commit_convention_le_type_enum_do_package_json(tmp_path: Path) -> None:
+    (tmp_path / "package.json").write_text(json.dumps({
+        "commitlint": {"rules": {"type-enum": [2, "always", ["feature", "bugfix", "hotfix"]]}}
+    }))
+    conv = discover_commit_convention(str(tmp_path))
+    assert conv.enforced is True and conv.types == ["feature", "bugfix", "hotfix"]
+
+
+def test_safe_commit_type_respeita_tipos_do_repo() -> None:
+    assert safe_commit_type(CommitConvention(True, ["feat", "fix"]), "fix") == "fix"  # permitido
+    assert safe_commit_type(CommitConvention(True, ["feature", "bugfix"]), "fix") == "feature"  # 1º
+    assert safe_commit_type(CommitConvention(False, []), "fix") == "fix"  # sem convenção
+
+
+def test_commit_convention_hint() -> None:
+    assert "feature" in commit_convention_hint(CommitConvention(True, ["feature", "bugfix"]))
+    assert "Conventional" in commit_convention_hint(CommitConvention(False, []))
+
+
+# --- doc policy ---
+
+
+def test_doc_policy_sem_sinal_mantem_enxuta(tmp_path: Path) -> None:
+    (tmp_path / "package.json").write_text(json.dumps({"scripts": {"test": "vitest"}}))
+    pol = discover_doc_policy(str(tmp_path))
+    assert pol.enforced is False and "SÓ se mudou" in pol.hint
+
+
+def test_doc_policy_gate_doc_sync_impoe_doc(tmp_path: Path) -> None:
+    (tmp_path / "package.json").write_text(json.dumps({"scripts": {"doc-sync": "doc-guard"}}))
+    pol = discover_doc_policy(str(tmp_path))
+    assert pol.enforced is True and "IMPÕE" in pol.hint
+
+
+def test_doc_policy_skill_de_doc_impoe(tmp_path: Path) -> None:
+    pol = discover_doc_policy(
+        str(tmp_path), repo_skills=[DiscoveredSkill("doc-check", "valida doc", "repo")]
+    )
+    assert pol.enforced is True

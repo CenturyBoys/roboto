@@ -15,8 +15,9 @@ Determinístico e testável: lê arquivos, parseia o frontmatter (name/descripti
 
 from __future__ import annotations
 
+import json
 import re
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from pathlib import Path
 
 # diretórios onde um repo versiona suas skills/comandos (convenção do Claude Code).
@@ -80,6 +81,126 @@ def merge_skills(
     repo_names = {s.name.strip().lower() for s in repo_skills}
     fallback = [s for s in fleet_skills if s.name.strip().lower() not in repo_names]
     return [*repo_skills, *fallback]
+
+
+# --- convenção de COMMIT (ler do repo, não cravar) -------------------------------------------
+
+# tipos do Conventional Commits (default quando o repo estende config-conventional ou não declara).
+_CONVENTIONAL_TYPES = (
+    "feat", "fix", "docs", "style", "refactor", "perf", "test", "build", "ci", "chore", "revert",
+)
+_COMMITLINT_FILES = (
+    "commitlint.config.js", "commitlint.config.cjs", "commitlint.config.mjs",
+    "commitlint.config.ts", ".commitlintrc", ".commitlintrc.js", ".commitlintrc.cjs",
+    ".commitlintrc.json", ".commitlintrc.yaml", ".commitlintrc.yml",
+)
+# type-enum num config JSON/YAML: ``'type-enum': [2, 'always', ['feat','fix',…]]`` — pega a lista.
+_TYPE_ENUM = re.compile(r"type-enum[\"']?\s*[:=].*?\[[^\]]*\[([^\]]*)\]", re.DOTALL)
+
+
+@dataclass(frozen=True)
+class CommitConvention:
+    enforced: bool  # o repo DECLARA uma convenção (commitlint presente)?
+    types: list[str] = field(default_factory=list)  # tipos permitidos (vazio = não enumera)
+
+
+def discover_commit_convention(workdir: str) -> CommitConvention:
+    """Convenção de commit DECLARADA pelo repo-alvo (commitlint). ``enforced`` = há config;
+    ``types`` = tipos permitidos se o config os enumera (senão o default Conventional). Sem config
+    → não enforced (o fleet mantém Conventional como default seguro, sem AFIRMAR que o repo exige).
+    Determinístico: lê arquivos; não executa JS."""
+    root = Path(workdir)
+    found_cfg = next((f for f in _COMMITLINT_FILES if (root / f).is_file()), "")
+    # package.json pode ter a chave "commitlint" (config embutido).
+    pkg_has = False
+    types: list[str] = []
+    try:
+        pkg = json.loads((root / "package.json").read_text(encoding="utf-8"))
+        if isinstance(pkg, dict) and "commitlint" in pkg:
+            pkg_has = True
+            cl = pkg["commitlint"]
+            rules = cl.get("rules", {}) if isinstance(cl, dict) else {}
+            enum = rules.get("type-enum")
+            if isinstance(enum, list) and enum and isinstance(enum[-1], list):
+                types = [str(t) for t in enum[-1]]
+    except Exception:  # noqa: BLE001 — sem package.json/JSON válido → ignora
+        pass
+    if not types and found_cfg and found_cfg.endswith((".json", ".yaml", ".yml", ".commitlintrc")):
+        try:
+            m = _TYPE_ENUM.search((root / found_cfg).read_text(errors="replace"))
+            if m:
+                types = [t.strip().strip("'\"") for t in m.group(1).split(",") if t.strip()]
+        except OSError:
+            pass
+    enforced = bool(found_cfg or pkg_has)
+    # enforced sem enumerar tipos → assume os do Conventional (config-conventional é o extends).
+    if enforced and not types:
+        types = list(_CONVENTIONAL_TYPES)
+    return CommitConvention(enforced=enforced, types=types)
+
+
+def commit_convention_hint(conv: CommitConvention) -> str:
+    """Dica pro prompt de geração de título/commit. Se o repo enumera tipos, LISTA-OS (o motor
+    cumpre o commitlint do repo de 1ª). Sem convenção declarada → Conventional (default). Curto."""
+    if conv.enforced and conv.types:
+        return (
+            "CONVENÇÃO DE COMMIT DO REPO (commitlint — o título vira a mensagem, cumpra): "
+            f"tipos permitidos = {', '.join(conv.types)}. Formato `tipo(escopo): descrição`."
+        )
+    return "Título em Conventional Commits (`tipo(escopo): descrição`; ex.: feat/fix/docs/chore)."
+
+
+def safe_commit_type(conv: CommitConvention, preferred: str = "fix") -> str:
+    """Tipo de commit VÁLIDO no repo p/ mensagens cravadas do fleet (ex.: o commit do correct). Usa
+    ``preferred`` se o repo o permite (ou não enumera); senão o 1º tipo permitido. Nunca inventa um
+    tipo que o commitlint do repo rejeitaria."""
+    if not conv.types or preferred in conv.types:
+        return preferred
+    return conv.types[0]
+
+
+# --- política de DOC (ler do repo, não empurrar "no doc") -------------------------------------
+
+# scripts/arquivos que sinalizam que o repo TEM um gate de documentação (doc-sync, doc-guard…).
+_DOC_GATE_SCRIPT = re.compile(r"doc[\-_:]?(sync|guard|check|lint)|docs[\-_:]?(check|lint)", re.I)
+_DOC_SKILL = re.compile(r"\bdoc", re.I)
+
+
+@dataclass(frozen=True)
+class DocPolicy:
+    enforced: bool  # o repo tem um gate/skill de doc → o fleet deve ATUALIZAR doc conforme ele?
+    hint: str = ""  # bloco pro prompt de impl
+
+
+def discover_doc_policy(
+    workdir: str, repo_skills: list[DiscoveredSkill] | None = None
+) -> DocPolicy:
+    """O repo-alvo IMPÕE documentação (gate doc-sync/doc-guard, skill de doc, ou script docs:check)?
+    Se SIM, o impl NÃO deve empurrar "não precisa de doc" — deve seguir o gate do repo. Se não há
+    sinal, mantém a política enxuta (não caçar convenção de doc). Determinístico."""
+    root = Path(workdir)
+    has_gate = False
+    try:
+        pkg = json.loads((root / "package.json").read_text(encoding="utf-8"))
+        scripts = pkg.get("scripts", {}) if isinstance(pkg, dict) else {}
+        has_gate = any(_DOC_GATE_SCRIPT.search(name) for name in scripts)
+    except Exception:  # noqa: BLE001
+        pass
+    skills = repo_skills if repo_skills is not None else discover_repo_skills(str(root))
+    has_doc_skill = any(_DOC_SKILL.search(s.name) for s in skills)
+    enforced = has_gate or has_doc_skill
+    if enforced:
+        como = "o gate de doc do repo (doc-sync)" if has_gate else "a skill de doc do repo"
+        hint = (
+            f"DOC DO REPO: este repo IMPÕE documentação via {como} — se você mudou rota/regra/"
+            "domínio, ATUALIZE a doc que ele exige (siga o AGENTS.md do repo); não pule a doc."
+        )
+    else:
+        hint = (
+            "doc-in-sync: atualize doc SÓ se mudou uma regra/domínio; código que segue o padrão "
+            "existente não precisa de doc nova (não gaste turnos caçando onde documentar)."
+        )
+    return DocPolicy(enforced=enforced, hint=hint)
 
 
 def skills_prompt_block(skills: list[DiscoveredSkill], *, max_skills: int = 20) -> str:
