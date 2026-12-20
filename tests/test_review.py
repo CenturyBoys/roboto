@@ -432,6 +432,23 @@ class _LensGateway:
         return Ok(Completion(text=txt, model="lens", tokens_in=0, tokens_out=0))
 
 
+async def test_review_injeta_convencoes_do_repo_alvo() -> None:
+    # P0.1: o AGENTS.md do repo-alvo entra no prompt do review (antes o juiz cobrava aderência sem
+    # receber a regra). A dimensão `conformidade` passa a julgar contra a regra REAL.
+    gw = _CapturingGateway("")
+    regra = "CONVENÇÕES DO REPO-ALVO (AGENTS.md):\n- base dos PRs é develop (GitFlow)"
+    r = await review_pr_findings(_pr(author="alice"), gw, reviewer="bob", convencoes=regra)
+    assert isinstance(r, Ok)
+    user = "\n".join(m.content for m in gw.seen if m.role == "user")
+    assert "base dos PRs é develop" in user  # a regra do repo entrou no prompt
+
+
+async def test_review_sem_convencoes_nao_quebra() -> None:
+    gw = _CapturingGateway("")
+    r = await review_pr_findings(_pr(author="alice"), gw, reviewer="bob")  # convencoes=""
+    assert isinstance(r, Ok)  # default vazio não injeta bloco nem quebra
+
+
 async def test_review_multi_une_as_lentes_numa_passada() -> None:
     gw = _LensGateway()
     r = await review_pr_multi(_pr(author="alice"), gw, reviewer="bob")

@@ -416,7 +416,7 @@ def conflict_blocker_finding(mergeable_state: str) -> Finding | None:
 async def review_pr_findings(
     pr: PullRequest, gateway: ModelGateway, *, reviewer: str,
     verify_findings: list[str] | None = None, contexto_previo: list[str] | None = None,
-    lente: str = "",
+    lente: str = "", convencoes: str = "",
 ) -> Result[list[Finding], Error]:
     """Review ESTRUTURADO (estratégia 'single'): findings tipados. reviewer==autor bloqueia.
 
@@ -448,8 +448,12 @@ async def review_pr_findings(
             "bloqueador não resolvido SEGUE bloqueando). NÃO aprove só porque algo já foi apontado "
             f"— só aprove se os pontos foram de fato corrigidos:\n{anteriores}\n"
         )
+    # convenções do REPO-ALVO (AGENTS.md) injetadas: o review julgava "aderência ao AGENTS.md" SEM
+    # receber o AGENTS.md (operava cego). Agora a dimensão `conformidade` tem a regra real do repo.
+    bloco_conv = f"\n\n{convencoes}\n" if convencoes else ""
     content = (
-        f"PR #{pr.number} (autor={pr.author}): {pr.title}\n\n{pr.diff}{bloco_verify}{bloco_previo}"
+        f"PR #{pr.number} (autor={pr.author}): {pr.title}"
+        f"{bloco_conv}\n\n{pr.diff}{bloco_verify}{bloco_previo}"
     )
     system = REVIEW_PR_STRUCT_SYSTEM + (f"\n\nLENTE (foque SÓ nisto): {lente}" if lente else "")
     messages = [
@@ -567,16 +571,20 @@ def sweep_sibling_sites(diff: str, findings: list[Finding], *, max_extra: int = 
 async def review_pr_multi(
     pr: PullRequest, gateway: ModelGateway, *, reviewer: str,
     verify_findings: list[str] | None = None, contexto_previo: list[str] | None = None,
+    convencoes: str = "",
 ) -> Result[list[Finding], Error]:
     """Estratégia 'multi' (P1b): roda as lentes em PARALELO + varredura de invariante. União
-    deduplicada dos achados numa passada só. Erra só se TODAS as lentes errarem."""
+    deduplicada dos achados numa passada só. Erra só se TODAS as lentes errarem.
+
+    ``convencoes`` = AGENTS.md do repo-alvo (P0.1): injetado em cada lente para a dimensão
+    `conformidade` julgar contra a regra REAL do repo, não um palpite."""
     if reviewer == pr.author:
         return Ok([Finding("revisão exige par diferente (reviewer≠autor)", "bloqueador", "-", 0,
                            "alta")])
     results = await asyncio.gather(*[
         review_pr_findings(
             pr, gateway, reviewer=reviewer, verify_findings=verify_findings,
-            contexto_previo=contexto_previo, lente=lente,
+            contexto_previo=contexto_previo, lente=lente, convencoes=convencoes,
         )
         for lente in _LENSES
     ])
@@ -638,17 +646,18 @@ def montar_review(findings: list[Finding]) -> tuple[list[tuple[str, int, str]], 
 async def revisar_pr(
     pr: PullRequest, gateway: ModelGateway, *, reviewer: str,
     verify_findings: list[str] | None = None, contexto_previo: list[str] | None = None,
-    strategy: str = "single",
+    strategy: str = "single", convencoes: str = "",
 ) -> Result[list[Finding], Error]:
     """Dispatcher de ESTRATÉGIA de review (plugável, ROBOTO_REVIEW_STRATEGY). 'single' = juiz único
     estruturado; 'multi' (P1b) = lentes em paralelo + varredura de invariante (acha tudo numa
-    passada). Qualquer outro valor cai no 'single' (conservador)."""
+    passada). Qualquer outro valor cai no 'single' (conservador). ``convencoes`` = AGENTS.md do
+    repo-alvo (P0.1), injetado p/ o review julgar conformidade contra a regra real do repo."""
     if strategy == "multi":
         return await review_pr_multi(
             pr, gateway, reviewer=reviewer,
-            verify_findings=verify_findings, contexto_previo=contexto_previo,
+            verify_findings=verify_findings, contexto_previo=contexto_previo, convencoes=convencoes,
         )
     return await review_pr_findings(
         pr, gateway, reviewer=reviewer,
-        verify_findings=verify_findings, contexto_previo=contexto_previo,
+        verify_findings=verify_findings, contexto_previo=contexto_previo, convencoes=convencoes,
     )

@@ -1297,8 +1297,11 @@ async def run_pr_cycle(
         )
         # review ESTRUTURADO (Trilha D): findings tipados → inline enxuto (<details> p/ evidência).
         strategy = os.environ.get("ROBOTO_REVIEW_STRATEGY", "single")
+        # P0.1: o review recebe o AGENTS.md do repo-alvo — antes julgava "aderência ao AGENTS.md"
+        # sem receber o arquivo (a dimensão `conformidade` operava no vácuo).
         res = await revisar_pr(
-            pr, review_gw, reviewer=reviewer, verify_findings=achados, strategy=strategy
+            pr, review_gw, reviewer=reviewer, verify_findings=achados, strategy=strategy,
+            convencoes=read_agents_conventions(workdir),
         )
         findings = res.value if isinstance(res, Ok) else []
         # P1c: o review NÃO aprova sobre CI vermelha — se os checks do PR estão vermelhos, injeta um
@@ -1820,6 +1823,10 @@ _CORRECT_ESCALATE_AT = 2
 
 
 def _correct_prompt(repo: str, pr_number: int, workdir: str, issues: list[str]) -> str:
+    # P0.1: o correct também recebe as convenções do repo-alvo (antes só impl/refine recebiam) —
+    # ao corrigir apontamentos, o motor relê a regra real do repo, não corrige no vácuo.
+    conv = read_agents_conventions(workdir)
+    conv_block = f"\n\n{conv}\n" if conv else ""
     return (
         f"Corrija os APONTAMENTOS do review no PR #{pr_number} do repo {repo} (cwd {workdir}). "
         "Você está NA branch do PR, com o código já implementado — faça SÓ os ajustes abaixo, sem "
@@ -1827,6 +1834,7 @@ def _correct_prompt(repo: str, pr_number: int, workdir: str, issues: list[str]) 
         "mexeu, não a suíte); se o ambiente não deixar rodar (infra/DB), NÃO insista — conclua. "
         "NUNCA rode `git stash`, `git reset`, `git checkout -- ` nem `git clean` — DESCARTA o seu "
         "trabalho (exec #88 perdeu tudo num stash); o FLEET cuida do git. "
+        f"{conv_block}"
         "Pontos do review:\n- " + "\n- ".join(issues)
     )
 
