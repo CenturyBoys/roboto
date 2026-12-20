@@ -9,6 +9,7 @@ from roboto.agents.review import (
     PullRequest,
     _added_lines,
     _parse_findings,
+    apply_severity_ladder,
     aprovado_por_findings,
     check_issue_readiness,
     check_issue_size,
@@ -286,6 +287,43 @@ def test_veredito_por_findings() -> None:
     assert aprovado_por_findings([]) is True
 
 
+def test_escada_promove_core_alta_confianca() -> None:
+    # funcionalidade/quebra de ALTA confiança marcada "menor" pelo juiz → PROMOVE a bloqueador
+    # (o gate não aprova sobre core quebrado só porque o teste passou).
+    func = Finding("resultado errado", "menor", "a.ts", 1, "alta", dimensao="funcionalidade")
+    queb = Finding("quebra outro caller", "menor", "b.ts", 2, "alta", dimensao="quebra")
+    out = apply_severity_ladder([func, queb])
+    assert all(f.severidade == "bloqueador" for f in out)
+    assert aprovado_por_findings(out) is False
+
+
+def test_escada_nao_promove_conformidade_nem_baixa_confianca() -> None:
+    # conformidade (estilo) fica menor; core de confiança média/baixa NÃO vira bloqueador (anti
+    # over-block).
+    estilo = Finding("naming", "menor", "a.ts", 1, "alta", dimensao="conformidade")
+    incerto = Finding("talvez bug", "menor", "a.ts", 2, "media", dimensao="funcionalidade")
+    out = apply_severity_ladder([estilo, incerto])
+    assert [f.severidade for f in out] == ["menor", "menor"]
+    assert aprovado_por_findings(out) is True
+
+
+def test_escada_idempotente_nao_rebaixa() -> None:
+    blk = Finding("x", "bloqueador", "-", 0, "alta", dimensao="funcionalidade")
+    out = apply_severity_ladder(apply_severity_ladder([blk]))
+    assert out[0].severidade == "bloqueador"  # idempotente; nunca rebaixa
+
+
+def test_parse_findings_le_dimensao_e_aplica_escada() -> None:
+    # o juiz marcou core como "menor" → o parse já devolve laddered (bloqueador).
+    txt = (
+        "FINDING\ndimensao: funcionalidade\nseveridade: menor\narquivo: a.ts\nlinha: 5\n"
+        "confianca: alta\ntitulo: soma errada\nevidencia: 2+2→5\nrecomendacao: corrigir\nEND"
+    )
+    fs = _parse_findings(txt)
+    assert len(fs) == 1
+    assert fs[0].dimensao == "funcionalidade" and fs[0].severidade == "bloqueador"
+
+
 async def test_review_findings_bloqueia_self_review() -> None:
     gw = StubModelGateway(reply="irrelevante")
     r = await review_pr_findings(_pr(author="alice"), gw, reviewer="alice")
@@ -398,9 +436,9 @@ async def test_review_multi_une_as_lentes_numa_passada() -> None:
     gw = _LensGateway()
     r = await review_pr_multi(_pr(author="alice"), gw, reviewer="bob")
     assert isinstance(r, Ok)
-    assert gw.calls == 4  # uma chamada por lente, em paralelo
+    assert gw.calls == 6  # uma chamada por lente (4 originais + regressão/conformidade)
     titulos = {f.titulo for f in r.value}
-    # a UNIÃO traz as 4 classes de defeito numa passada só (vs. whack-a-mole)
+    # a UNIÃO traz as classes de defeito numa passada só (vs. whack-a-mole)
     assert any("IDEMPOTÊNCIA" in t for t in titulos)
     assert any("DADOS" in t for t in titulos)
     assert any("CONTRATO" in t for t in titulos)
