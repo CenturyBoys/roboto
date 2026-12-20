@@ -122,7 +122,7 @@ class Config:
     # default github segue byte-idêntico. GITLAB_TOKEN/GITLAB_HOST/GITLAB_WEBHOOK_TOKEN.
     gitlab: GitlabConfig = field(default_factory=GitlabConfig)
     chat_id: str = ""  # chat padrão p/ perguntas do motor (ROBOTO_CHAT_ID)
-    base_branch: str = "main"  # branch base dos PRs (ROBOTO_BASE_BRANCH; jo-ken-po usa develop)
+    base_branch: str = ""  # base dos PRs (ROBOTO_BASE_BRANCH); "" = DESCOBRE a default do repo-alvo
     # base POR-REPO (#331). ROBOTO_REPO_BASES="org/be:main,org/fe:develop" (backend≠frontend)
     # Repo ausente no mapa cai no base_branch global. Resolve por run.repo nos laços de PR.
     repo_bases: Mapping[str, str] = field(default_factory=dict)
@@ -470,7 +470,7 @@ def load_config(env: Mapping[str, str]) -> Result[Config, Error]:
                 webhook_token=env.get("GITLAB_WEBHOOK_TOKEN", ""),
             ),
             chat_id=env.get("ROBOTO_CHAT_ID", ""),
-            base_branch=env.get("ROBOTO_BASE_BRANCH", "main"),
+            base_branch=env.get("ROBOTO_BASE_BRANCH", ""),  # "" = descobre a default do repo-alvo
             repo_bases=_parse_repo_bases(env.get("ROBOTO_REPO_BASES", "")),
             repo_models=_parse_repo_map(env.get("ROBOTO_REPO_MODELS", ""), ";"),
             repo_personas=_parse_repo_map(env.get("ROBOTO_REPO_PERSONAS", ""), ";"),

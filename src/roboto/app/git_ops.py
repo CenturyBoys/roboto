@@ -8,6 +8,7 @@ from __future__ import annotations
 import asyncio
 import os
 import re
+from collections.abc import Awaitable, Callable, Mapping
 
 # teto por comando git (anti-pendura): um `git` que trava (lock, credencial, rede, merge pela
 # metade) deixava o conflict/correct preso PRA SEMPRE — o `communicate()` não tinha timeout, então
@@ -85,6 +86,14 @@ class SubprocessGit:
     async def _git_out(self, *args: str) -> str:
         rc, out, _err = await self._exec(*args)
         return out.decode(errors="replace") if rc == 0 else ""
+
+    async def default_branch(self) -> str:
+        """Default branch do repo-ALVO, lida do PRÓPRIO clone (agnóstico de forge, sem token). O
+        `git clone` aponta `refs/remotes/origin/HEAD` p/ a default do remoto → `origin/develop`
+        vira `develop`. Multi-repo: cada /work/<repo> tem o seu; monorepo: um só. "" se indefinido
+        (o resolver cai no fallback)."""
+        out = await self._git_out("symbolic-ref", "--short", "refs/remotes/origin/HEAD")
+        return out.rpartition("/")[2].strip()
 
     async def prepare_branch(self, name: str) -> None:
         # checked: se o checkout falhar, commit/push iriam pra branch errada em silêncio
@@ -256,3 +265,28 @@ class SubprocessGit:
             "revert", "--no-edit", f"origin/{base}..origin/{source_branch}",
         )
         return code == 0
+
+
+# resolução da BASE do PR por-repo (discovery-first): override explícito tem prioridade; sem ele, a
+# base é DESCOBERTA da default branch do repo-alvo — nunca mais um palpite cravado "main" que viola
+# o GitFlow de um repo cuja default é `develop`. Multi-repo nativo (cada repo o seu); monorepo = um.
+async def resolve_base(
+    repo: str,
+    repo_bases: Mapping[str, str] | None,
+    global_base: str,
+    discover: Callable[[], Awaitable[str]],
+) -> str:
+    """Base efetiva do PR para ``repo``: override por-repo (``repo_bases``) > override global
+    (``global_base``, ex.: env) > DEFAULT BRANCH descoberta do repo-alvo (``discover``) > "main".
+
+    ``global_base``/``repo_bases`` vazios = "descubra" (não é mais default cego). ``discover`` lê do
+    próprio clone (``SubprocessGit.default_branch``) — agnóstico de forge e de estrutura. Puro/
+    testável: a descoberta é injetada."""
+    explicit = (repo_bases or {}).get(repo) or (global_base or "")
+    if explicit:
+        return explicit
+    try:
+        found = (await discover()).strip()
+    except Exception:  # noqa: BLE001 — descoberta é best-effort; cai no fallback seguro
+        found = ""
+    return found or "main"

@@ -249,3 +249,64 @@ async def test_checkout_remote_nao_mexe_em_worktree_para_outra_falha(tmp_path: P
     git = SubprocessGit(str(tmp_path))
     with pytest.raises(GitError):
         await git.checkout_remote("roboto/nao-existe")
+
+
+# --- resolve_base: discovery-first (override explícito > default branch descoberta > "main") ---
+
+
+async def test_resolve_base_override_por_repo_vence() -> None:
+    from roboto.app.git_ops import resolve_base
+
+    async def _never() -> str:
+        raise AssertionError("não deve descobrir quando há override")
+
+    got = await resolve_base("org/be", {"org/be": "develop"}, "", _never)
+    assert got == "develop"
+
+
+async def test_resolve_base_global_vence_descoberta() -> None:
+    from roboto.app.git_ops import resolve_base
+
+    async def _disc() -> str:
+        return "develop"
+
+    assert await resolve_base("org/x", {}, "main", _disc) == "main"  # global explícito manda
+
+
+async def test_resolve_base_descobre_quando_sem_override() -> None:
+    from roboto.app.git_ops import resolve_base
+
+    async def _disc() -> str:
+        return "develop"  # default branch do repo-alvo
+
+    assert await resolve_base("org/x", {}, "", _disc) == "develop"
+
+
+async def test_resolve_base_fallback_main_se_descoberta_vazia_ou_erro() -> None:
+    from roboto.app.git_ops import resolve_base
+
+    async def _vazio() -> str:
+        return ""
+
+    async def _erro() -> str:
+        raise RuntimeError("origin/HEAD indefinido")
+
+    assert await resolve_base("org/x", {}, "", _vazio) == "main"
+    assert await resolve_base("org/x", {}, "", _erro) == "main"
+
+
+def test_default_branch_le_do_clone(tmp_path: Path) -> None:
+    import asyncio
+
+    # repo com default branch 'develop' + um "clone" cujo origin/HEAD aponta pra ela.
+    origin = tmp_path / "origin"
+    subprocess.run(["git", "init", "-q", "-b", "develop", str(origin)], check=True)
+    subprocess.run(["git", "-C", str(origin), "config", "user.email", "t@t"], check=True)
+    subprocess.run(["git", "-C", str(origin), "config", "user.name", "t"], check=True)
+    (origin / "a.txt").write_text("x")
+    subprocess.run(["git", "-C", str(origin), "add", "-A"], check=True)
+    subprocess.run(["git", "-C", str(origin), "commit", "-qm", "init"], check=True)
+    clone = tmp_path / "clone"
+    subprocess.run(["git", "clone", "-q", str(origin), str(clone)], check=True)
+    got = asyncio.run(SubprocessGit(str(clone)).default_branch())
+    assert got == "develop"

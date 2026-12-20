@@ -697,7 +697,7 @@ async def process_epic_review_tick(
     com um prompt de verificação read-only, parseia VEREDITO/LACUNAS e age via `act_on_verdict`
     (parecer / follow-up com circuit-breaker / fecha / escala)."""
     from roboto.app.epic_closing import act_on_verdict, extract_children, parse_conclusion
-    from roboto.app.git_ops import GitError, SubprocessGit
+    from roboto.app.git_ops import GitError, SubprocessGit, resolve_base
 
     moment = now()
     run = await store.claim_next_queued(tenant, moment, lease_seconds, agent="epic-review")
@@ -719,7 +719,9 @@ async def process_epic_review_tick(
     # RESETA o workdir p/ a BASE (ex.: develop) ANTES do motor LER — o /work é compartilhado e pode
     # estar numa branch stale de outro run; sem isto o motor leria o código ERRADO e daria veredito
     # falso (mataria o propósito de "ler o código"). reset_to_base = fetch + reset --hard + clean.
-    eff_base = (repo_bases or {}).get(run.repo, base)
+    eff_base = await resolve_base(
+        run.repo, repo_bases, base, lambda: SubprocessGit(f"/work/{run.repo}").default_branch()
+    )
     try:
         await SubprocessGit(f"/work/{run.repo}").reset_to_base(eff_base)
     except GitError:

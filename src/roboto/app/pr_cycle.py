@@ -48,7 +48,7 @@ from roboto.app.comment_poll import BOT_MARKER
 from roboto.app.correction import CycleResult, correction_cycle
 from roboto.app.deps import blocked_by, blocking_labels
 from roboto.app.engine_loop import guarded_events
-from roboto.app.git_ops import GitError
+from roboto.app.git_ops import GitError, SubprocessGit, resolve_base
 from roboto.app.hygiene import guard_disk_precheck
 from roboto.app.i18n_assist import apply_i18n_stubs
 from roboto.app.infra_signals import NAO_TENTATIVA_SINAIS
@@ -1531,7 +1531,11 @@ async def process_pr_run_tick(
             await ensure_token_fresh()
         except Exception:  # noqa: BLE001 — refresh é best-effort; segue com o token atual
             logging.getLogger(__name__).warning("pré-spawn token-sync falhou; sigo com o atual")
-    base = (repo_bases or {}).get(run.repo, base)  # base POR-REPO (#331): resolve pelo repo do run
+    # base POR-REPO (#331) + DISCOVERY: override explícito > default branch descoberta do repo-alvo
+    # (fim do palpite cravado "main" que violava GitFlow de repo com default `develop`).
+    base = await resolve_base(
+        run.repo, repo_bases, base, lambda: SubprocessGit(f"/work/{run.repo}").default_branch()
+    )
     persona = (repo_personas or {}).get(run.repo, persona)  # persona POR-REPO (#331 p2)
     repo_engine_model = (repo_models or {}).get(run.repo, "")  # modelo do motor POR-REPO (#331 p2)
 
@@ -1851,7 +1855,9 @@ async def process_correct_tick(
     run = await store.claim_next_queued(tenant, moment, lease_seconds, agent="correct")
     if run is None:
         return
-    base = (repo_bases or {}).get(run.repo, base)  # base POR-REPO (#331)
+    base = await resolve_base(  # base POR-REPO (#331) + discovery da default branch do repo-alvo
+        run.repo, repo_bases, base, lambda: SubprocessGit(f"/work/{run.repo}").default_branch()
+    )
     if not run.issue_id.isdigit():
         await store.set_state(run.id, RunState.FAILED, moment)
         return
