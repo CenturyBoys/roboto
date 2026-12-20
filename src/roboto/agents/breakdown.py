@@ -609,6 +609,17 @@ _GUARANTEES_SEED = (
     "- [ ] Ownership/lock da região crítica\n"
     "- [ ] Teste de crash/restart/replay"
 )
+# DoD / readiness: issue PRONTA (resultado + onde mexer + aceite + teste + conformidade) mergeia
+# muito mais (pesquisa right-sizing: 77% vs 46%). Semente ESTRUTURAL p/ o refino preencher — a
+# prontidão não depende do motor lembrar. Casa com a escada de severidade do review (dimensões).
+_READINESS_SEED = (
+    "## ✅ Definition of Done (preencher no refino — issue pronta mergeia muito mais)\n"
+    "- [ ] Resultado esperado: o \"done\" observável (o que passa a funcionar)\n"
+    "- [ ] Arquivos/funções prováveis a tocar (onde mora a mudança)\n"
+    "- [ ] Critérios de aceite verificáveis\n"
+    "- [ ] Exige teste? (sim → qual caso/borda cobre; não → por quê)\n"
+    "- [ ] Conformidade: segue o padrão/estrutura do repo (lint/format verde, sem quebrar o resto)"
+)
 
 
 def _research_seed_queries(points: list[str], is_research: Callable[[str, str], bool]) -> list[str]:
@@ -632,8 +643,9 @@ def skeleton_body(
     que depende de validação externa (mesma régua conservadora de
     ``app/web_research.needs_research`` — convenção/boas-práticas/trade-off, não todo "pesquisar").
     Além dela, blocos por DIMENSÃO da sub-issue são auto-injetados (UX/jornada, migração de schema,
-    garantias de durabilidade) — a cobertura vira estrutural, não dependente do motor lembrar.
-    Import lazy p/ evitar o ciclo agents↔app (app/__init__ importa agents).
+    garantias de durabilidade) — a cobertura vira estrutural, não dependente do motor lembrar. O
+    bloco de DoD/readiness (resultado+arquivos+aceite+teste+conformidade) é SEMPRE semeado: issue
+    pronta mergeia muito mais (pesquisa right-sizing). Import lazy p/ evitar o ciclo agents↔app.
     """
     from roboto.app.web_research import needs_research
 
@@ -654,6 +666,7 @@ def skeleton_body(
         parts.append("\n" + _SCHEMA_SEED)
     if _DURABLE_ITEM.search(text):
         parts.append("\n" + _GUARANTEES_SEED)
+    parts.append("\n" + _READINESS_SEED)  # DoD sempre: prontidão estrutural (maior ganho de merge)
     if dep_numbers:  # fan-in: depende de várias frentes → "Depende de #a, #b" (blocked_by lê todos)
         parts.append("\nDepende de " + ", ".join(f"#{n}" for n in dep_numbers))
     elif dep_number is not None:

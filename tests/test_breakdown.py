@@ -113,6 +113,15 @@ def test_skeleton_body_primeiro_item_sem_dependencia() -> None:
     assert "(a detalhar)" in body  # sem pontos → placeholder
 
 
+def test_skeleton_body_sempre_semeia_dod_readiness() -> None:
+    # toda sub-issue nasce com o bloco de DoD (prontidão estrutural → mais merge).
+    body = skeleton_body(SubIssueSkeleton("Implementar X", ["codar"], False), dep_number=None)
+    assert "Definition of Done" in body
+    assert "Resultado esperado" in body
+    assert "Exige teste?" in body
+    assert "Conformidade" in body  # casa com a escada de severidade do review
+
+
 def test_skeleton_body_semeia_pesquisa_em_decisao() -> None:
     # sub-issue de DECISÃO (convenção) → semeia o bloco 🔎 + queries-semente dos pontos de pesquisa
     item = SubIssueSkeleton(
