@@ -23,11 +23,39 @@ from pathlib import Path
 # (pode precisar de DB). build roda ANTES do test: sem compilar, nem adianta testar.
 _CANON_ORDER = ("lint", "typecheck", "build", "test")
 
+# GATES ADICIONAIS do repo (P0.2): o repo-alvo nomeia checks próprios (`check:i18n`, `doc-sync`,
+# `verify`, `format:check`…) que NÃO estavam na lista canônica — o fleet os descobria tarde (só
+# quando o hook/CI barrava, ex.: #652 no i18n). Whitelist conservadora por PREFIXO de nome de
+# script; roda-os no gate LOCAL, ANTES do PR. Casa o nome inteiro ou com separador (`:._-`).
+_GATE_NAME = re.compile(
+    r"^(lint|typecheck|type-check|tsc|test|build|check|verify|validate|ci|audit|format|prettier|"
+    r"i18n|intl|locale|doc|docs|spell|knip|deadcode|unused|size)([:._-]|$)",
+    re.I,
+)
+# scripts que casam o prefixo mas NÃO são gate (rodam serviço/dev/geração) — fora do CI local.
+_NOT_GATE = re.compile(
+    r"\b(watch|dev|serve|start|storybook|preview|clean|codegen|generate|fix|write|format$)\b", re.I
+)
+
 # passos que PODEM reprovar por infra (precisam de serviço/env). lint/typecheck são análise estática
 # PURA — qualquer vermelho ali é CÓDIGO (ex.: TS2307 `Cannot find module` = import errado), nunca
 # infra; waved-through ali reabre PR vermelho (run #104). `test` e `build` ganham o benefício da
 # dúvida (build pode faltar env/serviço); o erro de CÓDIGO (não casa `_INFRA_RED`) ainda realimenta.
 _INFRA_CAPABLE = {"test", "build"}
+# nome de gate que toca SERVIÇO (pode precisar de DB/env) → fase 2 do run_ci. Além de test/build,
+# qualquer e2e/integration. Gates estáticos novos (i18n/doc/check/verify/format) ficam na fase 1.
+_SERVICE_GATE = re.compile(r"(^|[:._-])(test|e2e|integration|build)([:._-]|$)", re.I)
+
+
+def is_service_gate(name: str) -> bool:
+    """O gate toca serviço (DB/env) → fase 2 (benefício da dúvida p/ infra)? Senão é estático
+    (vermelho = código). Determinístico, por nome do script."""
+    return name in _INFRA_CAPABLE or bool(_SERVICE_GATE.search(name))
+
+
+def _is_gate_script(name: str) -> bool:
+    """O script do package.json é um GATE (check que reprova o PR), não um runner de dev/serviço?"""
+    return bool(_GATE_NAME.match(name)) and not _NOT_GATE.search(name)
 
 # padrões de vermelho que são de INFRA/ambiente (não a mudança do modelo) → NÃO realimenta o motor.
 # Inclui banco de teste não provisionado (ex.: integração Prisma sem migração): o CI do GitHub roda
@@ -76,17 +104,26 @@ def only_docs_changed(files: list[str]) -> bool:
 
 
 def discover_ci_commands(workdir: str, *, override: str = "") -> list[tuple[str, str]]:
-    """Scripts de check do repo (`package.json` da raiz), na ordem lint→typecheck→test, como
-    `pnpm -s <script>` (= o que o CI roda via turbo). `override` (env `ROBOTO_LOCAL_CI_CMDS`,
-    ex.: "lint,typecheck") filtra/ordena por nome. Sem package.json legível ou sem os scripts →
-    lista vazia (porta vira no-op e o ciclo degrada normal)."""
-    sel = [s.strip() for s in override.split(",") if s.strip()] if override else list(_CANON_ORDER)
+    """Gates de check do repo (`package.json` da raiz) como `pnpm -s <script>`. DESCOBERTA (P0.2):
+    os canônicos (lint→typecheck→build→test) primeiro, nessa ordem; DEPOIS qualquer outro script-
+    gate que o repo define (`check:i18n`, `doc-sync`, `verify`, `format:check`…) — antes o fleet só
+    conhecia os 4 nomes fixos e descobria o resto tarde (hook/CI barrava, #652). `override` (env
+    `ROBOTO_LOCAL_CI_CMDS`) força a lista exata. Sem package.json/scripts → vazio (porta no-op)."""
     try:
         pkg = json.loads((Path(workdir) / "package.json").read_text(encoding="utf-8"))
     except Exception:  # noqa: BLE001 — sem package.json legível → nada a rodar
         return []
     scripts = pkg.get("scripts", {}) if isinstance(pkg, dict) else {}
-    return [(name, f"pnpm -s {name}") for name in sel if name in scripts]
+    if override:  # humano força a lista exata (escape hatch): filtra/ordena por nome
+        sel = [s.strip() for s in override.split(",") if s.strip()]
+        return [(name, f"pnpm -s {name}") for name in sel if name in scripts]
+    # canônicos na ordem barato→caro; depois os gates DESCOBERTOS do repo (ordem do package.json),
+    # sem repetir os canônicos. Estáticos novos (i18n/doc) ficam baratos; serviço (test) caro.
+    canon = [n for n in _CANON_ORDER if n in scripts]
+    extra = [n for n in scripts if n not in _CANON_ORDER and _is_gate_script(n)]
+    # dentro dos extras, estáticos antes de serviço (mantém barato→caro)
+    extra.sort(key=is_service_gate)
+    return [(name, f"pnpm -s {name}") for name in [*canon, *extra]]
 
 
 def _strip_ansi(s: str) -> str:
@@ -145,7 +182,7 @@ def run_ci(
 
     # FASE 1 — checks estáticos juntos: acumula TODOS os vermelhos (código, nunca infra).
     vermelhos_estaticos: list[tuple[str, str]] = []  # (check, saída trimada pelo fim)
-    for name, cmd in ((n, c) for n, c in commands if n not in _INFRA_CAPABLE):
+    for name, cmd in ((n, c) for n, c in commands if not is_service_gate(n)):
         resultado = executar(name, cmd)
         if isinstance(resultado, CiResult):
             return resultado  # exceção num check estático → infra (sai sem acumular)
@@ -165,7 +202,7 @@ def run_ci(
 
     # FASE 2 — checks que tocam serviços (`test`): estáticos já verdes; para no 1º vermelho.
     prepared = False
-    for name, cmd in ((n, c) for n, c in commands if n in _INFRA_CAPABLE):
+    for name, cmd in ((n, c) for n, c in commands if is_service_gate(n)):
         resultado = executar(name, cmd)
         if isinstance(resultado, CiResult):
             return resultado
