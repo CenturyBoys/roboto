@@ -689,13 +689,18 @@ async def run_pr_cycle(
         return "\n\n".join(parts)
 
     async def _risk_section() -> str:
-        # risco determinístico (jev-guard, H) pelos arquivos tocados. Só surfa médio/alto — não
-        # polui PR trivial e NÃO bloqueia (o gate segue sendo o merge humano).
+        # risco determinístico (jev-guard, H): arquivos tocados + FRAGMENTAÇÃO do diff (preditor de
+        # dificuldade #1, pesquisa 2608.18280). Só surfa médio/alto — não polui PR trivial e NÃO
+        # bloqueia (o gate segue sendo o merge humano).
+        from roboto.app.jev_guard import assess_diff
         try:
-            files = await git.changed_files(base)  # type: ignore[attr-defined]
-        except Exception:  # noqa: BLE001 — best-effort
-            return ""
-        risk = assess_risk(files)
+            diff_txt = await git.diff(base)  # type: ignore[attr-defined]
+            risk = assess_diff(diff_txt)
+        except Exception:  # noqa: BLE001 — best-effort (fallback p/ arquivos se o diff falhar)
+            try:
+                risk = assess_risk(await git.changed_files(base))  # type: ignore[attr-defined]
+            except Exception:  # noqa: BLE001
+                return ""
         if risk.level == "baixo":
             return ""
         emoji = "🔴" if risk.level == "alto" else "🟡"

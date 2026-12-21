@@ -65,6 +65,32 @@ def architectural_signals(files: list[str]) -> list[str]:
     return out
 
 
+# FRAGMENTAÇÃO do diff — o preditor de DIFICULDADE #1 na pesquisa (arXiv 2608.18280, AUC ~0.86):
+# patch espalhado em muitos hunks/arquivos distantes é mais difícil que um patch grande contíguo.
+# Limiares CONSERVADORES (só sinaliza o claramente fragmentado; não bloqueia, só surfa o risco).
+_HUNK = re.compile(r"^@@ -\d+(?:,\d+)? \+(\d+)", re.MULTILINE)
+_FRAG_HUNKS = 12          # nº de hunks acima do qual a mudança é "espalhada"
+_FRAG_HUNKS_SOFT = 6      # com gap grande, já conta a partir daqui
+_FRAG_GAP = 120           # distância média (linhas) entre hunks que indica edição dispersa
+
+
+def diff_fragmentation(diff: str) -> list[str]:
+    """Sinais de FRAGMENTAÇÃO do diff (num_hunks + gap médio entre hunks) — preditor de dificuldade
+    mais forte que volume. Conservador: só sinaliza muitos hunks, OU moderados MUITO dispersos.
+    Pura (parseia o unified diff). Vazio = não fragmentado."""
+    starts = [int(m.group(1)) for m in _HUNK.finditer(diff or "")]
+    n = len(starts)
+    if n < _FRAG_HUNKS_SOFT:
+        return []
+    gaps = [b - a for a, b in zip(starts, starts[1:], strict=False) if b >= a]
+    gap_mean = (sum(gaps) / len(gaps)) if gaps else 0.0
+    if n >= _FRAG_HUNKS:
+        return [f"diff fragmentado ({n} hunks) — preditor de dificuldade (risco de camada errada)"]
+    if gap_mean >= _FRAG_GAP:
+        return [f"diff disperso ({n} hunks, gap médio ~{int(gap_mean)} linhas) — edição espalhada"]
+    return []
+
+
 @dataclass(frozen=True)
 class RiskAssessment:
     """Nível de risco + motivos (pra surfar no PR/cockpit). `escalate` = candidato a gate humano."""
@@ -105,3 +131,15 @@ def assess(files: list[str]) -> RiskAssessment:
     if len(files) > _WIDE_FILE_COUNT:
         return RiskAssessment(level="medio", reasons=[f"mudança ampla ({len(files)} arquivos)"])
     return RiskAssessment(level="baixo", reasons=[])
+
+
+def assess_diff(diff: str) -> RiskAssessment:
+    """Como ``assess``, mas também lê a FRAGMENTAÇÃO do próprio diff (preditor de dificuldade #1).
+    Fragmentação é sinal de risco ALTO (surfado, não bloqueia). Usa ``assess`` pelos arquivos +
+    soma os sinais de fragmentação. Determinístico."""
+    base = assess(files_from_diff(diff))
+    frag = diff_fragmentation(diff)
+    if not frag:
+        return base
+    reasons = [*base.reasons, *frag]
+    return RiskAssessment(level="alto", reasons=reasons)  # diff fragmentado → atenção humana
