@@ -983,11 +983,16 @@ def console_routes(
         dead_letters = len(await store.list_dead_letter(tenant))
         month_start = datetime.now(UTC).replace(day=1, hour=0, minute=0, second=0, microsecond=0)
         bud = assess_budget(await store.spend_since(tenant, month_start), budget_usd)
+        # saúde da frota (#476): runs parados/zumbis, precisam de humano, falhas por categoria —
+        # o MESMO relatório do tick de saúde, pro cockpit mostrar num golpe.
+        from roboto.app.fleet_health import collect_health_report, report_to_json
+        health = report_to_json(await collect_health_report(store, tenant, datetime.now(UTC)))
         return JSONResponse(
             {
                 "by_state": by_state,
                 "total": total,
                 "active": active,
+                "health": health,  # #476: parados/humano/categorias de falha
                 "wip_limit": wip_limit,  # backpressure (J): 0 = sem limite
                 "queued": by_state[str(RunState.QUEUED)],
                 "waiting": by_state[str(RunState.WAITING)],

@@ -894,6 +894,16 @@ async def _run_daemon(config: Config, store: Store) -> None:
             if curados:
                 logger.info("graph-doctor: curei %s", curados)
 
+        async def _run_fleet_health() -> None:
+            # saúde da frota (#476): tick DETERMINÍSTICO — lê o estado e LOGA o resumo (runs
+            # parados/zumbis, precisam de humano, falhas por categoria). NÃO altera nada (correção
+            # é dos donos atuais). O /overview expõe o mesmo relatório pro cockpit.
+            from roboto.app.fleet_health import collect_health_report, format_health_summary
+
+            report = await collect_health_report(store, config.tenant, _now())
+            if not report.saudavel or report.falhas_por_categoria:
+                logger.info("%s", format_health_summary(report))
+
         # autoclose: completo+0 lacunas → fecha o épico; lacuna → abre follow-up. DEFAULT OFF
         # (opt-in): criar issue nova = ação de escopo. Mesmo ligado, o circuit-breaker (max_fu)
         # para após N e escala pro humano. O veredito agora vem do MOTOR LENDO O CÓDIGO (não do
@@ -976,6 +986,7 @@ async def _run_daemon(config: Config, store: Store) -> None:
         tasks.append(run_periodic(_run_labels, 20.0, stop))
         tasks.append(run_periodic(_close_merged, 15.0, stop))
         tasks.append(run_periodic(_run_graph_doctor, 90.0, stop))  # cura stale blocks (grafo)
+        tasks.append(run_periodic(_run_fleet_health, 120.0, stop))  # saúde da frota #476 (lê+loga)
         tasks.append(run_periodic(_run_epic_closing, 300.0, stop))  # parecer de fechamento de épico
         tasks.append(run_periodic(_run_budget_guard, 120.0, stop))  # kill-switch budget (anti-burn)
         tasks.append(run_periodic(_run_token_sync, 90.0, stop))  # auto-refresh token assinatura (O)
