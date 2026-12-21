@@ -48,3 +48,30 @@ def test_files_from_diff_extracts_b_side() -> None:
 
 def test_empty_diff_is_low() -> None:
     assert assess(files_from_diff("")).level == "baixo"
+
+
+# --- sinais ARQUITETURAIS (#455): patch pequeno em contrato central = difícil ---
+
+
+def test_contrato_central_patch_pequeno_e_alto() -> None:
+    from roboto.app.jev_guard import architectural_signals
+    # 1 arquivo só, mas é uma PORTA/contrato → alto (o agente tende a patchear a camada errada)
+    r = assess(["src/roboto/issues/port.py"])
+    assert r.level == "alto" and any("CONTRATO" in m for m in r.reasons)
+    assert architectural_signals(["pkg/core/engine.py"])  # camada central
+
+
+def test_schema_e_camada_central_sao_alto() -> None:
+    assert assess(["packages/db/schema.sql"]).level == "alto"
+    assert assess(["src/shared/base.ts"]).level == "alto"
+
+
+def test_spread_de_camadas_e_alto() -> None:
+    # toca 4+ top-level dirs distintos = atravessa camadas demais
+    r = assess(["api/a.py", "web/b.ts", "core/c.py", "infra/d.py"])
+    assert r.level == "alto"
+
+
+def test_util_comum_segue_baixo() -> None:
+    # util comum (não core/contract) com patch pequeno segue baixo (não floda)
+    assert assess(["src/helpers/format.py"]).level == "baixo"

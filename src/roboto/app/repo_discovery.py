@@ -313,6 +313,36 @@ def discover_workspaces(workdir: str) -> list[str]:
     return out
 
 
+# --- MONOREPO: ferramenta + comando AFETADO (rodar só o que o PR mexe) ------------------------
+
+def monorepo_tool(workdir: str) -> str:
+    """Ferramenta de monorepo DECLARADA pelo repo: "turbo" | "nx" | "pnpm" | "" (nenhuma). Turbo/Nx
+    têm precedência (sabem calcular 'affected'); pnpm-workspace é o fallback (filtro por -F).
+    Determinístico, por arquivo de config."""
+    root = Path(workdir)
+    if (root / "turbo.json").is_file():
+        return "turbo"
+    if (root / "nx.json").is_file():
+        return "nx"
+    if (root / "pnpm-workspace.yaml").is_file() or discover_workspaces(str(root)):
+        return "pnpm"
+    return ""
+
+
+def affected_gate_command(tool: str, gate: str, base: str) -> str:
+    """Comando que roda o ``gate`` (lint/test/…) SÓ nos pacotes AFETADOS pelo diff vs ``base`` — a
+    prática que a pesquisa validou (nx affected / turbo --affected / pnpm -F '...[base]'). Reduz o
+    CI local ao subconjunto do PR. ATENÇÃO: clone SHALLOW quebra o 'affected' (trata tudo como
+    mudado) — o chamador deve garantir histórico git suficiente. "" se a ferramenta não suporta."""
+    if tool == "turbo":
+        return f"TURBO_SCM_BASE={base} pnpm exec turbo run {gate} --affected"
+    if tool == "nx":
+        return f"pnpm exec nx affected -t {gate} --base={base} --head=HEAD"
+    if tool == "pnpm":
+        return f"pnpm -F '...[{base}]' -r {gate}"
+    return ""
+
+
 # --- DEPLOY / RELEASE: como o repo libera versão -----------------------------------------------
 
 # (sinal no filesystem, nome da ferramenta) — o fleet NÃO deve editar à mão o que a ferramenta de

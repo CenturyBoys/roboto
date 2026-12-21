@@ -251,3 +251,34 @@ def test_required_checks_novo_formato_checks() -> None:
 
 def test_required_checks_sem_protecao() -> None:
     assert required_checks_from_protection({}) == []
+
+
+# --- monorepo: ferramenta + comando afetado ---
+
+
+def test_monorepo_tool_turbo_nx_pnpm(tmp_path: Path) -> None:
+    from roboto.app.repo_discovery import monorepo_tool
+    (tmp_path / "turbo.json").write_text("{}")
+    assert monorepo_tool(str(tmp_path)) == "turbo"
+    (tmp_path / "turbo.json").unlink()
+    (tmp_path / "nx.json").write_text("{}")
+    assert monorepo_tool(str(tmp_path)) == "nx"
+
+
+def test_monorepo_tool_pnpm_por_workspace(tmp_path: Path) -> None:
+    from roboto.app.repo_discovery import monorepo_tool
+    (tmp_path / "pnpm-workspace.yaml").write_text("packages:\n  - 'apps/*'\n")
+    assert monorepo_tool(str(tmp_path)) == "pnpm"
+
+
+def test_monorepo_tool_nenhum(tmp_path: Path) -> None:
+    from roboto.app.repo_discovery import monorepo_tool
+    assert monorepo_tool(str(tmp_path)) == ""
+
+
+def test_affected_gate_command() -> None:
+    from roboto.app.repo_discovery import affected_gate_command
+    assert "turbo run test --affected" in affected_gate_command("turbo", "test", "origin/develop")
+    assert "nx affected -t lint" in affected_gate_command("nx", "lint", "origin/main")
+    assert "pnpm -F" in affected_gate_command("pnpm", "build", "origin/main")
+    assert affected_gate_command("", "test", "x") == ""

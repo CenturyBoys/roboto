@@ -469,6 +469,20 @@ async def _run_daemon(config: Config, store: Store) -> None:
         # inalterado. No SSH o token NÃO é usado p/ git (a auth é a chave), mas segue valendo p/ as
         # chamadas de API (GithubAppClient) — por isso o mantemos sempre.
         _clone_token = active_forge_token(config)
+        # BOOTSTRAP poliglota (#455): o script lê os manifestos do repo-alvo e instala deps/tool-
+        # chain por ecossistema (node/.nvmrc, python/uv, go.mod, Cargo.toml). Antes só no PoC → em
+        # produção repo não-JS ficava sem deps e o CI local falhava. Disparado best-effort em
+        # background após cada clone (não trava o boot).
+        _bootstrap_script = os.path.join(os.getcwd(), "scripts", "bootstrap.sh")
+        _has_bootstrap = os.path.isfile(_bootstrap_script)  # noqa: ASYNC240 — stat único no boot
+
+        async def _run_bootstrap(wd: str) -> None:
+            proc = await asyncio.create_subprocess_exec(
+                "bash", _bootstrap_script, wd,
+                stdout=asyncio.subprocess.DEVNULL, stderr=asyncio.subprocess.DEVNULL,
+            )
+            await proc.wait()
+
         for repo_alvo in sorted(config.repos):
             cloned = await ensure_repo_cloned(
                 repo_alvo,
@@ -481,6 +495,9 @@ async def _run_daemon(config: Config, store: Store) -> None:
                 logger.warning("workspace: %s", cloned.error.message)
             else:
                 logger.info("workspace: repo pronto em %s", cloned.value)
+                if _has_bootstrap:  # deps poliglota em background (não trava o boot)
+                    asyncio.create_task(_run_bootstrap(cloned.value))
+                    logger.info("workspace: bootstrap poliglota disparado p/ %s", cloned.value)
         # reaper de worktree órfão (#368): no boot, recolhe os worktrees de runs terminais que
         # sobreviveram ao rebuild (volume /work persistente) — senão acumulam e prendem a branch
         # `roboto/run-<id>`, fazendo o `correct` colidir no checkout.
