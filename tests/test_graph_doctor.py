@@ -220,3 +220,46 @@ async def test_preserva_failed_com_run_real() -> None:
     )
     assert 680 not in curados
     assert gh.removed == []
+
+
+# --- #478: ciclo de dependências → localizar + escalar (não remove aresta) ---
+
+
+def test_find_cycle_localiza() -> None:
+    from roboto.app.issue_graph import find_cycle
+    assert find_cycle({1: [2], 2: [3], 3: [1]})[:3]  # A→B→C→A
+    assert find_cycle({1: [2], 2: [3]}) == []  # DAG sem ciclo
+    assert find_cycle({}) == []
+
+
+async def test_heal_cycles_escala_needs_human() -> None:
+    from roboto.app.graph_doctor import CYCLE_LABEL
+    # #508 Depende de #509 ; #509 Depende de #508 → ciclo
+    gh = _FakeProvider({
+        508: ("Depende de #509", "open", ["arquitetura"]),
+        509: ("Depende de #508", "open", []),
+    })
+    tocados = await process_graph_doctor_tick(gh, repos=["o/r"], now=_now)
+    assert 508 in tocados and 509 in tocados
+    assert (508, CYCLE_LABEL) in gh.added and (509, CYCLE_LABEL) in gh.added
+    assert 508 in gh.comments and 509 in gh.comments
+
+
+async def test_heal_cycles_dedup_pelo_label() -> None:
+    from roboto.app.graph_doctor import CYCLE_LABEL
+    # issue já marcada needs-human:cycle não é re-escalada (dedup por episódio)
+    gh = _FakeProvider({
+        508: ("Depende de #509", "open", [CYCLE_LABEL]),
+        509: ("Depende de #508", "open", [CYCLE_LABEL]),
+    })
+    tocados = await process_graph_doctor_tick(gh, repos=["o/r"], now=_now)
+    assert tocados == [] and gh.added == []
+
+
+async def test_grafo_saudavel_sem_ciclo_nao_escala() -> None:
+    gh = _FakeProvider({
+        508: ("raiz, não depende de ninguém", "open", []),
+        509: ("Depende de #508", "open", []),
+    })
+    tocados = await process_graph_doctor_tick(gh, repos=["o/r"], now=_now)
+    assert tocados == []

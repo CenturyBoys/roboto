@@ -31,13 +31,14 @@ from datetime import datetime
 from typing import Protocol
 
 from roboto.app.deps import DEFAULT_BLOCKED_LABELS, blocked_by, blocking_labels
-from roboto.app.issue_graph import epic_parents, is_done_issue
+from roboto.app.issue_graph import epic_parents, find_cycle, is_done_issue
 from roboto.issues.port import Issue, IssueId
 from roboto.orchestrator.model import Error, RunState
 from roboto.orchestrator.store import Store
 from roboto.result import Ok, Result
 
 ORPHAN_LABEL = "needs-human:orphan"
+CYCLE_LABEL = "needs-human:cycle"
 # "épico"/"epic" como PALAVRA no título — sinal estrutural barato de que a issue é um épico.
 _EPIC_TITLE = re.compile(r"\b[eé]pico\b|\bepic\b", re.IGNORECASE)
 
@@ -205,6 +206,45 @@ async def _heal_spurious_failed(
     return cleaned
 
 
+def _dep_adjacency(issues: list[Issue]) -> dict[int, list[int]]:
+    """Grafo de BLOQUEIO (`Depende de #N`) entre as issues ABERTAS: só arestas cujo alvo também está
+    aberto (dep fechada já foi resolvida, não forma ciclo vivo). Pura. (#478)"""
+    open_nums = {i.id.number for i in issues}
+    adj: dict[int, list[int]] = {}
+    for i in issues:
+        for dep in blocked_by(i.body):
+            if dep in open_nums:
+                adj.setdefault(i.id.number, []).append(dep)
+    return adj
+
+
+async def _heal_cycles(provider: GraphDoctorGithub, repo: str, issues: list[Issue]) -> list[int]:
+    """Detecta CICLO de dependências (`A→B→A`) entre issues abertas e ESCALA (não remove aresta
+    sozinho — é destrutivo): marca cada issue do ciclo com `needs-human:cycle` + comenta UMA vez
+    (dedup pelo label) nomeando o ciclo. O ciclo trava a ordenação do driver (ninguém fica pronto),
+    então precisa de um humano quebrar a aresta errada. Conservador. (#478)"""
+    cycle = find_cycle(_dep_adjacency(issues))
+    if not cycle:
+        return []
+    by_num = {i.id.number: i for i in issues}
+    nodes = [n for n in dict.fromkeys(cycle) if n in by_num]  # dedup, só os conhecidos
+    caminho = " → ".join(f"#{n}" for n in [*cycle])
+    escalados: list[int] = []
+    for num in nodes:
+        issue = by_num[num]
+        if any((lab or "").strip().lower() == CYCLE_LABEL for lab in issue.labels):
+            continue  # já escalado neste episódio (dedup)
+        await provider.add_label(issue.id, CYCLE_LABEL)
+        await provider.comment(
+            issue.id,
+            f"🩺 CICLO de dependências detectado: {caminho}. Isso trava a ordenação do driver "
+            "(nenhuma issue fica pronta). Marquei `needs-human:cycle` — quebre a aresta errada "
+            "(remova um `Depende de #N`) para destravar a cadeia.",
+        )
+        escalados.append(num)
+    return escalados
+
+
 async def process_graph_doctor_tick(
     provider: GraphDoctorGithub,
     *,
@@ -252,4 +292,6 @@ async def process_graph_doctor_tick(
         # (3) status:failed espúrio (só com store p/ consultar runs reais)
         if store is not None:
             touched.extend(await _heal_spurious_failed(provider, store, tenant, issues))
+        # (4) ciclo de dependências → escala (não remove aresta sozinho) (#478)
+        touched.extend(await _heal_cycles(provider, repo, issues))
     return touched
