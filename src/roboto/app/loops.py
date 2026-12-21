@@ -351,6 +351,7 @@ async def process_driver_tick(
     budget_usd: float = 0.0,
     wip_limit: int = 0,
     autonomy: str = "free",
+    trigger_label: str = "",
 ) -> None:
     """Auto-advance do épico (régua de autonomia): o harness chama o próximo passo sozinho. No
     free/normal, re-roda o driver dos ÉPICOS abertos pra mover cada filha pela escada do passo —
@@ -418,6 +419,13 @@ async def process_driver_tick(
             # mesma régua do botão: esqueleto (DoR incompleto) → refine; pronta → impl.
             agent = "impl"
             got = await github.get_issue(IssueId.github(_repo, n))
+            # GATE OPT-IN POR LABEL (#484): com trigger_label setado, o driver só toca filhas que
+            # CARREGAM a label (ex.: `dogfood`). Vazio = reage a tudo (compat c/ arenavalendo). Sem
+            # isto, uma 2ª instância varria TODAS as issues do repo-alvo (bug do dogfood #484).
+            if trigger_label and isinstance(got, Ok):
+                labels = {str(x).lower() for x in got.value.labels}
+                if trigger_label.lower() not in labels:
+                    return False
             if isinstance(got, Ok):
                 if not check_issue_readiness(
                     IssueDraft(title=got.value.title, body=got.value.body)

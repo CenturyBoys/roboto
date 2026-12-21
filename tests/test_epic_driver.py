@@ -51,7 +51,9 @@ class _FakeEpicGithub:
 
     async def get_issue(self, id: IssueId) -> Result[Issue, Error]:
         title, body = self._bodies[id.number]
-        return Ok(Issue(id=id, title=title, body=body))
+        # labels vêm da linha de `issues` (p/ o gate opt-in por label, #484) — [] se não listada.
+        labels = next((lb for (n, _t, _b, lb, _st) in self._issues if n == id.number), [])
+        return Ok(Issue(id=id, title=title, body=body, labels=labels))
 
     async def get_comments(self, id: IssueId) -> Result[list[str], Error]:
         return Ok(self._comments.get(id.number, []))
@@ -355,3 +357,54 @@ async def test_driver_adota_filha_orfa_pelo_indice_e_despacha_impl() -> None:
     )
     runs = [r for r in await store.list_runs("acme", 10) if r.issue_id == "526"]
     assert len(runs) == 1 and runs[0].agent == "impl"  # adotada pelo índice → implementada
+
+
+# --- #484: gate opt-in por label (uma 2ª instância só toca issues da SUA label) ---
+
+# DoR completo E ancorada no épico #90 (senão o driver não a reconhece como filha).
+_GATE_READY_BODY = (
+    "Parte do épico #90\n"
+    "## Contexto\nqualquer\n## Escopo\nqualquer\n"
+    "## Critérios de aceite\n- [ ] faz X\n## DoD\n- testes verdes\n"
+)
+_GATE_FIXTURE_BODIES = {90: ("Épico: trilha X", ""), 91: ("Filha pronta", _GATE_READY_BODY)}
+
+
+def _gate_github(child_labels: list[str]) -> _FakeEpicGithub:
+    issues = [
+        (90, "Épico: trilha X", "", ["epic"], "open"),
+        (91, "Filha pronta", _GATE_READY_BODY, child_labels, "open"),
+    ]
+    return _FakeEpicGithub(issues, _GATE_FIXTURE_BODIES)  # type: ignore[arg-type]
+
+
+async def test_driver_gate_despacha_filha_com_a_label() -> None:
+    # trigger_label setado + filha CARREGA a label → despacha normalmente (impl, DoR completo).
+    store = InMemoryStore()
+    await process_driver_tick(
+        store, _gate_github(["dogfood"]), tenant="acme", repos=["acme/app"], now=lambda: _T0,
+        autonomy="free", trigger_label="dogfood",
+    )
+    runs = [r for r in await store.list_runs("acme", 10) if r.issue_id == "91"]
+    assert len(runs) == 1 and runs[0].agent == "impl"
+
+
+async def test_driver_gate_ignora_filha_sem_a_label() -> None:
+    # trigger_label setado + filha NÃO carrega a label → NÃO despacha (bug do dogfood #484).
+    store = InMemoryStore()
+    await process_driver_tick(
+        store, _gate_github(["status:to-do"]), tenant="acme", repos=["acme/app"], now=lambda: _T0,
+        autonomy="free", trigger_label="dogfood",
+    )
+    assert [r for r in await store.list_runs("acme", 10) if r.issue_id == "91"] == []
+
+
+async def test_driver_gate_vazio_reage_a_tudo() -> None:
+    # trigger_label vazio (default) = compat: despacha mesmo sem label nenhuma (arenavalendo).
+    store = InMemoryStore()
+    await process_driver_tick(
+        store, _gate_github([]), tenant="acme", repos=["acme/app"], now=lambda: _T0,
+        autonomy="free",
+    )
+    runs = [r for r in await store.list_runs("acme", 10) if r.issue_id == "91"]
+    assert len(runs) == 1 and runs[0].agent == "impl"

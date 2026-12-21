@@ -718,6 +718,7 @@ async def _run_daemon(config: Config, store: Store) -> None:
                 _pr_provider, store, tenant=config.tenant, repos=poll_repos,
                 now=_now, debounce_seconds=poll_debounce, max_correct=_max_correct,
                 resolve_conflicts=_auto_merge_on,  # resolver conflito usa o motor (= auto-merge)
+                trigger_label=config.trigger_label,  # #484: gated não toca PR de terceiro
             )
 
         from roboto.app.automerge import process_automerge_tick
@@ -804,7 +805,8 @@ async def _run_daemon(config: Config, store: Store) -> None:
 
         async def _run_comments() -> None:
             await process_comment_poll_tick(
-                _issue_provider, store, tenant=config.tenant, repos=poll_repos, now=_now
+                _issue_provider, store, tenant=config.tenant, repos=poll_repos, now=_now,
+                trigger_label=config.trigger_label,  # #484: gated só obedece @potter se labelada
             )
 
         # AUTO-ADVANCE do épico (régua de autonomia): no free/normal o driver vira TICK — move cada
@@ -820,6 +822,7 @@ async def _run_daemon(config: Config, store: Store) -> None:
             await process_driver_tick(
                 store, _issue_provider, tenant=config.tenant, repos=poll_repos, now=_now,
                 budget_usd=_epic_budget, wip_limit=_wip_now(), autonomy=_autonomy_now,
+                trigger_label=config.trigger_label,  # #484: gated só avança filhas com a label
             )
 
         async def _run_budget_guard() -> None:

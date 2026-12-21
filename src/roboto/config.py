@@ -126,7 +126,7 @@ class Config:
     # base POR-REPO (#331). ROBOTO_REPO_BASES="org/be:main,org/fe:develop" (backend≠frontend)
     # Repo ausente no mapa cai no base_branch global. Resolve por run.repo nos laços de PR.
     repo_bases: Mapping[str, str] = field(default_factory=dict)
-    trigger_label: str = "roboto"  # opt-in por label (ROBOTO_TRIGGER_LABEL); vazio = reage a tudo
+    trigger_label: str = ""  # opt-in por label (ROBOTO_TRIGGER_LABEL); vazio = reage a tudo
     bot_login: str = ""  # opt-in por assignee (ROBOTO_BOT_LOGIN)
     code_intel: bool = True  # liga o MCP code-intel (ide_cc) no motor — economia de token (F)
     browser: bool = True  # liga o MCP Playwright (sobe serviço + navega headless) — ROBOTO_BROWSER
@@ -478,7 +478,7 @@ def load_config(env: Mapping[str, str]) -> Result[Config, Error]:
             disk_abort_pct=disk_abort_pct,
             build_cache_cap_gb=build_cache_cap_gb,
             worktree_max_age_days=int(wt_age_raw),
-            trigger_label=env.get("ROBOTO_TRIGGER_LABEL", "roboto"),
+            trigger_label=env.get("ROBOTO_TRIGGER_LABEL", ""),
             bot_login=env.get("ROBOTO_BOT_LOGIN", ""),
             code_intel=env.get("ROBOTO_CODE_INTEL", "1") not in ("0", "false", "no"),
             browser=env.get("ROBOTO_BROWSER", "1") not in ("0", "false", "no"),

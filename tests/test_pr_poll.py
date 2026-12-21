@@ -248,3 +248,17 @@ async def test_tick_ci_flip_apos_review_redispara_e_deduplica() -> None:
         gh, store, tenant="acme", repos=["acme/app"], now=lambda: t2, debounce_seconds=1800
     )
     assert len(await store.list_runs("acme", 10)) == 1  # sem spam
+
+
+async def test_tick_gated_nao_toca_pr() -> None:
+    # #484: com trigger_label setado (instância dogfood) o poll NÃO despacha correct em PR algum —
+    # era o bug que fez a 2ª instância rodar `correct` sobre um PR HUMANO do repo-alvo.
+    store = InMemoryStore()
+    gh = _FakeGH([(7, "shaX", "alice")])
+    later = _T0 + timedelta(minutes=31)
+    for t in (_T0, later):  # mesmo estabilizando além do debounce, gated = no-op
+        await process_pr_poll_tick(
+            gh, store, tenant="acme", repos=["acme/app"], now=lambda t=t: t,
+            debounce_seconds=1800, trigger_label="dogfood",
+        )
+    assert await store.list_runs("acme", 10) == []

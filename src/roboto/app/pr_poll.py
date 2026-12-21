@@ -99,10 +99,19 @@ async def process_pr_poll_tick(
     debounce_seconds: int = 1800,
     max_correct: int = 3,
     resolve_conflicts: bool = False,
+    trigger_label: str = "",
 ) -> None:
     """Laço do gatilho por polling (#166): por repo, lista os PRs abertos, aplica o debounce e, para
     cada PR que ESTABILIZOU num sha novo, enfileira um run `agent='correct'` (re-review → corrige/
-    avisa). Idempotente pelo sha (não re-dispara o mesmo estado). NÃO usa webhook."""
+    avisa). Idempotente pelo sha (não re-dispara o mesmo estado). NÃO usa webhook.
+
+    GATE OPT-IN POR LABEL (#484): com `trigger_label` setado (ex.: instância dogfood), o poll NÃO
+    toca NENHUM PR do repo-alvo. Era o bug do dogfood: uma 2ª instância despachava `correct` sobre
+    um PR HUMANO/de terceiro (o #444) do repo. Em modo gated o PR da própria frota é revisado inline
+    no impl; o re-review/correct por polling fica desligado (humano acompanha e mergeia). Vazio =
+    reage a tudo (compat c/ arenavalendo)."""
+    if trigger_label:
+        return
     moment = now()
     debounce = timedelta(seconds=debounce_seconds)
     for repo in repos:
