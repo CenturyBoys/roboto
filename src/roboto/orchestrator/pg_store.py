@@ -740,25 +740,25 @@ class PostgresStore:
     async def count_correct_attempts(
         self, tenant: str, repo: str, issue_id: str, *, infra_markers: Sequence[str]
     ) -> int:
-        # tentativas REAIS: correct runs que NÃO morreram em infra. Infra = FAILED com um evento
-        # cujo texto casa qualquer marcador (ILIKE ANY sobre o array de padrões). (#455)
-        patterns = ["%" + m + "%" for m in infra_markers]
+        # cap = streak FINAL de falhas NÃO-infra com a MESMA assinatura de erro (#652): erro NOVO a
+        # cada tentativa = progresso → reseta. A classificação (infra/assinatura/streak) é a função
+        # PURA ``cap_streak`` — aqui só busca (state, texto-agregado) por correct run, em ordem.
+        from roboto.app.infra_signals import cap_streak
+
         async with self._pool.acquire() as conn:
-            n = await conn.fetchval(
+            rows = await conn.fetch(
                 """
-                SELECT COUNT(*) FROM run r
+                SELECT r.id, r.state, COALESCE(string_agg(e.text, ' '), '') AS texto
+                FROM run r
+                LEFT JOIN session_event e ON e.execution_id = r.id
                 WHERE r.tenant = $1 AND r.repo = $2 AND r.issue_id = $3 AND r.agent = 'correct'
-                AND NOT (
-                    r.state = 'failed'
-                    AND EXISTS (
-                        SELECT 1 FROM session_event e
-                        WHERE e.execution_id = r.id AND e.text ILIKE ANY($4::text[])
-                    )
-                )
+                GROUP BY r.id, r.state
+                ORDER BY r.id
                 """,
-                tenant, repo, issue_id, patterns,
+                tenant, repo, issue_id,
             )
-            return int(n or 0)
+        runs = [(str(row["state"]), str(row["texto"])) for row in rows]
+        return cap_streak(runs, tuple(infra_markers))
 
     async def cost_for_execution(self, execution_id: int) -> tuple[int, float]:
         async with self._pool.acquire() as conn:

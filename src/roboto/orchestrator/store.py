@@ -756,25 +756,29 @@ class InMemoryStore:
     async def count_correct_attempts(
         self, tenant: str, repo: str, issue_id: str, *, infra_markers: Sequence[str]
     ) -> int:
-        corrects = [
-            r
-            for r in self._runs.values()
-            if r.tenant == tenant
-            and r.repo == repo
-            and r.issue_id == issue_id
-            and r.agent == "correct"
+        # cap = streak FINAL de falhas NÃO-infra com a MESMA assinatura de erro (#652): erro NOVO a
+        # cada tentativa = progresso → reseta. Infra pulada (não conta nem quebra).
+        from roboto.app.infra_signals import cap_streak
+
+        corrects = sorted(
+            (
+                r
+                for r in self._runs.values()
+                if r.tenant == tenant
+                and r.repo == repo
+                and r.issue_id == issue_id
+                and r.agent == "correct"
+            ),
+            key=lambda r: r.id,
+        )
+        runs = [
+            (
+                r.state.value,
+                " ".join(e.text for e in self._session_events if e.execution_id == r.id),
+            )
+            for r in corrects
         ]
-        total = 0
-        for r in corrects:
-            if r.state == RunState.FAILED and any(
-                m in e.text
-                for e in self._session_events
-                if e.execution_id == r.id
-                for m in infra_markers
-            ):
-                continue  # morreu em infra antes de corrigir — não conta como tentativa
-            total += 1
-        return total
+        return cap_streak(runs, tuple(infra_markers))
 
     async def get_app_config(self) -> dict[str, str]:
         # chokepoint da cifra (RNF3): com cipher, decifra os valores-segredo (claro p/ o chamador);
