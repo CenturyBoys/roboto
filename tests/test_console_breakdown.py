@@ -183,3 +183,19 @@ async def test_breakdown_requires_auth() -> None:
     async with _console(store, issues=issues, default_repo="acme/app", gateway=_Gw("x")) as c:
         assert (await c.post("/issues/66/breakdown", json={})).status_code == 401
         assert (await c.post("/issues/66/breakdown/apply", json={})).status_code == 401
+
+
+async def test_dispatch_recusa_repo_fora_de_config() -> None:
+    # #483: despachar em repo FORA de config.repos (rastreados) era inseguro — o run virava órfão,
+    # era deletado e derrubava o processo (FK no session_event). O guard recusa com 409.
+    store = InMemoryStore()
+    issues = _Issues("## Contexto\nx\n## Critérios de aceite\n- [ ] z")
+    async with _console(store, issues=issues, default_repo="acme/app", repos=["acme/app"]) as c:
+        # repo rastreado passa o guard (segue pro fluxo normal, não 409-de-repo)
+        ok = await c.post("/issues/5/implement?repo=acme/app", headers=_AUTH)
+        assert "não está em config.repos" not in ok.text
+        # repo NÃO rastreado → 409 do guard
+        bad = await c.post("/issues/5/implement?repo=CenturyBoys/roboto", headers=_AUTH)
+    assert bad.status_code == 409 and "não está em config.repos" in bad.text
+    # nada enfileirado pro repo não-rastreado
+    assert [x for x in await store.list_runs("acme", 10) if x.repo == "CenturyBoys/roboto"] == []

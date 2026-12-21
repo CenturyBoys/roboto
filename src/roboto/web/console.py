@@ -397,6 +397,14 @@ def console_routes(
     def _unauthorized(request: Request) -> bool:
         return not token or request.headers.get("authorization") != f"Bearer {token}"
 
+    # repos que o daemon RASTREIA (config.repos ∪ default). Despachar em repo FORA daqui era
+    # inseguro: os laços/reconcile só tratam os rastreados → o run virava órfão e era deletado,
+    # derrubando o processo ao gravar session_event (FK). O guard recusa cedo (#483).
+    _allowed_repos = {r for r in (*repos, default_repo) if r}
+
+    def _repo_not_tracked(repo: str) -> bool:
+        return bool(_allowed_repos) and repo not in _allowed_repos
+
     async def _owned_run(request: Request) -> Run | None:
         run = await store.get_run(int(request.path_params["run_id"]))
         return run if run is not None and run.tenant == tenant else None  # isolamento (D17)
@@ -1524,6 +1532,12 @@ def console_routes(
         number = int(request.path_params["number"])
         if not repo:
             return JSONResponse({"error": "repo não configurado"}, status_code=409)
+        if _repo_not_tracked(repo):  # #483: repo fora de config.repos → run órfão + crash
+            return JSONResponse(
+                {"error": f"repo '{repo}' não está em config.repos (rastreados: "
+                          f"{sorted(_allowed_repos)}) — adicione-o antes de despachar"},
+                status_code=409,
+            )
         # issue de BOT (ex.: Dependency Dashboard do Renovate) não é tarefa — não refina (#455)
         if issues is not None:
             got = await issues.get_issue(IssueId.github(repo, number))
@@ -1818,6 +1832,12 @@ def console_routes(
         number = int(request.path_params["number"])
         if not repo:
             return JSONResponse({"error": "repo não configurado"}, status_code=409)
+        if _repo_not_tracked(repo):  # #483: repo fora de config.repos → run órfão + crash
+            return JSONResponse(
+                {"error": f"repo '{repo}' não está em config.repos (rastreados: "
+                          f"{sorted(_allowed_repos)}) — adicione-o antes de despachar"},
+                status_code=409,
+            )
         if issues is None:
             return JSONResponse({"error": "GitHub não configurado"}, status_code=409)
         got = await issues.get_issue(IssueId.github(repo, number))

@@ -8,6 +8,7 @@ dentro do lock, sem corrida entre workers). Schema = ``migrations/0001_init.sql`
 from __future__ import annotations
 
 import json
+import logging
 from collections.abc import Sequence
 from datetime import datetime, timedelta
 from typing import Any
@@ -913,16 +914,29 @@ class PostgresStore:
         author: str = "worker",
     ) -> SessionEvent:
         async with self._pool.acquire() as conn:
-            row = await conn.fetchrow(
-                """
-                INSERT INTO session_event
-                    (tenant, execution_id, session_id, kind, text, tool, at, author)
-                VALUES ($1, $2, $3, $4, $5, $6, $7, $8)
-                RETURNING
-                    id, tenant, execution_id, session_id, kind, text, tool, at, author
-                """,
-                tenant, execution_id, session_id, kind, text, tool, now, author,
-            )
+            try:
+                row = await conn.fetchrow(
+                    """
+                    INSERT INTO session_event
+                        (tenant, execution_id, session_id, kind, text, tool, at, author)
+                    VALUES ($1, $2, $3, $4, $5, $6, $7, $8)
+                    RETURNING
+                        id, tenant, execution_id, session_id, kind, text, tool, at, author
+                    """,
+                    tenant, execution_id, session_id, kind, text, tool, now, author,
+                )
+            except asyncpg.ForeignKeyViolationError:
+                # o run (execution_id) foi DELETADO enquanto a task do motor ainda vivia (#483:
+                # despacho em repo fora de config → reconcile deletou o run → esta escrita crashava
+                # o PROCESSO). Nunca derruba o daemon por um evento órfão: loga e devolve sentinela.
+                logging.getLogger(__name__).warning(
+                    "session_event órfão: run %s não existe mais — evento descartado (#483)",
+                    execution_id,
+                )
+                return SessionEvent(
+                    id=0, tenant=tenant, execution_id=execution_id, kind=kind, text=text,
+                    tool=tool, at=now, session_id=session_id, author=author,
+                )
             return _row_to_session_event(row)
 
     async def session_events(
