@@ -3,6 +3,9 @@
 `run_periodic` é o laço genérico (para limpo via `asyncio.Event`); os ticks são funções puras já
 testadas (`publish_outbox`, `sweep`) ou `poll_tick` (drena o canal e despacha). Um tick que falha
 não derruba o laço.
+
+``postmortem_tick`` implementa o laço de post-mortem determinístico (issue #477): agrega
+dead-letters por assinatura de falha e emite issues de harness para padrões recorrentes.
 """
 
 from __future__ import annotations
@@ -637,3 +640,55 @@ async def process_epic_review_tick(
         f"(veredito: {'completo' if conc.completo else 'incompleto'}, lido do código).",
     )
     await store.set_state(run.id, RunState.DONE, now())
+
+
+class _PostmortemGithub(Protocol):
+    """Porta mínima de GitHub necessária para o laço de post-mortem (issue #477)."""
+
+    async def create_issue(self, repo: str, title: str, body: str) -> Result[Any, Error]: ...
+
+    async def list_open_issues(
+        self, repo: str, *, limit: int = 20
+    ) -> Result[list[tuple[int, str]], Error]: ...
+
+
+async def postmortem_tick(
+    store: Store,
+    github: _PostmortemGithub,
+    *,
+    tenant: str,
+    repo: str,
+    now: Callable[[], datetime],
+    janela_dias: int = 7,
+    limiar_minimo: int = 3,
+) -> None:
+    """Laço de post-mortem determinístico (issue #477): agrega dead-letters por assinatura de
+    falha e, para cada padrão com ``contagem >= limiar_minimo`` na janela de ``janela_dias``
+    dias, abre uma issue de harness e grava um ``MemoryFact``.
+
+    Idempotente: não reabre issue de mesmo título já aberta.
+    Sem LLM — determinístico. Chamado periódico do daemon; falha não derruba o laço.
+    """
+    from datetime import timedelta
+
+    from roboto.app.postmortem import agregar_falhas, emitir_tarefas_postmortem
+
+    momento = now()
+    candidatos = await agregar_falhas(
+        store,
+        tenant,
+        timedelta(days=janela_dias),
+        agora=momento,
+        limiar_minimo=limiar_minimo,
+    )
+    if not candidatos:
+        return
+    await emitir_tarefas_postmortem(
+        candidatos,
+        github,
+        repo,
+        store,
+        tenant,
+        timedelta(days=janela_dias),
+        agora=momento,
+    )
