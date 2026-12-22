@@ -189,9 +189,24 @@ def discover_doc_policy(
         pass
     skills = repo_skills if repo_skills is not None else discover_repo_skills(str(root))
     has_doc_skill = any(_DOC_SKILL.search(s.name) for s in skills)
-    enforced = has_gate or has_doc_skill
+    # gate via CI/script dedicado: MUITOS repos (o nosso incluso) impõem doc-in-sync por WORKFLOW
+    # (.github/workflows/doc-guard.yml) ou SCRIPT (scripts/doc_guard.py), não por package.json. Sem
+    # isto o `enforced` dava falso-negativo e o gate determinístico de doc nunca disparava (#485).
+    has_ci_gate = False
+    wf = root / ".github" / "workflows"
+    if wf.is_dir():
+        has_ci_gate = any(_DOC_GATE_SCRIPT.search(p.name) for p in wf.iterdir() if p.is_file())
+    if not has_ci_gate and (root / "scripts").is_dir():
+        has_ci_gate = any(
+            _DOC_GATE_SCRIPT.search(p.name) for p in (root / "scripts").iterdir() if p.is_file()
+        )
+    enforced = has_gate or has_doc_skill or has_ci_gate
     if enforced:
-        como = "o gate de doc do repo (doc-sync)" if has_gate else "a skill de doc do repo"
+        como = (
+            "o gate de doc do repo (doc-sync)"
+            if (has_gate or has_ci_gate)
+            else "a skill de doc do repo"
+        )
         hint = (
             f"DOC DO REPO: este repo IMPÕE documentação via {como} — se você mudou rota/regra/"
             "domínio, ATUALIZE a doc que ele exige (siga o AGENTS.md do repo); não pule a doc."
@@ -202,6 +217,26 @@ def discover_doc_policy(
             "existente não precisa de doc nova (não gaste turnos caçando onde documentar)."
         )
     return DocPolicy(enforced=enforced, hint=hint)
+
+
+def doc_in_sync_missing(changed: list[str], pr_title: str) -> bool:
+    """Espelha a regra genérica de doc-in-sync: o diff mexeu em CÓDIGO (fonte não-teste) SEM tocar
+    nenhuma DOC (`.md` ou sob `docs/`) e o título NÃO tem `[skip-docs]`. Determinístico, sem LLM —
+    o harness usa p/ barrar o PR que o doc-guard do repo reprovaria ANTES do push (#485). Escape
+    consciente = `[skip-docs]` no título (mesma válvula do guard do repo)."""
+    if "[skip-docs]" in pr_title:
+        return False
+
+    def _is_doc(f: str) -> bool:
+        return f.endswith(".md") or f.startswith("docs/") or "/docs/" in f
+
+    def _is_test(f: str) -> bool:
+        base = f.rsplit("/", 1)[-1]
+        return base.startswith("test_") or "/tests/" in f or ".test." in base or ".spec." in base
+
+    code = [f for f in changed if not _is_doc(f) and not _is_test(f)]
+    docs = [f for f in changed if _is_doc(f)]
+    return bool(code) and not docs
 
 
 # --- PR template do repo (o PR do fleet deve seguir o padrão do repo) -------------------------

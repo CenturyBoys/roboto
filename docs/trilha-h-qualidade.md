@@ -145,6 +145,18 @@ porta do próprio CI.
   só o *o quê*.
 - **Configurável:** `ROBOTO_LOCAL_CI=0` desliga; `ROBOTO_LOCAL_CI_CMDS=lint,typecheck` restringe.
 
+### Gate de doc-in-sync — o fleet segue a regra de doc do repo-alvo (`ROBOTO_DOC_GATE`, #485)
+
+Se o repo-alvo **impõe documentação** (um `doc-guard`/`doc-sync` — detectado em `package.json`,
+num **workflow** `.github/workflows/*` ou num **script** `scripts/doc_guard.*`), um PR que mexe em
+código **sem** tocar doc nasce **vermelho**. O *hint* no prompt não basta (modelo fraco ignora), então
+o harness **espelha o gate do alvo** antes do `push`: se o diff mexe em código e nenhuma doc foi
+tocada (e o título não tem `[skip-docs]`), volta ao motor para **adicionar a doc** (`_DOC_GATE_ATTEMPTS`
+tentativas). É o princípio *fleet = superset do repo* — segue a regra do alvo, não só a anuncia. **Não
+faz skip silencioso:** se mesmo assim faltar doc, surfa no feed (`⚠️ doc-in-sync…`) e deixa o doc-guard
+do repo reprovar (o humano decide). `app/repo_discovery.discover_doc_policy`/`doc_in_sync_missing` +
+bloco pré-`push` em `app/pr_cycle`; `ROBOTO_DOC_GATE=0` desliga.
+
 ### Triagem de CI — o AGENTE faz o levantamento, a política decide (`ROBOTO_CI_TRIAGE`)
 
 Nem toda CI do GitHub vermelha é **nossa**. Pode ser vuln de dependência **pré-existente** (`pnpm
@@ -209,6 +221,12 @@ que porventura surja do polimento cai na correção normal.
 
 - **Merge do revert continua humano** (D7): o revert é uma **proposta** (um PR), não um push
   destrutivo. Conflito no `git revert` → run `FAILED` + aviso no feed, **nada é empurrado**.
+- **Watchdog não mata quem já entregou (#485):** o watchdog de run zumbi re-enfileira um run
+  `RUNNING` mudo além do timeout — mas um **modelo local lento+silencioso** pode já ter aberto o PR
+  sem sinalizar `FINISHED`. Antes de re-tentar (o que apagaria o worktree e **falharia** o run apesar
+  do PR existir), o watchdog checa se a branch `roboto/run-<id>` **já tem PR aberto**; se sim, marca
+  `DONE` e deixa o fluxo de review assumir. Mantém o self-heal para quem de fato morreu
+  (`app/loops.process_stall_watchdog`, predicado `delivered` ligado no `runtime`).
 - Checkpoint/time-travel sofisticado só como exceção justificada (não implementado).
 
 ## 6. Observabilidade (serve a economia de token)

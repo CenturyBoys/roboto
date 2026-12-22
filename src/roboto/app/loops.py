@@ -36,7 +36,7 @@ from roboto.engines.port import CodingEngine
 from roboto.issues.port import Issue, IssueId, IssueProvider
 from roboto.llm.decide import Decider
 from roboto.llm.port import ModelGateway, Transcriber
-from roboto.orchestrator.model import Error, GithubEvent, RunState
+from roboto.orchestrator.model import Error, GithubEvent, Run, RunState
 from roboto.orchestrator.store import Store
 from roboto.persona import anchor_line
 from roboto.result import Err, Ok, Result
@@ -466,6 +466,7 @@ async def process_stall_watchdog(
     store: Store, *, tenant: str, now: datetime, zombie_timeout_s: float,
     is_live: Callable[[int], bool], verbose: bool = False, workdir_root: str = "/work",
     max_retries: int = 1,
+    delivered: Callable[[Run], Awaitable[bool]] | None = None,
 ) -> list[int]:
     """Watchdog de RUN ZUMBI (fora do motor). O idle-timeout do motor vive DENTRO do processo; se
     ele morre calado (crash, OOM, saída sem FINISHED — ex.: motor abriu o PR mas não sinalizou),
@@ -486,6 +487,19 @@ async def process_stall_watchdog(
         last = await store.last_session_event_at(r.id) or r.updated_at
         silencio = (now - last).total_seconds()
         if silencio > zombie_timeout_s:
+            # ENTREGUE? (#485): run mudo que JÁ empurrou sua branch / abriu PR NÃO é zumbi — o motor
+            # concluiu e só não sinalizou FINISHED. Re-tentar aqui APAGARIA o worktree e FALHARIA o
+            # run embora o PR exista (foi o run 5 do dogfood: PR #485 aberto, run marcado failed).
+            # Detecta a entrega e marca DONE — o fluxo normal de PR/review assume daqui.
+            if delivered is not None and await delivered(r):
+                await store.append_session_event(
+                    r.tenant, r.id, "message", now,
+                    text="✅ watchdog: run mudo mas a branch/PR JÁ foi entregue — marco DONE (sem "
+                    "re-tentar; o PR segue no fluxo de review).",
+                )
+                await store.set_state(r.id, RunState.DONE, now)
+                log.info("watchdog: run %s (issue %s) mudo porém ENTREGUE → DONE", r.id, r.issue_id)
+                continue
             motivo = (
                 f"watchdog: run RUNNING sem evento há {int(silencio)}s "
                 f"(> {int(zombie_timeout_s)}s) — processo do motor morto/sumido"

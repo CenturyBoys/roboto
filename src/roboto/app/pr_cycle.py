@@ -281,6 +281,18 @@ _FMT_FIX_ATTEMPTS = 3
 # que o CI reprovava (lint `no-explicit-any`) porque NÃO rodava a porta do repo localmente — a saída
 # vermelha chegava invisível ao operador. Agora roda a MESMA porta e devolve o vermelho ao motor.
 _LOCAL_CI_FIX_ATTEMPTS = 3
+_DOC_GATE_ATTEMPTS = 2  # tentativas do motor adicionar doc quando o repo impõe doc-in-sync (#485)
+
+
+def _doc_gate_prompt(hint: str) -> str:
+    """Prompt do gate de doc-in-sync (#485): o motor mudou código mas NÃO a doc, e o repo EXIGE —
+    volta p/ adicionar a doc (o doc-guard do repo reprovaria o PR). Determinístico no harness."""
+    return (
+        "Você mudou CÓDIGO mas NÃO atualizou a DOCUMENTAÇÃO — e este repo EXIGE doc-in-sync "
+        "(o CI tem um doc-guard que REPROVA um PR com código sem doc). Atualize a doc AGORA, no "
+        f"mesmo worktree: {hint} Toque o doc relevante (docs/, README, AGENTS) refletindo a sua "
+        "mudança — basta o que o gate exige, sem inventar doc demais. NÃO abra PR nem rode git."
+    )
 
 
 # TS `noUncheckedIndexedAccess`: acessar índice de array/record vira `T | undefined`. Modelos de
@@ -776,8 +788,9 @@ async def run_pr_cycle(
     # DOC POLICY descoberta (P0 agnosticismo): se o repo IMPÕE doc (gate doc-sync/skill), o prompt
     # manda SEGUIR a doc do repo; senão mantém a política enxuta. Antes era cravado "não precisa de
     # doc / não cace convenção" (regra §5 do PRÓPRIO roboto) — conflitava com o doc-sync do alvo.
-    from roboto.app.repo_discovery import discover_doc_policy
-    doc_policy_hint = discover_doc_policy(workdir).hint
+    from roboto.app.repo_discovery import discover_doc_policy, doc_in_sync_missing
+    doc_policy = discover_doc_policy(workdir)
+    doc_policy_hint = doc_policy.hint
     # STACK poliglota + RELEASE descobertos (agnosticismo): repo não-JS ganha o perfil de stack (o
     # repo_profile é JS-only); se o repo usa release-please/changesets/semantic-release/skill, avisa
     # o motor p/ NÃO editar version/CHANGELOG/tags à mão (é da ferramenta do repo).
@@ -1263,6 +1276,41 @@ async def run_pr_cycle(
                                 run.tenant, run.id, "message", now,
                                 text=f"🧹 derrubei {_n} serviço(s) efêmero(s) do teste.",
                             )
+        # GATE DOC-IN-SYNC (determinismo 1º, #485): o repo-alvo IMPÕE doc (doc-guard/doc-sync) e o
+        # motor mexeu em código SEM tocar doc → o PR nasce VERMELHO no doc-guard. O hint do prompt
+        # não basta (modelo fraco ignora) — ESPELHA o gate do repo localmente e volta ao motor p/
+        # ADICIONAR a doc antes do push ("fleet = superset do repo": segue a regra do alvo, não só
+        # anuncia). NÃO faz skip silencioso (respeita "doc sempre"): se o motor não adicionar,
+        # surfa e deixa o doc-guard do GitHub reprovar (humano decide). ROBOTO_DOC_GATE=0 desliga.
+        if (
+            doc_policy.enforced
+            and os.environ.get("ROBOTO_DOC_GATE", "1") not in ("0", "off", "false", "no")
+            and doc_in_sync_missing(changed_files_from_diff(await git.diff(base)), title)
+        ):
+            for _doc_try in range(_DOC_GATE_ATTEMPTS):
+                if store is not None and now is not None:
+                    await store.append_session_event(
+                        run.tenant, run.id, "message", now,
+                        text=f"📄 doc-in-sync: mexi em código sem doc e o repo EXIGE — "
+                        f"adicionando a doc ({_doc_try + 1}/{_DOC_GATE_ATTEMPTS}).",
+                    )
+                await _engine_turn(
+                    _doc_gate_prompt(doc_policy.hint), coder.get("native"), model=modelo_fin
+                )
+                await autoformat(workdir)
+                try:
+                    await git.commit_all(f"{title} (doc-in-sync, #485)")
+                except GitError:
+                    pass
+                if not doc_in_sync_missing(changed_files_from_diff(await git.diff(base)), title):
+                    break
+            else:
+                if store is not None and now is not None:
+                    await store.append_session_event(
+                        run.tenant, run.id, "message", now,
+                        text="⚠️ doc-in-sync: não consegui adicionar doc automaticamente — o PR vai "
+                        "reprovar no doc-guard do repo; precisa de doc (ou `[skip-docs]`) humano.",
+                    )
         # #281: o PUSH tem de incluir TUDO que o CI local validou (o worktree). Motor deixou arquivo
         # fora do commit (ex.: import órfão do #310) → CI local verde, GitHub vermelho.
         # commit_all faz `git add -A` e é no-op se a árvore está limpa.

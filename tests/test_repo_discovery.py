@@ -17,6 +17,7 @@ from roboto.app.repo_discovery import (
     discover_repo_skills,
     discover_stack,
     discover_workspaces,
+    doc_in_sync_missing,
     merge_skills,
     polyglot_profile_block,
     required_checks_from_protection,
@@ -141,6 +142,40 @@ def test_doc_policy_skill_de_doc_impoe(tmp_path: Path) -> None:
         str(tmp_path), repo_skills=[DiscoveredSkill("doc-check", "valida doc", "repo")]
     )
     assert pol.enforced is True
+
+
+def test_doc_policy_detecta_workflow_doc_guard(tmp_path: Path) -> None:
+    # #485: o doc-guard do nosso repo é um WORKFLOW do GitHub, não um script do package.json.
+    wf = tmp_path / ".github" / "workflows"
+    wf.mkdir(parents=True)
+    (wf / "doc-guard.yml").write_text("name: guard\n")
+    pol = discover_doc_policy(str(tmp_path))
+    assert pol.enforced is True and "IMPÕE" in pol.hint
+
+
+def test_doc_policy_detecta_script_doc_guard(tmp_path: Path) -> None:
+    (tmp_path / "scripts").mkdir()
+    (tmp_path / "scripts" / "doc_guard.py").write_text("# gate\n")
+    assert discover_doc_policy(str(tmp_path)).enforced is True
+
+
+# --- doc-in-sync (gate determinístico do harness) ---
+
+
+def test_doc_in_sync_missing_codigo_sem_doc() -> None:
+    assert doc_in_sync_missing(["src/roboto/app/x.py"], "fix: y") is True  # código, sem doc
+
+
+def test_doc_in_sync_ok_com_doc() -> None:
+    assert doc_in_sync_missing(["src/roboto/app/x.py", "docs/x.md"], "fix: y") is False
+
+
+def test_doc_in_sync_ok_so_testes() -> None:
+    assert doc_in_sync_missing(["tests/test_x.py"], "fix: y") is False  # teste não exige doc
+
+
+def test_doc_in_sync_skip_docs_no_titulo() -> None:
+    assert doc_in_sync_missing(["src/roboto/app/x.py"], "fix: y [skip-docs]") is False
 
 
 # --- PR template ---

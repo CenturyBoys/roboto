@@ -56,6 +56,44 @@ async def test_watchdog_dead_letter_se_morre_de_novo() -> None:
     assert run.state is RunState.FAILED  # dead-letter após o retry (não loopa)
 
 
+async def test_watchdog_entregue_marca_done_nao_retenta() -> None:
+    # #485: run mudo há > limite MAS que JÁ entregou (branch/PR aberto) NÃO é zumbi — o motor
+    # concluiu e só não sinalizou. O watchdog marca DONE (não re-enfileira/falha apesar do PR).
+    store = InMemoryStore()
+    rid = await _running_run(store, _T0)
+    agora = _T0 + timedelta(seconds=1200)  # mudo além do limite
+
+    async def _delivered(r: object) -> bool:
+        return True  # simula PR aberto p/ a branch do run
+
+    mortos = await process_stall_watchdog(
+        store, tenant="acme", now=agora, zombie_timeout_s=900.0,
+        is_live=lambda _rid: False, delivered=_delivered,
+    )
+    assert mortos == []  # NÃO reclamado (não re-enfileira nem dead-letter)
+    run = next(r for r in await store.list_runs("acme", 10) if r.id == rid)
+    assert run.state is RunState.DONE  # entregue → DONE (fluxo de PR assume)
+    assert any("entregue" in e.text.lower() for e in await store.session_events(rid, 0, 50))
+
+
+async def test_watchdog_nao_entregue_ainda_retenta() -> None:
+    # controle: mesmo cenário mas SEM entrega → mantém o self-heal (re-enfileira).
+    store = InMemoryStore()
+    rid = await _running_run(store, _T0)
+    agora = _T0 + timedelta(seconds=1200)
+
+    async def _delivered(r: object) -> bool:
+        return False
+
+    mortos = await process_stall_watchdog(
+        store, tenant="acme", now=agora, zombie_timeout_s=900.0,
+        is_live=lambda _rid: False, delivered=_delivered,
+    )
+    assert mortos == [rid]
+    run = next(r for r in await store.list_runs("acme", 10) if r.id == rid)
+    assert run.state is RunState.QUEUED and run.attempt == 1  # self-heal preservado
+
+
 async def test_watchdog_poupa_run_vivo_e_sessao_viva() -> None:
     store = InMemoryStore()
     recente = await _running_run(store, _T0, issue="7")  # pouca atividade atrás → não é zumbi

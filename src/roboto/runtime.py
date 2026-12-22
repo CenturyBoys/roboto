@@ -860,9 +860,17 @@ async def _run_daemon(config: Config, store: Store) -> None:
             # lado do daemon: run RUNNING mudo há > zombie_timeout → FAILED + GRAVA o motivo.
             idle = int(os.environ.get("ROBOTO_ENGINE_IDLE_TIMEOUT", "300") or "300")
             zt = int(os.environ.get("ROBOTO_ZOMBIE_TIMEOUT", "0") or "0") or max(900, idle * 3)
+
+            async def _delivered(r: Run) -> bool:
+                # ENTREGUE (#485): o run mudo já abriu o PR da sua branch? Se sim, NÃO é zumbi — o
+                # watchdog marca DONE em vez de re-tentar e falhar (apesar do PR existir).
+                got = await _pr_provider.find_open_pr(r.repo, f"roboto/run-{r.id}")
+                return isinstance(got, Ok) and got.value is not None
+
             await process_stall_watchdog(
                 store, tenant=config.tenant, now=_now(), zombie_timeout_s=float(zt),
                 is_live=lambda rid: hub.get(rid) is not None, verbose=config.verbose,
+                delivered=_delivered,
             )
 
         async def _run_worktree_reaper() -> None:
