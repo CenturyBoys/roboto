@@ -13,6 +13,7 @@ root); aqui só criamos os subdiretórios ``<owner>/`` dentro dele.
 from __future__ import annotations
 
 import asyncio
+import logging
 import os
 import re
 import shutil
@@ -231,21 +232,23 @@ async def reconcile_worktrees(
 # sempre — ocupa disco e nenhum reaper o tocava. As funções abaixo cobrem esta lacuna.
 
 
-async def listar_clones_orfaos(
-    repos_ativos: set[str],
+async def list_orphan_clones(
+    active_repos: set[str],
     *,
     workdir_root: str = "/work",
 ) -> list[str]:
     """Clones em /work que NÃO correspondem a nenhum repo ativo (candidatos a remoção).
 
     Varre dois níveis (``owner/`` → ``owner/repo/``) e devolve apenas os paths onde ``.git``
-    existe mas o repo não está em ``repos_ativos``. Best-effort: disco ilegível retorna lista
-    parcial sem lançar exceção."""
+    existe mas o repo não está em ``active_repos``. Best-effort: disco ilegível retorna lista
+    parcial sem lançar exceção — os erros são logados em WARNING."""
+    log = logging.getLogger(__name__)
     root = workdir_root.rstrip("/")
-    orfaos: list[str] = []
+    orphans: list[str] = []
     try:
         owners = await asyncio.to_thread(os.listdir, root)
-    except OSError:
+    except OSError as exc:
+        log.warning("clone-reaper: não conseguiu listar %s — %s", root, exc)
         return []
     for owner in owners:
         # ignora o diretório especial .worktrees (worktrees por-run, não clones principais)
@@ -253,26 +256,30 @@ async def listar_clones_orfaos(
             continue
         owner_dir = os.path.join(root, owner)
         try:
-            nomes = await asyncio.to_thread(os.listdir, owner_dir)
-        except OSError:
+            names = await asyncio.to_thread(os.listdir, owner_dir)
+        except OSError as exc:
+            log.warning("clone-reaper: não conseguiu listar %s — %s", owner_dir, exc)
             continue
-        for nome in nomes:
-            repo = f"{owner}/{nome}"
-            if repo in repos_ativos:
+        for name in names:
+            repo = f"{owner}/{name}"
+            if repo in active_repos:
                 continue
-            clone_dir = os.path.join(owner_dir, nome)
+            clone_dir = os.path.join(owner_dir, name)
             if await asyncio.to_thread(_is_cloned, clone_dir):
-                orfaos.append(repo)
-    return sorted(orfaos)
+                orphans.append(repo)
+    return sorted(orphans)
 
 
-def clones_a_remover(orfaos: list[str], repos_com_run_ativo: set[str]) -> list[str]:
-    """DECISÃO pura: remover apenas os clones órfãos que NÃO têm run ativo. ``repos_com_run_ativo``
-    contém ``"owner/repo"`` de qualquer run não-terminal; guard determinístico obrigatório."""
-    return sorted(r for r in orfaos if r not in repos_com_run_ativo)
+def orphan_clones_to_remove(
+    orphans: list[str], repos_with_active_run: set[str]
+) -> list[str]:
+    """DECISÃO pura: remover apenas os clones órfãos que NÃO têm run ativo.
+    ``repos_with_active_run`` contém ``"owner/repo"`` de qualquer run não-terminal;
+    guard determinístico obrigatório."""
+    return sorted(r for r in orphans if r not in repos_with_active_run)
 
 
-async def remover_clone_orfao(
+async def remove_orphan_clone(
     repo: str,
     *,
     workdir_root: str = "/work",
@@ -281,7 +288,9 @@ async def remover_clone_orfao(
 
     Executa ``git worktree prune`` + remoção dos worktrees em ``.worktrees/{repo}/`` ANTES de
     apagar o clone principal — garante que o git não deixe metadados soltos. Chamada em
-    diretório já removido é no-op (sem erro)."""
+    diretório já removido é no-op (sem erro). Erros de remoção são logados em WARNING e não
+    interrompem a remoção do clone principal (best-effort em cada passo)."""
+    log = logging.getLogger(__name__)
     root = workdir_root.rstrip("/")
     main = f"{root}/{repo}"
     # remove os worktrees registrados no git antes de apagar o clone (evita metadados soltos)
@@ -290,27 +299,34 @@ async def remover_clone_orfao(
     # apaga o diretório .worktrees/{repo}/ (worktrees físicos, registrados ou não)
     wt_base = f"{root}/.worktrees/{repo}"
     if await asyncio.to_thread(os.path.isdir, wt_base):
-        await asyncio.to_thread(shutil.rmtree, wt_base, True)  # ignore_errors=True
+        try:
+            await asyncio.to_thread(shutil.rmtree, wt_base)
+        except OSError as exc:
+            # best-effort: loga e segue para remover o clone (não abandona por worktrees)
+            log.warning("clone-reaper: falha ao remover worktrees de %s — %s", repo, exc)
     # apaga o clone principal — idempotente se já ausente
     if await asyncio.to_thread(os.path.isdir, main):
-        await asyncio.to_thread(shutil.rmtree, main, True)  # ignore_errors=True
+        try:
+            await asyncio.to_thread(shutil.rmtree, main)
+        except OSError as exc:
+            log.warning("clone-reaper: falha ao remover clone de %s — %s", repo, exc)
 
 
-async def reconciliar_clones(
-    repos_ativos: set[str],
-    runs_ativos: set[str],
+async def reconcile_clones(
+    active_repos: set[str],
+    active_run_repos: set[str],
     *,
     workdir_root: str = "/work",
 ) -> list[str]:
     """Decisão + execução do reaper de clones principais. Devolve a lista de repos removidos.
 
     Nunca remove um clone com run ativo, mesmo que o repo não esteja mais em ``config.repos``
-    (guard determinístico). ``runs_ativos`` = ``"owner/repo"`` dos runs não-terminais."""
-    orfaos = await listar_clones_orfaos(repos_ativos, workdir_root=workdir_root)
-    para_remover = clones_a_remover(orfaos, runs_ativos)
-    for repo in para_remover:
-        await remover_clone_orfao(repo, workdir_root=workdir_root)
-    return para_remover
+    (guard determinístico). ``active_run_repos`` = ``"owner/repo"`` dos runs não-terminais."""
+    orphans = await list_orphan_clones(active_repos, workdir_root=workdir_root)
+    to_remove = orphan_clones_to_remove(orphans, active_run_repos)
+    for repo in to_remove:
+        await remove_orphan_clone(repo, workdir_root=workdir_root)
+    return to_remove
 
 
 async def ensure_run_worktree(
