@@ -137,7 +137,29 @@ deletada no merge), ele fica invisível ao `worktree list` e ainda prende o chec
 **apaga o diretório na marra** (`rmtree`) quando o `git worktree remove` não dá conta. Follow-up:
 dar worktree isolado ao `correct` (hoje usa o clone compartilhado).
 
-## 4e. Auto-merge resiliente — fecha o laço, nunca encalha mudo (#370)
+## 4e. Reaper de clone principal órfão (#471)
+
+Além dos worktrees por-run, o fleet mantém em `/work/{owner}/{repo}` um **clone principal** por repo
+em `config.repos`. Quando um repo é **removido de `config.repos`** (tenant descomissionado, repo
+aposentado), o clone não era limpo — acumulava disco para sempre.
+
+O **reaper de clone** (`app/workspace.reconciliar_clones`) remove esses clones com um guard
+determinístico: **nunca remove enquanto houver run não-terminal no repo**.
+
+| Peça | O que faz | Onde |
+|---|---|---|
+| `listar_clones_orfaos` | varre `{root}/owner/repo/` em dois níveis; retorna paths com `.git` fora de `repos_ativos`; best-effort (disco ilegível → parcial) | `app/workspace` |
+| `clones_a_remover` | DECISÃO pura: órfão sem run ativo → remover; com run ativo → preservar | `app/workspace` |
+| `remover_clone_orfao` | `git worktree prune` → remove `.worktrees/{repo}/` → remove clone; idempotente | `app/workspace` |
+| `reconciliar_clones` | orquestra lista → guard → remoção; retorna repos removidos | `app/workspace` |
+| `process_clone_reaper` | consulta o Store (`runs não-terminal`), chama `reconciliar_clones`, loga `INFO` por repo removido | `app/loops` |
+| gancho | roda no **boot** (logo após `process_worktree_reaper`) + **laço periódico** (300s) | `runtime` |
+
+**Guard obrigatório:** `clones_a_remover` é função pura — `active` = runs em
+`{queued, running, verifying, waiting}` bloqueiam a remoção mesmo que o repo não esteja mais em
+`config.repos`. Nenhum token/credencial é logado (padrão `_redact` já estabelecido em `workspace`).
+
+## 4f. Auto-merge resiliente — fecha o laço, nunca encalha mudo (#370)
 
 Com `ROBOTO_AUTO_MERGE=1` (inverte o D7 "merge humano" só quando ligado), o fleet mergeia o PR que
 aprovou. O jeito antigo era **one-shot inline no review** e **corria com a CI**: disparava o merge

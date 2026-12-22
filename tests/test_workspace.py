@@ -12,11 +12,15 @@ from roboto.app.workspace import (
     _node_install_cmd,
     _redact,
     clone_url,
+    clones_a_remover,
     ensure_repo_cloned,
     ensure_run_worktree,
     list_run_worktrees,
+    listar_clones_orfaos,
     reconcile_worktrees,
+    reconciliar_clones,
     remove_run_worktree,
+    remover_clone_orfao,
     run_worktree_path,
     worktrees_to_reap,
 )
@@ -254,3 +258,136 @@ async def test_watchdog_reapa_worktree_do_zumbi(tmp_path: object) -> None:
     )
     assert mortos == [run.id]
     assert not _isdir(wt.value)  # worktree removido NA HORA (branch liberada p/ o correct)
+
+
+# --- reaper de clone principal órfão (#471) -------------------------------------------------------
+
+
+def _cria_clone_falso(root: str, repo: str) -> str:
+    """Cria um clone simulado em ``{root}/{repo}`` (cria o ``.git`` sem git real) — suficiente
+    para ``_is_cloned`` retornar True sem executar git de verdade."""
+    dest = os.path.join(root, repo)
+    os.makedirs(os.path.join(dest, ".git"), exist_ok=True)
+    return dest
+
+
+def test_clones_a_remover_so_orfaos_sem_run_ativo() -> None:
+    # (a) clone sem run ativo é candidato à remoção
+    assert clones_a_remover(["org/antigo", "org/removido"], {"org/ativo"}) == [
+        "org/antigo",
+        "org/removido",
+    ]
+    # (b) clone COM run ativo nunca deve ser removido (guard determinístico)
+    assert clones_a_remover(["org/antigo"], {"org/antigo"}) == []
+    # (c) repo ainda em config.repos não chega aqui como órfão, mas se chegar o guard bloqueia
+    assert clones_a_remover([], {"org/qualquer"}) == []
+
+
+async def test_listar_clones_orfaos_ignora_repos_ativos(tmp_path: object) -> None:
+    root = str(tmp_path)
+    _cria_clone_falso(root, "org/ativo")
+    _cria_clone_falso(root, "org/orfao")
+    # apenas org/orfao deve aparecer; org/ativo está em repos_ativos
+    orfaos = await listar_clones_orfaos({"org/ativo"}, workdir_root=root)
+    assert orfaos == ["org/orfao"]
+
+
+async def test_listar_clones_orfaos_ignora_worktrees_dir(tmp_path: object) -> None:
+    root = str(tmp_path)
+    # o diretório .worktrees NÃO deve ser varredado (começa com ".")
+    wt = os.path.join(root, ".worktrees", "org", "repo")
+    os.makedirs(os.path.join(wt, ".git"), exist_ok=True)
+    orfaos = await listar_clones_orfaos(set(), workdir_root=root)
+    assert orfaos == []
+
+
+async def test_listar_clones_orfaos_sem_git_nao_retorna(tmp_path: object) -> None:
+    root = str(tmp_path)
+    # diretório sem .git (ex.: artefato solto) não é clone → não retorna
+    os.makedirs(os.path.join(root, "org", "nao-clone"), exist_ok=True)
+    orfaos = await listar_clones_orfaos(set(), workdir_root=root)
+    assert orfaos == []
+
+
+async def test_listar_clones_orfaos_disco_ilegivel_retorna_parcial(tmp_path: object) -> None:
+    # best-effort: disco com erro → retorna lista parcial sem explodir
+    orfaos = await listar_clones_orfaos(set(), workdir_root="/caminho/inexistente/xyz")
+    assert orfaos == []
+
+
+async def test_remover_clone_orfao_idempotente(tmp_path: object) -> None:
+    # (d) chamada em diretório já removido é no-op (sem erro)
+    await remover_clone_orfao("org/inexistente", workdir_root=str(tmp_path))
+
+
+async def test_remover_clone_orfao_apaga_clone_e_worktrees(tmp_path: object) -> None:
+    # (e) worktrees do repo removido são limpos antes do clone
+    root = str(tmp_path)
+    clone_dir = _cria_clone_falso(root, "org/repo")
+    # simula worktrees físicos (sem git real — suficiente para verificar a remoção do dir)
+    wt_dir = os.path.join(root, ".worktrees", "org", "repo", "run-1")
+    os.makedirs(wt_dir, exist_ok=True)
+
+    await remover_clone_orfao("org/repo", workdir_root=root)
+
+    assert not _isdir(clone_dir)
+    assert not _isdir(wt_dir)
+    assert not _isdir(os.path.join(root, ".worktrees", "org", "repo"))
+
+
+async def test_reconciliar_clones_remove_orfao_sem_run_ativo(tmp_path: object) -> None:
+    # (a) clone sem run ativo é removido
+    root = str(tmp_path)
+    _cria_clone_falso(root, "org/antigo")
+    removidos = await reconciliar_clones(set(), set(), workdir_root=root)
+    assert removidos == ["org/antigo"]
+    assert not _isdir(os.path.join(root, "org", "antigo"))
+
+
+async def test_reconciliar_clones_preserva_clone_com_run_ativo(tmp_path: object) -> None:
+    # (b) clone COM run ativo nunca é removido, mesmo fora de config.repos
+    root = str(tmp_path)
+    _cria_clone_falso(root, "org/em-voo")
+    removidos = await reconciliar_clones(set(), {"org/em-voo"}, workdir_root=root)
+    assert removidos == []
+    assert _isdir(os.path.join(root, "org", "em-voo"))
+
+
+async def test_reconciliar_clones_preserva_repo_ativo_em_config(tmp_path: object) -> None:
+    # (c) repo ainda em config.repos não é removido
+    root = str(tmp_path)
+    _cria_clone_falso(root, "org/ativo")
+    removidos = await reconciliar_clones({"org/ativo"}, set(), workdir_root=root)
+    assert removidos == []
+    assert _isdir(os.path.join(root, "org", "ativo"))
+
+
+async def test_process_clone_reaper_integrado(tmp_path: object) -> None:
+    """process_clone_reaper remove clone órfão e preserva o que tem run ativo."""
+    from roboto.app.loops import process_clone_reaper
+    from roboto.orchestrator.model import GithubEvent, RunState
+    from roboto.orchestrator.store import InMemoryStore
+
+    root = str(tmp_path)
+    _cria_clone_falso(root, "org/orfao")
+    _cria_clone_falso(root, "org/em-voo")
+
+    store = InMemoryStore()
+    from datetime import UTC, datetime
+
+    t0 = datetime(2026, 1, 1, tzinfo=UTC)
+    ev = GithubEvent(
+        tenant="acme", repo="org/em-voo", issue_id="1", agent="impl", idempotency_key="k"
+    )
+    run, _ = await store.insert_run_if_absent(ev, t0)
+    # run entra como RUNNING (não-terminal) → bloqueia remoção de org/em-voo
+    await store.set_state(run.id, RunState.RUNNING, t0)
+
+    removidos = await process_clone_reaper(
+        store, tenant="acme", repos=[], workdir_root=root
+    )
+
+    # org/orfao foi removido; org/em-voo preservado (run ativo)
+    assert removidos == ["org/orfao"]
+    assert not _isdir(os.path.join(root, "org", "orfao"))
+    assert _isdir(os.path.join(root, "org", "em-voo"))
