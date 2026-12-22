@@ -124,7 +124,27 @@ um só lugar, em vez de abas separadas.
 - **Orientar (steer):** a caixa embaixo manda uma mensagem pro agente no meio do trabalho.
 - **Interromper:** o botão **⛔ interromper** corta o run quando a sessão está viva.
 
-## 10. Login de assinatura Claude (motor)
+## 10. Ajustar a higiene de ambiente (aba Comportamento)
+
+A aba **Comportamento** do cockpit reúne os knobs de configuração do fleet. O card **Agente de
+higiene** exibe e permite editar os quatro limiares do agente periódico que limpa o disco — sem
+reiniciar o daemon:
+
+| Campo | O que controla | Default |
+|---|---|---|
+| Limiar de disco para GC (%) | Uso de disco ≥ este % → roda GC do docker + reaper de worktrees | 85 % |
+| Teto do build cache do Docker (GB) | Prune do build cache até ficar abaixo deste teto | 20 GB |
+| Idade máxima de worktree/clone (dias) | Worktree sem uso há mais de N dias → recolhido | 7 dias |
+| Intervalo do tick de higiene (s) | Com que frequência o agente verifica o disco | 1800 s |
+
+Ao clicar **Salvar**, o valor persiste no `app_config` (sobrevive restart) e é aplicado ao
+`os.environ` do daemon — os três primeiros campos valem no **próximo tick** (sem restart); o
+intervalo vale no **próximo boot**.
+
+O resultado da última limpeza aparece no painel **Monitor** como "🧹 Última limpeza: há X min ·
+liberou Y GB" — confirmando que o agente atuou.
+
+## 11. Login de assinatura Claude (motor)
 
 Quando o motor usa a **assinatura** (não a API key), o cockpit sobe o `claude setup-token`, mostra um
 **link de autorização** → você abre, autoriza e **cola o código** de volta. O link é extraído da saída
