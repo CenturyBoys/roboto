@@ -12,8 +12,8 @@ import json
 import logging
 import os
 from collections.abc import Awaitable, Callable, Mapping
-from datetime import datetime
-from typing import Any, Protocol
+from datetime import datetime, timedelta
+from typing import TYPE_CHECKING, Any, Protocol
 
 from roboto.agents.breakdown import is_epic
 from roboto.agents.refiner import IssueDraft
@@ -40,6 +40,9 @@ from roboto.orchestrator.model import Error, GithubEvent, Run, RunState
 from roboto.orchestrator.store import Store
 from roboto.persona import anchor_line
 from roboto.result import Err, Ok, Result
+
+if TYPE_CHECKING:
+    from roboto.app.postmortem import FalhaPorAssinatura
 
 # Marcadores que delimitam o CORPO LIMPO da issue na saída do refino: o motor pode narrar/pensar
 # fora deles, mas o "📝 Aplicar na issue" extrai só o que está ENTRE eles (sem preâmbulo).
@@ -773,3 +776,41 @@ async def process_epic_review_tick(
         f"(veredito: {'completo' if conc.completo else 'incompleto'}, lido do código).",
     )
     await store.set_state(run.id, RunState.DONE, now())
+
+
+async def process_postmortem_tick(
+    store: Store,
+    github: IssueProvider,
+    *,
+    tenant: str,
+    repo: str,
+    now: datetime,
+    janela_dias: int = 7,
+    limiar_minimo: int = 3,
+    gerente_callback: Callable[[FalhaPorAssinatura], Awaitable[None]] | None = None,
+) -> list[int]:
+    """Tick do laço de POST-MORTEM (#477): agrega as dead-letters por ASSINATURA e, p/ cada
+    assinatura RECORRENTE (>= ``limiar_minimo``) na janela de ``janela_dias``, abre UMA issue de
+    harness (idempotente) no ``repo`` do fleet + grava um ``MemoryFact``. Determinístico (sem LLM) —
+    fecha o laço falha→análise→tarefa. Devolve os nºs de issue criados."""
+    from roboto.app.postmortem import (
+        agregar_falhas,
+        candidatos_acima,
+        emitir_tarefas_postmortem,
+    )
+
+    janela = timedelta(days=janela_dias)
+    grupos = await agregar_falhas(store, tenant, janela, agora=now, limiar_minimo=limiar_minimo)
+    candidatos = candidatos_acima(grupos, limiar_minimo)
+    if not candidatos:
+        return []
+    criadas = await emitir_tarefas_postmortem(
+        candidatos, github, store, tenant=tenant, repo=repo, janela=janela, now=now,
+        gerente_callback=gerente_callback,
+    )
+    if criadas:
+        logging.getLogger(__name__).info(
+            "post-mortem: abri %d issue(s) de harness p/ assinaturas recorrentes: %s",
+            len(criadas), criadas,
+        )
+    return criadas

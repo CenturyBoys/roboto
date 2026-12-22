@@ -235,6 +235,20 @@ que porventura surja do polimento cai na correção normal.
 - **Comportamento** por run: eficiência semântica (code-intel vs ler arquivo inteiro) — trilha F,
   `app/tool_usage`. *Não dá pra otimizar nem orçar token sem medir token.*
 
+### Post-mortem — a frota aprende das próprias falhas (#477)
+
+Fecha o laço **falha → análise → tarefa** SEM LLM. Um tick determinístico
+(`app/loops.process_postmortem_tick`, intervalo folgado) agrega as **dead-letters** do tenant numa
+janela (padrão 7 dias): classifica cada uma por **assinatura** (`app/failure_signature.FailureKind`
+— `diff_vazio`, `cap_de_tokens`, `worktree_colisao`, `oauth`, `gate_repo`, `lease_expirado`,
+`desconhecido`, via regex) e agrupa por frequência (`app/postmortem.agregar_falhas`). Para cada
+assinatura **recorrente** (contagem ≥ limiar, padrão 3; `desconhecido` nunca vira tarefa), abre **uma**
+issue de harness com a evidência (**idempotente** pelo título — não reabre) e grava um `MemoryFact`
+(ref = nº da issue) no second brain; nas assinaturas que o gerente já resolve (`cap_de_tokens`,
+`worktree_colisao`) chama o `gerente_callback`. Determinístico-primeiro: o harness **detecta e cria o
+artefato**; a correção da causa segue o gate humano. `ROBOTO_POSTMORTEM_WINDOW_DAYS`/`_MIN`/
+`_INTERVAL` configuram; o repo-alvo da issue é o `default_repo` (o repo do fleet).
+
 ## 7. Risk-tiering (jev-guard, novo)
 
 Antes do gate humano (merge), o fleet **classifica o risco** da mudança pelos **arquivos tocados** —

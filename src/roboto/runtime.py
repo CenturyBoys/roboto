@@ -25,6 +25,7 @@ from roboto.app.loops import (
     poll_tick,
     process_driver_tick,
     process_hygiene_tick,
+    process_postmortem_tick,
     process_refine_tick,
     process_run_tick,
     process_stall_watchdog,
@@ -915,6 +916,23 @@ async def _run_daemon(config: Config, store: Store) -> None:
             if not report.saudavel or report.falhas_por_categoria:
                 logger.info("%s", format_health_summary(report))
 
+        # LAÇO DE POST-MORTEM (#477): fecha o laço falha→análise→tarefa. Agrega as dead-letters por
+        # assinatura (regex determinística, sem LLM) e abre UMA issue de harness (idempotente) +
+        # grava MemoryFact p/ cada assinatura recorrente (>= limiar) na janela. A issue nasce no
+        # repo do fleet (default_repo). Intervalo folgado (janela de dias; idempotente por título).
+        _pm_janela = int(os.environ.get("ROBOTO_POSTMORTEM_WINDOW_DAYS", "7") or "7")
+        _pm_limiar = int(os.environ.get("ROBOTO_POSTMORTEM_MIN", "3") or "3")
+        _pm_interval = float(os.environ.get("ROBOTO_POSTMORTEM_INTERVAL", "3600") or "3600")
+        _pm_repo = config.default_repo or (sorted(config.repos)[0] if config.repos else "")
+
+        async def _run_postmortem() -> None:
+            if not _pm_repo:
+                return  # sem repo-alvo p/ abrir a issue de harness → no-op
+            await process_postmortem_tick(
+                store, _issue_provider, tenant=config.tenant, repo=_pm_repo, now=_now(),
+                janela_dias=_pm_janela, limiar_minimo=_pm_limiar,
+            )
+
         # autoclose: completo+0 lacunas → fecha o épico; lacuna → abre follow-up. DEFAULT OFF
         # (opt-in): criar issue nova = ação de escopo. Mesmo ligado, o circuit-breaker (max_fu)
         # para após N e escala pro humano. O veredito agora vem do MOTOR LENDO O CÓDIGO (não do
@@ -998,6 +1016,7 @@ async def _run_daemon(config: Config, store: Store) -> None:
         tasks.append(run_periodic(_close_merged, 15.0, stop))
         tasks.append(run_periodic(_run_graph_doctor, 90.0, stop))  # cura stale blocks (grafo)
         tasks.append(run_periodic(_run_fleet_health, 120.0, stop))  # saúde da frota #476 (lê+loga)
+        tasks.append(run_periodic(_run_postmortem, _pm_interval, stop))  # post-mortem #477
         tasks.append(run_periodic(_run_epic_closing, 300.0, stop))  # parecer de fechamento de épico
         tasks.append(run_periodic(_run_budget_guard, 120.0, stop))  # kill-switch budget (anti-burn)
         tasks.append(run_periodic(_run_token_sync, 90.0, stop))  # auto-refresh token assinatura (O)
