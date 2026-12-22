@@ -240,8 +240,10 @@ async def list_orphan_clones(
     """Clones em /work que NÃO correspondem a nenhum repo ativo (candidatos a remoção).
 
     Varre dois níveis (``owner/`` → ``owner/repo/``) e devolve apenas os paths onde ``.git``
-    existe mas o repo não está em ``active_repos``. Best-effort: disco ilegível retorna lista
-    parcial sem lançar exceção — os erros são logados em WARNING."""
+    existe mas o repo não está em ``active_repos``. Devolve ``"owner/name"`` — sempre dois
+    segmentos, sem barra inicial. Best-effort: ``workdir_root`` ausente ou ilegível retorna
+    ``[]`` sem lançar exceção; erros de leitura por-owner são logados em WARNING e pulados
+    (lista parcial). Não produz paths com ``..`` — só lê o que o OS lista diretamente."""
     log = logging.getLogger(__name__)
     root = workdir_root.rstrip("/")
     orphans: list[str] = []
@@ -291,6 +293,12 @@ async def remove_orphan_clone(
     diretório já removido é no-op (sem erro). Erros de remoção são logados em WARNING e não
     interrompem a remoção do clone principal (best-effort em cada passo)."""
     log = logging.getLogger(__name__)
+    # guard: repo deve ser exatamente "owner/name" — rejeita paths malformados (ex.: "../x")
+    # antes de qualquer operação de disco para evitar path traversal acidental.
+    parts = repo.split("/")
+    if len(parts) != 2 or not all(p and p != ".." for p in parts):
+        log.warning("clone-reaper: repo com formato inválido ignorado: %r", repo)
+        return
     root = workdir_root.rstrip("/")
     main = f"{root}/{repo}"
     # remove os worktrees registrados no git antes de apagar o clone (evita metadados soltos)
