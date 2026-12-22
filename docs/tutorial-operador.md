@@ -44,7 +44,7 @@ As **views** (abaixo) são sempre as do agente ativo:
 | View | O que faz |
 |---|---|
 | **Monitor** | saúde da frota num golpe: ativos / fila / falhas / dead-letters, orçamento do mês e runs por estado (auto-refresh). |
-| **Execuções** | torre de controle: estado de cada run (cards-resumo + filtros). Clique p/ o detalhe (feed ao vivo, diff do PR, custos, risco, chat). |
+| **Execuções** | torre de controle: estado de cada run (cards-resumo + filtros). Clique p/ o detalhe (feed ao vivo, diff do PR, custos, risco, chat). No feed, cada **fase** (refine/impl/correct) mostra **rótulo, estado e custo por fase**; a fase em voo que ainda não emitiu evento aparece como **card-placeholder** (não "some"). |
 | **Issues** | lista as issues do repo-alvo; abre o detalhe pra refinar/implementar. |
 | **Interações** | perguntas do motor que precisam de você (HITL). |
 | **Custos** | tokens e $ por execução/modelo. |
