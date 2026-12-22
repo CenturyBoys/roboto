@@ -41,7 +41,7 @@ stateDiagram-v2
 
 | Peça | O que faz | Onde |
 |---|---|---|
-| **Retry + backoff + dead-letter** (#163) | run/efeito que falha re-tenta com backoff exponencial (`next_attempt_at`); esgotou → vai pra `dead_letter` com contexto; **replay** manual pelo cockpit | `orchestrator/core.py`, `pg_store.py`, mig. `0009` |
+| **Retry + backoff + dead-letter** (#163) | run/efeito que falha re-tenta com backoff exponencial (`next_attempt_at`); esgotou → vai pra `dead_letter` com contexto; **replay** manual pelo cockpit; **post-mortem** agrega e cria tarefa automaticamente (ver [Trilha M §5](trilha-m-observabilidade.md#5-post-mortem-determinístico--laço-falha--análise--tarefa-477)) | `orchestrator/core.py`, `pg_store.py`, mig. `0009` |
 | **Concurrency-lock por (tenant, issue)** (#165) | advisory xact lock + `NOT EXISTS (running/waiting/verifying na mesma issue)` → serializa runs da MESMA entidade | `pg_store.claim_next_queued` |
 | **Outbox resiliente** (#162) | um efeito "venenoso" não trava o lote inteiro — os demais publicam | `orchestrator/core.publish_outbox` |
 | **Anti-loop** (#164) | ação do bot não re-dispara o bot (distinguido por `(event_type, action)`, não filtro cego) | `github/webhook.py` |

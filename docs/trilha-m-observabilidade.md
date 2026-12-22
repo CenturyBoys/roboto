@@ -48,7 +48,24 @@ Observabilidade = a medição das trilhas F/H/L **virada tela**. O cockpit ganho
   nem o estado/lease corrompido.
 - **Rollback = `git revert` + reabrir issue** (trilha H) — **resume ≠ rollback**.
 
-## 5. Follow-ups (backlog)
+## 5. Post-mortem determinístico — laço falha → análise → tarefa (#477)
+
+O fleet acumula falhas em `dead_letter` mas, antes desta trilha, não as analisava nem agia sobre
+elas. O laço de post-mortem fecha o ciclo sem LLM:
+
+| Peça | Arquivo | O que faz |
+|---|---|---|
+| **Classificador** | `app/failure_signature.py` | `classifica_falha(error) -> FailureKind` — 7 assinaturas via regex determinísticas: `diff_vazio`, `cap_de_tokens`, `worktree_colisao`, `oauth`, `gate_repo`, `lease_expirado`, `desconhecido` |
+| **Agregador** | `app/postmortem.py` | `agregar_falhas(store, tenant, janela)` — agrupa dead-letters por `FailureKind`, ordena por frequência, separa candidatos acima do limiar configurável (padrão: 3) |
+| **Emissor** | `app/postmortem.py` | `emitir_tarefas_postmortem(candidatos, github, repo, …)` — abre issue de harness `[post-mortem] N ocorrências de <kind> em <janela>`, grava `MemoryFact` (kind=`"fato"`, ref=número da issue), chama gerente apenas para `cap_de_tokens` e `worktree_colisao` |
+| **Tick periódico** | `app/loops.py` | `process_postmortem_tick` — janela padrão 7 dias, limiar padrão 3; integrado ao loop existente |
+
+**Garantias:**
+- **Sem LLM** — determinístico ponta a ponta.
+- **Idempotente** — não reabre issue de mesmo título já aberta.
+- **Sem migration** — usa os campos existentes de `dead_letter` (`kind`, `error`, `attempts`, `created_at`).
+
+## 6. Follow-ups (backlog)
 
 - **Durable execution engine** (Temporal/Restate/LangGraph) só **se** precisar de replay de
   control-flow / wait-states longos em escala (hoje: persistência leve basta).

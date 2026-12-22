@@ -637,3 +637,42 @@ async def process_epic_review_tick(
         f"(veredito: {'completo' if conc.completo else 'incompleto'}, lido do código).",
     )
     await store.set_state(run.id, RunState.DONE, now())
+
+
+async def process_postmortem_tick(
+    store: Store,
+    *,
+    tenant: str,
+    repo: str,
+    github: Any,
+    now: Callable[[], datetime],
+    janela_dias: int = 7,
+    limiar_minimo: int = 3,
+) -> list[int]:
+    """Laço de post-mortem determinístico (issue #477): agrega dead-letters da janela de
+    ``janela_dias`` dias, classifica as falhas por assinatura via regex e emite uma issue de harness
+    para cada padrão recorrente (>= ``limiar_minimo`` ocorrências). Idempotente: não reabre issue
+    de mesmo título já aberta. Grava um ``MemoryFact`` por issue aberta. Sem LLM.
+
+    Integrado no loop periódico com janela padrão de 7 dias e limiar padrão de 3 (issue #477).
+    """
+    from datetime import timedelta
+
+    from roboto.app.postmortem import agregar_falhas, emitir_tarefas_postmortem
+
+    janela = timedelta(days=janela_dias)
+    momento = now()
+    agregado = await agregar_falhas(
+        store, tenant, janela, agora=momento, limiar_minimo=limiar_minimo
+    )
+    if isinstance(agregado, Err):
+        return []
+    _todos, candidatos = agregado.value
+    if not candidatos:
+        return []
+    emitido = await emitir_tarefas_postmortem(
+        candidatos, github, repo, store, tenant, janela, momento
+    )
+    if isinstance(emitido, Err):
+        return []
+    return emitido.value
