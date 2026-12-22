@@ -42,7 +42,7 @@ RUN if [ "$WITH_ENGINE" = "1" ]; then \
          | tar -xz -C /usr/local/bin --strip-components=1 docker/docker \
       && curl -fsSL https://github.com/cli/cli/releases/download/v2.63.2/gh_2.63.2_linux_amd64.tar.gz \
          | tar -xz -C /usr/local/bin --strip-components=2 gh_2.63.2_linux_amd64/bin/gh \
-      && npm install -g @anthropic-ai/claude-code @musistudio/claude-code-router \
+      && npm install -g @anthropic-ai/claude-code @musistudio/claude-code-router@1.0.73 \
          @playwright/mcp playwright \
       && npx playwright install --with-deps chromium \
       && chmod -R a+rX /opt/ms-playwright \
