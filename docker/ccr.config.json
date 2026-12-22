@@ -21,10 +21,10 @@
     }
   ],
   "Router": {
-    "default": "openrouter,anthropic/claude-sonnet-4.6",
-    "background": "openrouter,qwen/qwen3-coder-30b-a3b-instruct",
-    "think": "openrouter,anthropic/claude-sonnet-4.6",
-    "longContext": "openrouter,anthropic/claude-sonnet-4.6",
+    "default": "openrouter,deepseek/deepseek-chat",
+    "background": "openrouter,deepseek/deepseek-chat",
+    "think": "openrouter,deepseek/deepseek-chat",
+    "longContext": "openrouter,deepseek/deepseek-chat",
     "longContextThreshold": 60000
   }
 }
