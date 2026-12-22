@@ -706,7 +706,7 @@ async def run_pr_cycle(
         # bloqueia (o gate segue sendo o merge humano).
         from roboto.app.jev_guard import assess_diff
         try:
-            diff_txt = await git.diff(base)  # type: ignore[attr-defined]
+            diff_txt = await git.diff(base)
             risk = assess_diff(diff_txt)
         except Exception:  # noqa: BLE001 — best-effort (fallback p/ arquivos se o diff falhar)
             try:

@@ -13,6 +13,7 @@ import asyncio
 import json
 import os
 from pathlib import Path
+from typing import Any
 
 # extensões que o prettier formata (p/ não chamar o prettier em binário/imagem/etc.)
 _PRETTIER_EXT = {
@@ -29,9 +30,10 @@ _PRETTIER_CFG = (
 _BIOME_CFG = ("biome.json", "biome.jsonc")
 
 
-def _pkg_data(root: Path) -> dict:
+def _pkg_data(root: Path) -> dict[str, Any]:
     try:
-        return json.loads((root / "package.json").read_text(encoding="utf-8"))
+        data = json.loads((root / "package.json").read_text(encoding="utf-8"))
+        return data if isinstance(data, dict) else {}
     except (ValueError, OSError):
         return {}
 
