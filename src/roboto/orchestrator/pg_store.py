@@ -8,6 +8,8 @@ dentro do lock, sem corrida entre workers). Schema = ``migrations/0001_init.sql`
 from __future__ import annotations
 
 import json
+import logging
+from collections.abc import Sequence
 from datetime import datetime, timedelta
 from typing import Any
 
@@ -233,16 +235,21 @@ class PostgresStore:
             # WIP limit / backpressure (J): cap global de runs ATIVOS por tenant. Atingiu → não pega
             # novo (fica QUEUED até abrir vaga). 0 = sem limite. Evita pilha de review a jusante.
             if wip_limit > 0:
+                # WIP = runs RODANDO (compute do motor), = UI "quantos em paralelo". Só RUNNING
+                # conta: WAITING é estacionado e VERIFYING é PR aguardando CI/merge — nenhum usa
+                # motor. Contá-los travava a frota com PRs presos: zumbis verifying entopiam o WIP e
+                # o épico parava (#455).
                 active = await conn.fetchval(
                     "SELECT COUNT(*) FROM run WHERE tenant = $1 "
-                    "AND state IN ('running', 'waiting', 'verifying')",
+                    "AND state = 'running'",
                     tenant,
                 )
                 if int(active or 0) >= wip_limit:
                     return None
             # concurrency-lock por (tenant, issue) (#165): advisory xact lock impede dois workers de
-            # pegarem runs da MESMA issue em paralelo; o NOT EXISTS pula issues com irmão ativo
-            # (running/waiting/verifying). Juntos serializam por entidade, sem travar outras.
+            # pegarem runs da MESMA issue em paralelo; o NOT EXISTS pula issues com irmão ATIVO
+            # (running/verifying). WAITING NÃO conta — run ESTACIONADO que o driver re-despacha; se
+            # o lock o tratasse como ativo, o novo run ficava preso em QUEUED (deadlock #455).
             picked = await conn.fetchrow(
                 """
                 SELECT r.id, r.issue_id FROM run r
@@ -251,7 +258,7 @@ class PostgresStore:
                   AND NOT EXISTS (
                       SELECT 1 FROM run s
                       WHERE s.tenant = r.tenant AND s.issue_id = r.issue_id
-                        AND s.state IN ('running', 'waiting', 'verifying')
+                        AND s.state IN ('running', 'verifying')
                   )
                   AND pg_try_advisory_xact_lock(hashtext(r.tenant || ':' || r.issue_id))
                 ORDER BY r.id
@@ -570,6 +577,23 @@ class PostgresStore:
                 diff=row["diff"], updated_at=row["updated_at"],
             )
 
+    async def execution_prs(self, execution_ids: list[int]) -> dict[int, ExecutionPr]:
+        if not execution_ids:
+            return {}
+        async with self._pool.acquire() as conn:
+            rows = await conn.fetch(
+                "SELECT execution_id, number, url, diff, updated_at "
+                "FROM execution_pr WHERE execution_id = ANY($1)",
+                execution_ids,
+            )
+        return {
+            row["execution_id"]: ExecutionPr(
+                execution_id=row["execution_id"], number=row["number"], url=row["url"],
+                diff=row["diff"], updated_at=row["updated_at"],
+            )
+            for row in rows
+        }
+
     async def get_breakdown_draft(self, tenant: str, repo: str, issue_id: str) -> str | None:
         async with self._pool.acquire() as conn:
             row = await conn.fetchrow(
@@ -713,6 +737,29 @@ class PostgresStore:
                 agent,
             )
             return int(n or 0)
+
+    async def count_correct_attempts(
+        self, tenant: str, repo: str, issue_id: str, *, infra_markers: Sequence[str]
+    ) -> int:
+        # cap = streak FINAL de falhas NÃO-infra com a MESMA assinatura de erro (#652): erro NOVO a
+        # cada tentativa = progresso → reseta. A classificação (infra/assinatura/streak) é a função
+        # PURA ``cap_streak`` — aqui só busca (state, texto-agregado) por correct run, em ordem.
+        from roboto.app.infra_signals import cap_streak
+
+        async with self._pool.acquire() as conn:
+            rows = await conn.fetch(
+                """
+                SELECT r.id, r.state, COALESCE(string_agg(e.text, ' '), '') AS texto
+                FROM run r
+                LEFT JOIN session_event e ON e.execution_id = r.id
+                WHERE r.tenant = $1 AND r.repo = $2 AND r.issue_id = $3 AND r.agent = 'correct'
+                GROUP BY r.id, r.state
+                ORDER BY r.id
+                """,
+                tenant, repo, issue_id,
+            )
+        runs = [(str(row["state"]), str(row["texto"])) for row in rows]
+        return cap_streak(runs, tuple(infra_markers))
 
     async def cost_for_execution(self, execution_id: int) -> tuple[int, float]:
         async with self._pool.acquire() as conn:
@@ -867,16 +914,29 @@ class PostgresStore:
         author: str = "worker",
     ) -> SessionEvent:
         async with self._pool.acquire() as conn:
-            row = await conn.fetchrow(
-                """
-                INSERT INTO session_event
-                    (tenant, execution_id, session_id, kind, text, tool, at, author)
-                VALUES ($1, $2, $3, $4, $5, $6, $7, $8)
-                RETURNING
-                    id, tenant, execution_id, session_id, kind, text, tool, at, author
-                """,
-                tenant, execution_id, session_id, kind, text, tool, now, author,
-            )
+            try:
+                row = await conn.fetchrow(
+                    """
+                    INSERT INTO session_event
+                        (tenant, execution_id, session_id, kind, text, tool, at, author)
+                    VALUES ($1, $2, $3, $4, $5, $6, $7, $8)
+                    RETURNING
+                        id, tenant, execution_id, session_id, kind, text, tool, at, author
+                    """,
+                    tenant, execution_id, session_id, kind, text, tool, now, author,
+                )
+            except asyncpg.ForeignKeyViolationError:
+                # o run (execution_id) foi DELETADO enquanto a task do motor ainda vivia (#483:
+                # despacho em repo fora de config → reconcile deletou o run → esta escrita crashava
+                # o PROCESSO). Nunca derruba o daemon por um evento órfão: loga e devolve sentinela.
+                logging.getLogger(__name__).warning(
+                    "session_event órfão: run %s não existe mais — evento descartado (#483)",
+                    execution_id,
+                )
+                return SessionEvent(
+                    id=0, tenant=tenant, execution_id=execution_id, kind=kind, text=text,
+                    tool=tool, at=now, session_id=session_id, author=author,
+                )
             return _row_to_session_event(row)
 
     async def session_events(

@@ -38,6 +38,17 @@ if command -v ccr >/dev/null 2>&1 && [ -n "${OPENROUTER_API_KEY:-}" ]; then
   echo "[ccr] no ar em $ROBOTO_CCR_BASE_URL — settings.json→/dev/null (anti-sequestro); roteamento por-run"
 fi
 
+# fleet skills (Trilha C / P0.3): expõe fleet/skills ao MOTOR em ~/.claude/skills (global) — o
+# Claude Code as descobre por progressive disclosure, ALÉM das skills do próprio repo-alvo no cwd
+# (precedência repo > roboto: as do repo são específicas, o motor prefere pela description). Antes só
+# o PoC fazia isto → em produção o motor não tinha as skills do roboto. O symlink de skills é
+# independente do settings.json→/dev/null acima (aquele é anti-sequestro do ccr, não toca skills).
+if [ -d /app/fleet/skills ]; then
+  mkdir -p "${HOME:-/home/roboto}/.claude"
+  ln -sfn /app/fleet/skills "${HOME:-/home/roboto}/.claude/skills"
+  echo "[skills] fleet ligadas em ~/.claude/skills: $(ls /app/fleet/skills | tr '\n' ' ')"
+fi
+
 # gh (GitHub CLI): o motor em sessão de RESOLUÇÃO usa `gh` p/ REGISTRAR a decisão (comentar/fechar a
 # needs-human, abrir follow-up verificável). gh lê o token de GH_TOKEN — herdamos do GITHUB_API_TOKEN
 # do fleet (mesma conta do ciclo). NUNCA ecoamos o segredo; só sinalizamos presença/ausência.

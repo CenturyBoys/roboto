@@ -33,9 +33,9 @@ class FakeGithubIssueClient:
         self.calls.append(("update_issue", (repo, number, title, body)))
         return Ok(None)
 
-    async def get_issue(self, repo: str, number: int) -> Result[tuple[str, str], object]:
+    async def get_issue(self, repo: str, number: int) -> Result[tuple[str, str, str], object]:
         self.calls.append(("get_issue", (repo, number)))
-        return Ok(("Título", "Corpo"))
+        return Ok(("Título", "Corpo", "alice"))
 
     async def get_issue_state(self, repo: str, number: int) -> Result[str, object]:
         self.calls.append(("get_issue_state", (repo, number)))
@@ -47,9 +47,9 @@ class FakeGithubIssueClient:
 
     async def list_open_issues_full(
         self, repo: str, *, limit: int = 20
-    ) -> Result[list[tuple[int, str, str, list[str], str]], object]:
+    ) -> Result[list[tuple[int, str, str, list[str], str, str]], object]:
         self.calls.append(("list_open_issues_full", (repo, limit)))
-        return Ok([(1, "Ép", "corpo", ["epic", "status:in-progress"], "open")])
+        return Ok([(1, "Ép", "corpo", ["epic", "status:in-progress"], "open", "renovate[bot]")])
 
     async def native_issue_links(
         self, repo: str, numbers: list[int]
@@ -90,6 +90,22 @@ async def test_list_open_issues_full_maps_to_canonical() -> None:
     assert issue.provider == Provider.GITHUB
     assert issue.status is StatusCanonico.IN_PROGRESS  # derivado da label status:*
     assert "epic" in issue.labels
+    assert issue.author == "renovate[bot]"  # autor mapeado (p/ pular issue de bot, #455)
+
+
+def test_is_bot_issue_detecta_bots_e_ignora_humano() -> None:
+    from roboto.issues.port import is_bot_issue, is_bot_login
+
+    def _mk(author: str) -> Issue:
+        return Issue(id=IssueId.github(REPO, 97), title="Dep Dashboard", body="", author=author)
+
+    assert is_bot_issue(_mk("renovate[bot]"))
+    assert is_bot_issue(_mk("app/renovate"))
+    assert is_bot_issue(_mk("dependabot[bot]"))
+    assert is_bot_issue(_mk("github-actions[bot]"))
+    assert not is_bot_issue(_mk("alice"))  # humano
+    assert not is_bot_issue(_mk(""))  # autor desconhecido → não afirma bot
+    assert is_bot_login("Renovate") and not is_bot_login("")
 
 
 @pytest.mark.asyncio

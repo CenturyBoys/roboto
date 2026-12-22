@@ -48,3 +48,63 @@ def test_files_from_diff_extracts_b_side() -> None:
 
 def test_empty_diff_is_low() -> None:
     assert assess(files_from_diff("")).level == "baixo"
+
+
+# --- sinais ARQUITETURAIS (#455): patch pequeno em contrato central = difícil ---
+
+
+def test_contrato_central_patch_pequeno_e_alto() -> None:
+    from roboto.app.jev_guard import architectural_signals
+    # 1 arquivo só, mas é uma PORTA/contrato → alto (o agente tende a patchear a camada errada)
+    r = assess(["src/roboto/issues/port.py"])
+    assert r.level == "alto" and any("CONTRATO" in m for m in r.reasons)
+    assert architectural_signals(["pkg/core/engine.py"])  # camada central
+
+
+def test_schema_e_camada_central_sao_alto() -> None:
+    assert assess(["packages/db/schema.sql"]).level == "alto"
+    assert assess(["src/shared/base.ts"]).level == "alto"
+
+
+def test_spread_de_camadas_e_alto() -> None:
+    # toca 4+ top-level dirs distintos = atravessa camadas demais
+    r = assess(["api/a.py", "web/b.ts", "core/c.py", "infra/d.py"])
+    assert r.level == "alto"
+
+
+def test_util_comum_segue_baixo() -> None:
+    # util comum (não core/contract) com patch pequeno segue baixo (não floda)
+    assert assess(["src/helpers/format.py"]).level == "baixo"
+
+
+# --- fragmentação do diff (preditor de dificuldade #1, arXiv 2608.18280) ---
+
+
+def _hunks(n: int, step: int = 10) -> str:
+    # gera um unified diff com n hunks espaçados por `step` linhas
+    out = ["diff --git a/f.py b/f.py", "--- a/f.py", "+++ b/f.py"]
+    for i in range(n):
+        ln = 1 + i * step
+        out.append(f"@@ -{ln},1 +{ln},1 @@")
+        out.append("-old")
+        out.append("+new")
+    return "\n".join(out)
+
+
+def test_diff_fragmentation_muitos_hunks() -> None:
+    from roboto.app.jev_guard import assess_diff, diff_fragmentation
+    assert diff_fragmentation(_hunks(14, step=5))  # 14 hunks ≥ limiar → fragmentado
+    assert assess_diff(_hunks(14, step=5)).level == "alto"
+
+
+def test_diff_fragmentation_disperso_gap_grande() -> None:
+    from roboto.app.jev_guard import diff_fragmentation
+    # 7 hunks (moderado) muito espaçados (gap ~200) → disperso
+    assert diff_fragmentation(_hunks(7, step=200))
+
+
+def test_diff_fragmentation_patch_contiguo_nao_sinaliza() -> None:
+    from roboto.app.jev_guard import assess_diff, diff_fragmentation
+    # 3 hunks juntos = patch pequeno contíguo → não fragmentado, risco baixo
+    assert diff_fragmentation(_hunks(3, step=5)) == []
+    assert assess_diff(_hunks(3, step=5)).level == "baixo"

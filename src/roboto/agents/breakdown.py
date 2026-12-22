@@ -403,6 +403,85 @@ def fold_research_pairs(breakdown: Breakdown) -> tuple[Breakdown, list[str]]:
     return Breakdown(items=out), folded
 
 
+# FASES DE DoD (não entregável próprio): contrato/validação/teste/documentação são FASES da fatia
+# vertical — o "done" interno de uma entrega, não issues separadas. Quebrá-las serializa a feature
+# (contrato→impl→validação→doc) e trava os dependentes (a cadeia de resgate #508→#513: 6 issues p/
+# 1 feature, #513 esperando 5). A pesquisa (SWE-bench/vertical-slice) confirma: unidade = 1 fatia
+# vertical num PR coerente; contrato/teste/doc são DoD interno. Casa por PALAVRA no título.
+_DOD_PHASE = re.compile(
+    r"valida(?:r|ç[ãa]o|cao)\s+funcional|validar\s+|definir\s+(?:o\s+)?(?:contrato|schema|"
+    r"modelo\s+de\s+dados)|\bdocumenta(?:r|ç[ãa]o|cao)\b|registrar\s+(?:as\s+)?decis|"
+    r"escrever\s+(?:os\s+)?testes|\btestar\b|atualizar\s+(?:a\s+)?document",
+    re.IGNORECASE,
+)
+
+
+def _is_dod_phase(item: SubIssueSkeleton) -> bool:
+    """O item é uma FASE de DoD (contrato/validação/teste/documentação) — não entregável próprio?"""
+    return bool(_DOD_PHASE.search(item.title or ""))
+
+
+def fold_dod_phases(breakdown: Breakdown) -> tuple[Breakdown, list[str]]:
+    """Dobra FASES DE DoD (contrato/validação/teste/doc) na ENTREGA da fatia vertical — o princípio
+    "1 unidade = 1 fatia vertical num PR" (vertical slice / SWE-bench). Os pontos da fase viram
+    checkboxes de DoD na entrega; as dependências são re-mapeadas (dep que apontava p/ a fase passa
+    a apontar p/ a entrega que a absorveu).
+
+    GUARD (achado 4 da pesquisa: TIPO importa): fase da qual ≥2 itens dependem é FUNDAÇÃO
+    COMPARTILHADA real (contrato de eventos usado por vários módulos) — fica como issue própria. E
+    se TODOS os itens forem fase de DoD (nenhuma entrega), não dobra nada (não há onde absorver).
+    Conservador: só dobra fase que tem uma ENTREGA-alvo clara. Devolve o breakdown + fases dobradas.
+    """
+    items = breakdown.items
+    deliverable = [i for i, it in enumerate(items) if not _is_dod_phase(it)]
+    if not deliverable:
+        return breakdown, []  # tudo DoD → nada a absorver (não esvazia o breakdown)
+    parents = {i: _explicit_parents(it, i) for i, it in enumerate(items)}
+    children: dict[int, list[int]] = {}
+    for i, ps in parents.items():
+        for p in ps:
+            children.setdefault(p, []).append(i)
+    fold: dict[int, int] = {}  # fase → entrega-alvo (ambos índices originais)
+    for i, it in enumerate(items):
+        if not _is_dod_phase(it):
+            continue
+        if len(children.get(i, [])) >= 2:  # fundação compartilhada (hub) → não dobra
+            continue
+        # alvo: entrega que é PAI (fase segue a impl), senão FILHA (fase precede a impl), senão a
+        # entrega mais próxima por índice.
+        cand = [p for p in parents[i] if p in deliverable]
+        cand += [c for c in children.get(i, []) if c in deliverable]
+        if not cand:
+            cand = sorted(deliverable, key=lambda d: abs(d - i))
+        if cand:
+            fold[i] = cand[0]
+    if not fold:
+        return breakdown, []
+    folded_titles = [items[i].title for i in sorted(fold)]
+    extra: dict[int, list[str]] = {}
+    for phase_i, target_i in fold.items():  # pontos da fase viram DoD da entrega (rotulados)
+        extra.setdefault(target_i, []).append(f"(DoD) {items[phase_i].title}")
+        extra[target_i].extend(items[phase_i].points or [])
+    kept = [i for i in range(len(items)) if i not in fold]
+    remap = {old: new for new, old in enumerate(kept)}
+
+    def _redirect(p: int) -> int:  # pai dobrado → entrega que o absorveu (sempre em kept)
+        return fold.get(p, p)
+
+    out = [
+        _with_parents(
+            dataclasses.replace(items[old], points=[*items[old].points, *extra.get(old, [])]),
+            [
+                remap[_redirect(p)]
+                for p in _explicit_parents(items[old], old)
+                if _redirect(p) in remap and _redirect(p) != old  # drop auto-laço pós-dobra
+            ],
+        )
+        for old in kept
+    ]
+    return Breakdown(items=out), folded_titles
+
+
 # frentes PARALELIZÁVEIS: pesquisa/discovery/documentação de facetas independentes (não sequência
 # real de implementação, onde B pode precisar do artefato de A).
 _PARALLEL_FACET = re.compile(
@@ -438,6 +517,37 @@ def normalize_dependencies(breakdown: Breakdown) -> Breakdown:
         return Breakdown(items=new_facets)
     agg = _with_parents(tail[0], list(range(n_facets)))  # agregador espera TODAS as frentes
     return Breakdown(items=[*new_facets, agg, *tail[1:]])  # resto do tail mantém seu encadeamento
+
+
+@dataclass(frozen=True)
+class PipelineResult:
+    """Saída da pipeline determinística de right-sizing do breakdown: o breakdown JÁ limpo +
+    os detalhes de cada passo (p/ warnings/veredito no cockpit)."""
+
+    breakdown: Breakdown
+    removed_ceremony: list[str]
+    folded_research: list[str]
+    folded_dod: list[str]
+    normalized: bool
+
+
+def run_breakdown_pipeline(breakdown: Breakdown) -> PipelineResult:
+    """Aplica a pipeline determinística de right-sizing em ORDEM (a mesma nos dois callsites:
+    preview do cockpit e ▶ auto-breakdown): tira cerimônia → dobra ``Pesquisar X`` na impl (🔎) →
+    fases de DoD (contrato/validação/teste/doc) na entrega (vertical slice) → desfaz cadeia linear
+    espúria (fan-in). A ordem importa: cerimônia no fim confundiria o fan-in. Ponto ÚNICO de
+    verdade — o ▶ auto-breakdown materializava o breakdown CRU (super-granular) por pular isto."""
+    stripped, removed = strip_ceremony(breakdown)
+    folded_bd, folded = fold_research_pairs(stripped)
+    dod_bd, dod_folded = fold_dod_phases(folded_bd)
+    final = normalize_dependencies(dod_bd)
+    return PipelineResult(
+        breakdown=final,
+        removed_ceremony=removed,
+        folded_research=folded,
+        folded_dod=dod_folded,
+        normalized=final is not dod_bd,
+    )
 
 
 @dataclass(frozen=True)
@@ -499,6 +609,17 @@ _GUARANTEES_SEED = (
     "- [ ] Ownership/lock da região crítica\n"
     "- [ ] Teste de crash/restart/replay"
 )
+# DoD / readiness: issue PRONTA (resultado + onde mexer + aceite + teste + conformidade) mergeia
+# muito mais (pesquisa right-sizing: 77% vs 46%). Semente ESTRUTURAL p/ o refino preencher — a
+# prontidão não depende do motor lembrar. Casa com a escada de severidade do review (dimensões).
+_READINESS_SEED = (
+    "## ✅ Definition of Done (preencher no refino — issue pronta mergeia muito mais)\n"
+    "- [ ] Resultado esperado: o \"done\" observável (o que passa a funcionar)\n"
+    "- [ ] Arquivos/funções prováveis a tocar (onde mora a mudança)\n"
+    "- [ ] Critérios de aceite verificáveis\n"
+    "- [ ] Exige teste? (sim → qual caso/borda cobre; não → por quê)\n"
+    "- [ ] Conformidade: segue o padrão/estrutura do repo (lint/format verde, sem quebrar o resto)"
+)
 
 
 def _research_seed_queries(points: list[str], is_research: Callable[[str, str], bool]) -> list[str]:
@@ -522,8 +643,9 @@ def skeleton_body(
     que depende de validação externa (mesma régua conservadora de
     ``app/web_research.needs_research`` — convenção/boas-práticas/trade-off, não todo "pesquisar").
     Além dela, blocos por DIMENSÃO da sub-issue são auto-injetados (UX/jornada, migração de schema,
-    garantias de durabilidade) — a cobertura vira estrutural, não dependente do motor lembrar.
-    Import lazy p/ evitar o ciclo agents↔app (app/__init__ importa agents).
+    garantias de durabilidade) — a cobertura vira estrutural, não dependente do motor lembrar. O
+    bloco de DoD/readiness (resultado+arquivos+aceite+teste+conformidade) é SEMPRE semeado: issue
+    pronta mergeia muito mais (pesquisa right-sizing). Import lazy p/ evitar o ciclo agents↔app.
     """
     from roboto.app.web_research import needs_research
 
@@ -544,6 +666,7 @@ def skeleton_body(
         parts.append("\n" + _SCHEMA_SEED)
     if _DURABLE_ITEM.search(text):
         parts.append("\n" + _GUARANTEES_SEED)
+    parts.append("\n" + _READINESS_SEED)  # DoD sempre: prontidão estrutural (maior ganho de merge)
     if dep_numbers:  # fan-in: depende de várias frentes → "Depende de #a, #b" (blocked_by lê todos)
         parts.append("\nDepende de " + ", ".join(f"#{n}" for n in dep_numbers))
     elif dep_number is not None:

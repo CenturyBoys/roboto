@@ -6,28 +6,6 @@ import { collapseEvents, type DisplayItem } from '@/lib/collapse'
 import { useEventStream } from '@/lib/use-event-stream'
 import type { FeedEvent, Interaction, Money, Risk } from '@/types'
 
-// Fundo tileável "torre de controle" (parecer do UX): motivo RADAR/CONSTELAÇÃO — dominante são PONTOS
-// (ponto não tem direção → nunca lê como "grade", o erro do tile anterior), poeira de LUZ clara em
-// opacidade baixíssima (claro+sutil no tema escuro, não linha escura visível). Poucas linhas curtas,
-// diagonais e INTERIORES (não tocam a borda → emenda imperceptível) + 1 "ping" de radar + 1 crosshair.
-// Tile 220×220 (período longo). Texto SEMPRE sobre bolha opaca — o tile nunca toca a letra.
-const THREAD_TILE = (() => {
-  const svg =
-    "<svg xmlns='http://www.w3.org/2000/svg' width='220' height='220' viewBox='0 0 220 220'>" +
-    "<g fill='#9fb0d6' fill-opacity='0.16'>" +
-    "<circle cx='18' cy='30' r='1.6'/><circle cx='52' cy='14' r='2.2'/><circle cx='96' cy='40' r='1.3'/>" +
-    "<circle cx='140' cy='22' r='2.4'/><circle cx='186' cy='36' r='1.6'/><circle cx='210' cy='70' r='2'/>" +
-    "<circle cx='30' cy='78' r='2.6'/><circle cx='72' cy='96' r='1.4'/><circle cx='120' cy='84' r='2'/>" +
-    "<circle cx='164' cy='104' r='1.5'/><circle cx='200' cy='120' r='2.2'/><circle cx='44' cy='140' r='1.7'/>" +
-    "<circle cx='88' cy='160' r='2.4'/><circle cx='132' cy='148' r='1.4'/><circle cx='176' cy='172' r='2'/>" +
-    "<circle cx='108' cy='206' r='2.2'/></g>" +
-    "<g stroke='#9fb0d6' stroke-width='1.1' fill='none' stroke-opacity='0.11'>" +
-    "<path d='M52 14 L96 40 M120 84 L164 104 M88 160 L132 148 M18 30 L30 78'/>" +
-    "<circle cx='30' cy='78' r='11'/><circle cx='30' cy='78' r='5'/>" +
-    "<path d='M184 36 h5 M186.5 33.5 v5'/></g></svg>"
-  return `url("data:image/svg+xml,${encodeURIComponent(svg)}")`
-})()
-
 // PALETA variada p/ os cards de fase: cada card ganha uma cor (ciclando por índice) p/ ficarem VIVOS
 // e distintos entre si — sutil (transparente), nunca gritante. O STATUS continua no avatar; aqui a
 // cor é só identidade visual da fase. Valores arbitrários (hex + opacidade) → Tailwind JIT aceita.
@@ -90,6 +68,7 @@ export function Timeline({
   onChange,
   fill = false,
   header,
+  footer,
   issueEvents,
   phases,
 }: {
@@ -101,6 +80,7 @@ export function Timeline({
   onChange: () => void
   fill?: boolean // chat-first: ocupa a altura toda (feed rola internamente) em vez de max-h-60vh
   header?: React.ReactNode // conteúdo extra no topo (ex.: tira de capítulos / ações da issue)
+  footer?: React.ReactNode // balão FINAL do feed, dentro da conversa (ex.: balcão de DoR/ações)
   // thread-por-issue (fatia 7): quando vem, a thread é o feed CONTÍNUO da issue (todos os runs),
   // agrupado por fase (refino→impl→…) com SUAS mensagens em cada fase — em vez do feed de 1 run.
   issueEvents?: FeedEvent[]
@@ -184,6 +164,18 @@ export function Timeline({
     const el = scrollRef.current
     if (el) el.scrollTop = el.scrollHeight
   }, [id])
+  // CONTEÚDO que cresce DEPOIS do scroll (footer do balcão de DoR que busca async, markdown, imagens)
+  // deixava a view acima da última mensagem. Enquanto GRUDADO, reancora no fim quando a altura muda.
+  useEffect(() => {
+    const el = scrollRef.current
+    const content = el?.firstElementChild
+    if (!el || !content || typeof ResizeObserver === 'undefined') return
+    const ro = new ResizeObserver(() => {
+      if (stuck) el.scrollTop = el.scrollHeight
+    })
+    ro.observe(content)
+    return () => ro.disconnect()
+  }, [stuck])
 
   async function decide(i: Interaction, answer: string) {
     if (!answer.trim()) return
@@ -289,10 +281,9 @@ export function Timeline({
           const el = e.currentTarget
           setStuck(el.scrollHeight - el.scrollTop - el.clientHeight < 80)
         }}
-        style={{ backgroundImage: THREAD_TILE, backgroundRepeat: 'repeat' }}
         className={
-          // tile "radar" preenche a superfície (laterais da coluna 72ch viram textura); texto sempre
-          // sobre bolha OPACA. Fundo do próprio elemento → parado enquanto as mensagens rolam.
+          // fundo unificado: a thread usa o mesmo `bg-background` de todas as telas (sem tile especial).
+          // As bolhas continuam OPACAS (bg-surface) — contraste AA garantido como antes.
           'relative flex flex-col overflow-y-auto ' +
           (fill ? 'min-h-0 flex-1' : 'max-h-[60vh]')
         }
@@ -383,6 +374,9 @@ export function Timeline({
             ))}
           </div>
         )}
+        {/* balão FINAL (dentro da conversa): o balcão de ações/DoR assenta como a última bolha do
+            feed, não como um bloco solto no topo — a conversa "termina" nas opções do que fazer. */}
+        {footer && <div className="w-full max-w-[72ch] self-center">{footer}</div>}
         </div>
       </div>
 
@@ -432,18 +426,31 @@ export function Timeline({
         </div>
       )}
 
-      {/* placeholder "áudio em breve" (neutro, muted) — o botão já está pronto; o envio vem depois */}
+      {/* "em breve" (neutro, muted) — anexo/áudio têm a UI pronta; a lógica vem na #464 */}
       {audioNote && (
         <p role="status" className="mx-auto mt-2 w-full max-w-[72ch] text-[11px] text-muted">
-          🎤 envio de áudio chega em breve.
+          📎 anexos e 🎤 áudio chegam em breve.
         </p>
       )}
-      <div className="mx-auto mt-2 flex w-full max-w-[72ch] items-end gap-2 border-t border-border pt-2">
+      {/* Composer estilo WhatsApp: barra ÚNICA arredondada — 📎 + texto + 🎤 + ➤ DENTRO. O texto
+          cresce em várias linhas (auto-grow); os botões ficam no rodapé (items-end). Enter envia,
+          Shift+Enter quebra linha. Anexo/áudio são placeholders visuais (lógica na #464). */}
+      <div className="mx-auto mt-2 flex w-full max-w-[72ch] items-end gap-1 rounded-[22px] border border-border bg-background px-1.5 py-1 focus-within:border-accent focus-within:ring-2 focus-within:ring-accent/50">
+        <button
+          type="button"
+          aria-label="anexar arquivo (em breve)"
+          title="anexar arquivo (em breve)"
+          data-testid="timeline-attach"
+          onClick={() => setAudioNote(true)}
+          className="mb-0.5 shrink-0 rounded-full p-2 text-lg leading-none text-muted transition-colors hover:bg-surface hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent/60"
+        >
+          📎
+        </button>
         <textarea
           ref={composerRef}
           data-testid="timeline-steer"
           value={steer}
-          rows={3}
+          rows={1}
           onChange={(e) => {
             setSteer(e.target.value)
             autoGrow()
@@ -454,24 +461,30 @@ export function Timeline({
             e.preventDefault()
             void sendSteer()
           }}
-          placeholder={live ? 'orienta o agente (steer)…' : 'envie uma mensagem…'}
-          className="max-h-44 min-h-[72px] flex-1 resize-none rounded-lg border border-border bg-background px-2.5 py-2 text-sm outline-none focus-visible:border-accent focus-visible:ring-2 focus-visible:ring-accent/60"
+          placeholder={live ? 'orienta o agente (steer)…' : 'mensagem…'}
+          className="max-h-44 min-h-[24px] flex-1 resize-none border-0 bg-transparent px-1 py-2 text-sm outline-none placeholder:text-muted focus-visible:ring-0"
         />
-        <div className="flex shrink-0 flex-col gap-1">
-          <Button variant="default" disabled={sending} onClick={() => void sendSteer()}>
-            {sending ? '…' : 'Enviar'}
-          </Button>
-          {/* áudio: botão JÁ pronto; envio chega depois (placeholder) */}
-          <Button
-            variant="outline"
-            aria-label="enviar áudio (em breve)"
-            title="enviar áudio (em breve)"
-            data-testid="timeline-audio"
-            onClick={() => setAudioNote(true)}
-          >
-            🎤
-          </Button>
-        </div>
+        <button
+          type="button"
+          aria-label="enviar áudio (em breve)"
+          title="enviar áudio (em breve)"
+          data-testid="timeline-audio"
+          onClick={() => setAudioNote(true)}
+          className="mb-0.5 shrink-0 rounded-full p-2 text-lg leading-none text-muted transition-colors hover:bg-surface hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent/60"
+        >
+          🎤
+        </button>
+        <button
+          type="button"
+          data-testid="timeline-send"
+          disabled={sending || !steer.trim()}
+          onClick={() => void sendSteer()}
+          aria-label="enviar"
+          title="enviar (Enter)"
+          className="mb-0.5 shrink-0 rounded-full bg-accent p-2 text-base leading-none text-background transition-colors hover:bg-accent/90 disabled:opacity-40 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent/60"
+        >
+          {sending ? '…' : '➤'}
+        </button>
       </div>
       <div className="mx-auto mt-1 flex w-full max-w-[72ch] items-start gap-2 text-[11px] text-muted">
         <p className="flex-1">

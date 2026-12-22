@@ -35,7 +35,7 @@ from roboto.orchestrator.model import Error
 from roboto.result import Err, Ok, Result
 
 # tupla crua de ``list_open_issues_full`` do client: (nº, título, corpo, labels, state).
-_RawIssueRow = tuple[int, str, str, list[str], str]
+_RawIssueRow = tuple[int, str, str, list[str], str, str]  # nº, título, corpo, labels, state, author
 
 
 class GithubIssueClient(Protocol):
@@ -47,7 +47,7 @@ class GithubIssueClient(Protocol):
     async def update_issue(
         self, repo: str, number: int, *, title: str, body: str
     ) -> Result[None, Error]: ...
-    async def get_issue(self, repo: str, number: int) -> Result[tuple[str, str], Error]: ...
+    async def get_issue(self, repo: str, number: int) -> Result[tuple[str, str, str], Error]: ...
     async def get_issue_state(self, repo: str, number: int) -> Result[str, Error]: ...
     async def get_issue_labels(self, repo: str, number: int) -> Result[list[str], Error]: ...
     async def list_open_issues_full(
@@ -97,7 +97,7 @@ class GithubIssueProvider:
         return Provider.GITHUB
 
     def _to_issue(self, repo: str, row: _RawIssueRow) -> Issue:
-        number, title, body, labels, state = row
+        number, title, body, labels, state, author = row
         return Issue(
             id=IssueId.github(repo, number),
             title=title,
@@ -106,6 +106,7 @@ class GithubIssueProvider:
             status=_status_from_labels(labels),
             labels=list(labels),
             url="",
+            author=author,
         )
 
     async def list_open_issues_full(
@@ -144,8 +145,8 @@ class GithubIssueProvider:
         result = await self._client.get_issue(id.workspace, id.number)
         if isinstance(result, Err):
             return result
-        title, body = result.value
-        return Ok(Issue(id=id, title=title, body=body))
+        title, body, author = result.value
+        return Ok(Issue(id=id, title=title, body=body, author=author))
 
     async def get_issue_state(self, id: IssueId) -> Result[str, Error]:
         return await self._client.get_issue_state(id.workspace, id.number)

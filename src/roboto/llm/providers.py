@@ -78,6 +78,12 @@ class ProviderAccount:
     label: str = ""
     api_key: str = ""
     oauth_token: str = ""
+    # assinatura OAuth (trilha O / #455): o ``oauth_token`` é o access_token EFÊMERO (vence ~8h).
+    # Sem guardar o ``refresh_token`` (+ ``expires_at_ms``) o auto-refresh não tem com que renovar →
+    # access vence → 401 "OAuth access token has expired" → motor morto até re-login manual. Guardar
+    # os dois fecha o laço: o loop renova e grava o novo access de volta no ``oauth_token``.
+    refresh_token: str = ""
+    expires_at_ms: int = 0  # epoch ms do vencimento do access; 0 = desconhecido
     base_url: str = ""
     # controle do operador (trilha O), por cima da capacidade dura (``supports_*``). Defaults =
     # comportamento histórico (nada bloqueado, todos os papéis capazes habilitados) — retrocompat.
@@ -118,6 +124,10 @@ class ProviderAccount:
             "base_url": self.effective_base_url(),
             "has_api_key": bool(self.api_key),
             "has_oauth_token": bool(self.oauth_token),
+            # o refresh_token é SEGREDO (renova a assinatura): nunca o valor, só a presença. Sem ele
+            # o auto-refresh degrada p/ o comportamento antigo (access vence → precisa re-login).
+            "has_refresh_token": bool(self.refresh_token),
+            "expires_at_ms": self.expires_at_ms,
             "supports_gateway": self.supports_gateway,
             "supports_engine": self.supports_engine,
             "blocked": self.blocked,
@@ -168,6 +178,11 @@ def accounts_from_json(raw: str) -> list[ProviderAccount]:
                 label=str(item.get("label", "")),
                 api_key=str(item.get("api_key", "")),
                 oauth_token=str(item.get("oauth_token", "")),
+                # ausente (contas gravadas antes do #455) → "" / 0: o refresh degrada, não quebra
+                refresh_token=str(item.get("refresh_token", "")),
+                expires_at_ms=int(item["expires_at_ms"])
+                if isinstance(item.get("expires_at_ms"), (int, float))
+                else 0,
                 base_url=str(item.get("base_url", "")),
                 # ausente (contas gravadas antes da trilha) → default histórico (retrocompat)
                 blocked=bool(item.get("blocked", False)),
@@ -187,6 +202,8 @@ def accounts_to_json(accounts: Iterable[ProviderAccount]) -> str:
             "label": a.label,
             "api_key": a.api_key,
             "oauth_token": a.oauth_token,
+            "refresh_token": a.refresh_token,
+            "expires_at_ms": a.expires_at_ms,
             "base_url": a.base_url,
             "blocked": a.blocked,
             "use_gateway": a.use_gateway,
@@ -209,11 +226,22 @@ def merge_accounts(
 
 
 def with_secret(
-    account: ProviderAccount, *, api_key: str = "", oauth_token: str = ""
+    account: ProviderAccount,
+    *,
+    api_key: str = "",
+    oauth_token: str = "",
+    refresh_token: str = "",
+    expires_at_ms: int = 0,
 ) -> ProviderAccount:
-    """Devolve a conta com a credencial trocada (imutável) — usado ao gravar via UI/OAuth."""
+    """Devolve a conta com a credencial trocada (imutável) — usado ao gravar via UI/OAuth.
+
+    ``refresh_token``/``expires_at_ms`` só sobrepõem se vierem preenchidos (vazio/0 preserva o
+    atual): o auto-refresh (#455) só atualiza esses campos quando o login OAuth os trouxe ou quando
+    a renovação rotacionou o refresh — nunca os apaga ao salvar só o access."""
     return replace(
         account,
         api_key=api_key or account.api_key,
         oauth_token=oauth_token or account.oauth_token,
+        refresh_token=refresh_token or account.refresh_token,
+        expires_at_ms=expires_at_ms or account.expires_at_ms,
     )

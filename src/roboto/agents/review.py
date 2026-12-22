@@ -8,6 +8,7 @@ semântico da issue (`review_issue_semantics`, tier judge); (3) review de PR (`r
 from __future__ import annotations
 
 import asyncio
+import dataclasses
 import re
 from dataclasses import dataclass, field
 
@@ -272,9 +273,19 @@ REVIEW_PR_STRUCT_SYSTEM = (
     "finding — unless the expected load already crosses the named limit.\n"
     "Propose the SMALLEST fix; prefer ones that DELETE code; never add a layer/framework/config "
     "the problem does not need.\n"
+    "Judge on a SEVERITY LADDER of THREE dimensions — a green test suite is NOT enough to pass "
+    "(passing tests overstates mergeability): evaluate ALL three, not just 'does it solve the "
+    "issue':\n"
+    "  1. `funcionalidade` (core, MOST serious): não resolve o que a issue pede, OU o próprio "
+    "comportamento novo está errado/incompleto.\n"
+    "  2. `quebra` (regressão, serious): a mudança QUEBRA código NÃO relacionado / fora do escopo "
+    "(efeito colateral, contrato alterado, import/assinatura mexida que outros usam).\n"
+    "  3. `conformidade` (estilo/padrão do repo, LEAST serious): foge da convenção/estrutura do "
+    "repo (naming, camada, lint/format) sem quebrar nada.\n"
     "For EACH real problem, emit a block EXACTLY in this format — keep the field keys and the "
-    "severity values as shown (Portuguese); write the text values in PORTUGUESE:\n"
+    "enum values as shown (Portuguese); write the text values in PORTUGUESE:\n"
     "FINDING\n"
+    "dimensao: funcionalidade|quebra|conformidade\n"
     "severidade: bloqueador|menor\n"
     "arquivo: <path ou ->\n"
     "linha: <número ou 0>\n"
@@ -285,6 +296,8 @@ REVIEW_PR_STRUCT_SYSTEM = (
     "recomendacao: <MANDATORY, em PT — the CONCRETE step to fix, imperative (ex.: 'remova o bloco "
     "it(...) duplicado'); never empty nor generic>\n"
     "END\n"
+    "`funcionalidade` e `quebra` reais são SEMPRE `bloqueador` (não rebaixe p/ menor); "
+    "`conformidade` é `menor` salvo se violar um padrão EXPLÍCITO do repo.\n"
     "No real problem = emit NO block. Any untreated `bloqueador` fails the PR.\n"
     "Every finding NEEDS an actionable `recomendacao` — a weak model fixes it and only acts on the "
     "'how to fix'; a finding without a recommendation is useless."
@@ -300,6 +313,7 @@ class Finding:
     confianca: str  # alta | media | baixa
     evidencia: str = ""
     recomendacao: str = ""
+    dimensao: str = ""  # funcionalidade | quebra | conformidade | "" (não classificado); escada
 
 
 def _parse_findings(text: str) -> list[Finding]:
@@ -315,6 +329,10 @@ def _parse_findings(text: str) -> list[Finding]:
         if not titulo:
             continue
         sev = "bloqueador" if "bloq" in campos.get("severidade", "").lower() else "menor"
+        low_dim = campos.get("dimensao", "").lower()
+        # SEM dimensão explícita → "" (não classificado): a escada NÃO promove (respeita o 'menor'
+        # do juiz; só promovemos quando ELE marcou core e se contradisse no severidade).
+        dim = next((d for d in ("quebra", "conformidade", "funcionalidade") if d in low_dim), "")
         low_conf = campos.get("confianca", "").lower()
         conf = next((c for c in ("alta", "baixa", "media", "média") if c in low_conf), "media")
         try:
@@ -334,8 +352,30 @@ def _parse_findings(text: str) -> list[Finding]:
                 confianca="media" if conf == "média" else conf,
                 evidencia=evidencia,
                 recomendacao=recomendacao,
+                dimensao=dim,
             )
         )
+    return apply_severity_ladder(out)
+
+
+# dimensões CORE da escada de severidade (pesquisa right-sizing 2026-12): funcionalidade e quebra
+# (regressão) dirigem ~metade das rejeições reais e NÃO podem ser rebaixadas a "menor" por um juiz
+# frouxo — "passar o teste" superestima a mergeabilidade em ~24pp. Conformidade (estilo) é o degrau
+# de baixo: só bloqueia se o juiz explicitamente marcou bloqueador.
+_CORE_DIMS = frozenset({"funcionalidade", "quebra"})
+
+
+def apply_severity_ladder(findings: list[Finding]) -> list[Finding]:
+    """Escada de severidade determinística: um finding de dimensão CORE (funcionalidade/quebra) com
+    confiança ALTA é SEMPRE bloqueador — o juiz não pode rebaixá-lo a 'menor' p/ deixar o PR passar
+    (o gate tem que ir além de 'resolve a issue'/'teste verde'). Conformidade (estilo) fica como o
+    juiz marcou. Idempotente; não REBAIXA nada (só promove)."""
+    out: list[Finding] = []
+    for f in findings:
+        if f.dimensao in _CORE_DIMS and f.confianca == "alta" and f.severidade != "bloqueador":
+            out.append(dataclasses.replace(f, severidade="bloqueador"))
+        else:
+            out.append(f)
     return out
 
 
@@ -376,7 +416,7 @@ def conflict_blocker_finding(mergeable_state: str) -> Finding | None:
 async def review_pr_findings(
     pr: PullRequest, gateway: ModelGateway, *, reviewer: str,
     verify_findings: list[str] | None = None, contexto_previo: list[str] | None = None,
-    lente: str = "",
+    lente: str = "", convencoes: str = "",
 ) -> Result[list[Finding], Error]:
     """Review ESTRUTURADO (estratégia 'single'): findings tipados. reviewer==autor bloqueia.
 
@@ -408,8 +448,12 @@ async def review_pr_findings(
             "bloqueador não resolvido SEGUE bloqueando). NÃO aprove só porque algo já foi apontado "
             f"— só aprove se os pontos foram de fato corrigidos:\n{anteriores}\n"
         )
+    # convenções do REPO-ALVO (AGENTS.md) injetadas: o review julgava "aderência ao AGENTS.md" SEM
+    # receber o AGENTS.md (operava cego). Agora a dimensão `conformidade` tem a regra real do repo.
+    bloco_conv = f"\n\n{convencoes}\n" if convencoes else ""
     content = (
-        f"PR #{pr.number} (autor={pr.author}): {pr.title}\n\n{pr.diff}{bloco_verify}{bloco_previo}"
+        f"PR #{pr.number} (autor={pr.author}): {pr.title}"
+        f"{bloco_conv}\n\n{pr.diff}{bloco_verify}{bloco_previo}"
     )
     system = REVIEW_PR_STRUCT_SYSTEM + (f"\n\nLENTE (foque SÓ nisto): {lente}" if lente else "")
     messages = [
@@ -437,6 +481,13 @@ _LENSES: tuple[str, ...] = (
     "CONTRATO×TESTE: o teste cobre o comportamento NOVO (não só o caminho feliz)? o mock reflete a "
     "PRODUÇÃO (não um atalho que faz o teste passar por acidente)? bordas (vazio, N<2, limite) "
     "cobertas? alguma asserção passa por coincidência?",
+    "REGRESSÃO/NÃO-QUEBRA (dimensao=quebra): a mudança quebra código NÃO relacionado/fora do "
+    "escopo? assinatura/contrato/retorno de função que OUTROS callers usam foi alterado sem "
+    "atualizá-los? import/export removido ou renomeado? efeito colateral novo num caminho "
+    "existente? comportamento default mudou p/ quem não pediu?",
+    "CONFORMIDADE/PADRÃO DO REPO (dimensao=conformidade): foge da estrutura/convenção do repo "
+    "(camada errada, naming, posição do arquivo, estilo que o lint exige)? duplica um helper que "
+    "já existe em vez de reusar? Marque como `menor` salvo se violar um padrão EXPLÍCITO.",
 )
 
 
@@ -520,16 +571,20 @@ def sweep_sibling_sites(diff: str, findings: list[Finding], *, max_extra: int = 
 async def review_pr_multi(
     pr: PullRequest, gateway: ModelGateway, *, reviewer: str,
     verify_findings: list[str] | None = None, contexto_previo: list[str] | None = None,
+    convencoes: str = "",
 ) -> Result[list[Finding], Error]:
     """Estratégia 'multi' (P1b): roda as lentes em PARALELO + varredura de invariante. União
-    deduplicada dos achados numa passada só. Erra só se TODAS as lentes errarem."""
+    deduplicada dos achados numa passada só. Erra só se TODAS as lentes errarem.
+
+    ``convencoes`` = AGENTS.md do repo-alvo (P0.1): injetado em cada lente para a dimensão
+    `conformidade` julgar contra a regra REAL do repo, não um palpite."""
     if reviewer == pr.author:
         return Ok([Finding("revisão exige par diferente (reviewer≠autor)", "bloqueador", "-", 0,
                            "alta")])
     results = await asyncio.gather(*[
         review_pr_findings(
             pr, gateway, reviewer=reviewer, verify_findings=verify_findings,
-            contexto_previo=contexto_previo, lente=lente,
+            contexto_previo=contexto_previo, lente=lente, convencoes=convencoes,
         )
         for lente in _LENSES
     ])
@@ -591,17 +646,18 @@ def montar_review(findings: list[Finding]) -> tuple[list[tuple[str, int, str]], 
 async def revisar_pr(
     pr: PullRequest, gateway: ModelGateway, *, reviewer: str,
     verify_findings: list[str] | None = None, contexto_previo: list[str] | None = None,
-    strategy: str = "single",
+    strategy: str = "single", convencoes: str = "",
 ) -> Result[list[Finding], Error]:
     """Dispatcher de ESTRATÉGIA de review (plugável, ROBOTO_REVIEW_STRATEGY). 'single' = juiz único
     estruturado; 'multi' (P1b) = lentes em paralelo + varredura de invariante (acha tudo numa
-    passada). Qualquer outro valor cai no 'single' (conservador)."""
+    passada). Qualquer outro valor cai no 'single' (conservador). ``convencoes`` = AGENTS.md do
+    repo-alvo (P0.1), injetado p/ o review julgar conformidade contra a regra real do repo."""
     if strategy == "multi":
         return await review_pr_multi(
             pr, gateway, reviewer=reviewer,
-            verify_findings=verify_findings, contexto_previo=contexto_previo,
+            verify_findings=verify_findings, contexto_previo=contexto_previo, convencoes=convencoes,
         )
     return await review_pr_findings(
         pr, gateway, reviewer=reviewer,
-        verify_findings=verify_findings, contexto_previo=contexto_previo,
+        verify_findings=verify_findings, contexto_previo=contexto_previo, convencoes=convencoes,
     )

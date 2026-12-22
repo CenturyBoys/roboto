@@ -1,19 +1,17 @@
 import { useCallback, useEffect, useState } from 'react'
 import { getOverview } from '@/lib/api'
 import type { Overview } from '@/types'
-import { AutonomyControl } from './AutonomyControl'
-import { IssueProviderControl } from './IssueProviderControl'
-import { IssueStatusMapEditor } from './IssueStatusMapEditor'
-import { MinorsToggle } from './MinorsToggle'
-import { AutoMergeToggle } from './AutoMergeToggle'
+import { EnvMetricsCard } from './EnvMetricsCard'
 import { Card } from './ui/card'
 import { Stat } from './ui/stat'
 import { Td, TableWrap, Th } from './ui/table'
 import { TableSkeleton } from './ui/skeleton'
 import { ErrorState } from './ui/error-state'
 
-// Monitor da frota (trilha M): saúde operacional num golpe — runs por estado, dead-letters,
-// orçamento. Determinístico (sem LLM); a verdade segue na issue+git.
+// Monitor da frota (trilha M / #468): SÓ monitoramento — runs por estado, dead-letters, orçamento e
+// AMBIENTE (disco/CPU/memória + docker, #467). Os knobs de config (autonomia/motor/forge/repos/…)
+// mudaram p/ a aba "Comportamento do agente" (BehaviorPanel): aqui a tela LÊ como monitor, não como
+// painel de config. Determinístico (sem LLM); a verdade segue na issue+git.
 export function FleetMonitor() {
   const [data, setData] = useState<Overview | null>(null)
   const [error, setError] = useState<string | null>(null)
@@ -37,11 +35,6 @@ export function FleetMonitor() {
   const b = data.budget
   return (
     <div className="space-y-4" data-testid="fleet-monitor">
-      <AutonomyControl />
-      <IssueProviderControl />
-      <IssueStatusMapEditor />
-      <MinorsToggle />
-      <AutoMergeToggle />
       {/* saúde num golpe: ativos / fila / falhas / dead-letters */}
       <div className="grid grid-cols-2 gap-2 sm:grid-cols-4 sm:max-w-2xl">
         <Stat
@@ -70,6 +63,10 @@ export function FleetMonitor() {
           </div>
         </Card>
       )}
+
+      {/* AMBIENTE (#467): disco/CPU/memória + docker — ver a máquina chegando no limite ANTES de
+          estourar (o disco encheu a 92% e matou a CI). Sonda sozinho (read-only, barato). */}
+      <EnvMetricsCard />
 
       <Card>
         <p className="mb-1 text-sm text-muted">Execuções por estado ({data.total} no total)</p>

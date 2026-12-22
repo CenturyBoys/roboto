@@ -1,6 +1,8 @@
 import { useEffect, useState } from 'react'
 import { getIssueProvider, setIssueProvider, type IssueProviderState } from '@/lib/api'
+import { BrandLogo } from './ui/brand-logo'
 import { Card, CardTitle } from './ui/card'
+import { RestartButton } from './ui/restart-button'
 import { useToast } from './ui/toast'
 
 // Origem das issues (trilha P): onde as issues do fleet vivem — GitHub (padrão) × Nativa (Postgres +
@@ -8,13 +10,16 @@ import { useToast } from './ui/toast'
 // PRÓXIMO restart (o daemon escolhe a origem no boot) — não troca a origem em execução. Os PRs
 // continuam SEMPRE no GitHub: origem da issue e Pull Request são coisas separadas.
 // `enabled` NÃO é estático: um backend é SELECIONÁVEL sse está em `state.configured` (github/native
-// sempre; cada SaaS só quando as credenciais estão configuradas). Este mapa é só ícone/label/hint.
-export const ISSUE_PROVIDERS: Record<string, { icon: string; label: string; hint: string }> = {
-  github: { icon: '🐙', label: 'GitHub', hint: 'Issues no GitHub (padrão).' },
-  native: { icon: '🗂️', label: 'Nativa', hint: 'Postgres + espelho em .roboto/issues.' },
-  jira: { icon: '🟦', label: 'Jira', hint: 'Issues no Jira.' },
-  monday: { icon: '🟥', label: 'Monday', hint: 'Items no Monday.' },
-  trello: { icon: '🟩', label: 'Trello', hint: 'Cards no Trello.' },
+// sempre; cada SaaS só quando as credenciais estão configuradas). Este mapa é só logo/label/hint.
+// `logo` = URL de CDN (não self-hosted); offline/PWA mostra só o fallback (inicial do rótulo). GitHub
+// usa a variante branca (ícone preto some no tema escuro). Nativa = logo do Postgres (native =
+// Postgres + espelho). Monday vem da VectorLogoZone (não está na simpleicons CDN).
+export const ISSUE_PROVIDERS: Record<string, { logo: string; label: string; hint: string }> = {
+  github: { logo: 'https://cdn.simpleicons.org/github/white', label: 'GitHub', hint: 'Issues no GitHub (padrão).' },
+  native: { logo: 'https://cdn.simpleicons.org/postgresql', label: 'Nativa', hint: 'Postgres + espelho em .roboto/issues.' },
+  jira: { logo: 'https://cdn.simpleicons.org/jira', label: 'Jira', hint: 'Issues no Jira.' },
+  monday: { logo: 'https://www.vectorlogo.zone/logos/monday/monday-icon.svg', label: 'Monday', hint: 'Items no Monday.' },
+  trello: { logo: 'https://cdn.simpleicons.org/trello', label: 'Trello', hint: 'Cards no Trello.' },
 }
 // ordem fixa: sempre-ativos primeiro, depois o roadmap SaaS.
 const ISSUE_PROVIDER_ORDER = ['github', 'native', 'jira', 'monday', 'trello']
@@ -91,7 +96,7 @@ export function IssueProviderControl() {
                 <span className="rounded bg-background px-1 text-[9px] uppercase tracking-wide text-muted">
                   falta credencial
                 </span>
-                <span className="text-2xl leading-none">{p.icon}</span>
+                <BrandLogo src={p.logo} label={p.label} className="h-6 w-6" />
                 <span className="text-sm font-medium text-foreground">{p.label}</span>
               </button>
             )
@@ -111,7 +116,7 @@ export function IssueProviderControl() {
                 (busy ? ' opacity-60' : '')
               }
             >
-              <span className="text-2xl leading-none">{p.icon}</span>
+              <BrandLogo src={p.logo} label={p.label} className="h-6 w-6" />
               <span className={'text-sm font-medium ' + (on ? 'text-accent' : 'text-foreground')}>
                 {p.label}
                 {on && state?.pending_restart && (
@@ -124,9 +129,12 @@ export function IssueProviderControl() {
         })}
       </div>
       {state?.pending_restart && (
-        <p className="mt-2 text-xs text-warning">
-          Em execução: {label(state.running)} · salvo: {label(state.saved)} · exige restart
-        </p>
+        <div className="mt-2 flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-between">
+          <p className="text-xs text-warning">
+            Em execução: {label(state.running)} · salvo: {label(state.saved)} · exige restart
+          </p>
+          <RestartButton />
+        </div>
       )}
       {state === null && <p className="mt-2 text-xs text-muted">carregando…</p>}
     </Card>

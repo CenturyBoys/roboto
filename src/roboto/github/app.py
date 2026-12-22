@@ -17,6 +17,49 @@ import jwt
 from roboto.orchestrator.model import Error
 from roboto.result import Err, Ok, Result
 
+# `##[error]` é o marcador AUTORITATIVO do Actions p/ o passo que falhou (um por falha real). Os
+# sinais FRACOS só valem como fallback — os logs de SERVIÇO no teardown (postgres/redis) têm
+# "ERROR:"/"exit code 1" benignos que, se tratados como âncora, roubam a janela do erro de verdade.
+_CI_ERRO_FORTE = "##[error]"
+_CI_ERRO_FRACO = (
+    "error:", "✖", "✗", "err_pnpm", "exit status", "traceback", "assertionerror",
+    "failed to", "fatal:", "npm err",
+)
+
+
+def salient_ci_error(
+    texto: str, *, antes: int = 30, depois: int = 6, max_chars: int = 2500
+) -> str:
+    """Extrai o TRECHO do ERRO de um log de job de CI que falhou — NÃO o fim do log. O Actions
+    despeja os post-steps (parar serviços, remover containers, limpeza) DEPOIS da falha, então pegar
+    o fim traz só lixo de teardown e esconde o erro real (bug do #652: o P3018 da migração ficava no
+    MEIO, cercado por ~180 linhas de teardown). Ancora no `##[error]` (o passo que falhou) e devolve
+    a JANELA em volta — o contexto ANTES, onde mora a causa. Só cai nos sinais FRACOS se não houver
+    `##[error]`. Tira o timestamp ISO de cada linha. Puro/testável."""
+    linhas: list[str] = []
+    for raw in texto.splitlines():
+        s = raw.rstrip()
+        if not s.strip():
+            continue
+        # linha do Actions: "2026-12-17T16:18:43.57Z <conteúdo>" → corta o timestamp ISO do começo
+        if len(s) > 20 and s[:4].isdigit() and s[4] == "-" and s[10:11] == "T" and " " in s:
+            s = s.split(" ", 1)[1]
+        linhas.append(s)
+    if not linhas:
+        return ""
+    ancoras = [i for i, ln in enumerate(linhas) if _CI_ERRO_FORTE in ln.lower()]
+    if not ancoras:  # sem o marcador autoritativo → cai nos sinais fracos
+        ancoras = [
+            i for i, ln in enumerate(linhas) if any(sig in ln.lower() for sig in _CI_ERRO_FRACO)
+        ]
+    if not ancoras:
+        return "\n".join(linhas[-antes:])[-max_chars:]  # nada reconhecível → fim (melhor que nada)
+    manter: set[int] = set()
+    for a in ancoras:
+        manter.update(range(max(0, a - antes), min(len(linhas), a + depois + 1)))
+    sel = [linhas[i] for i in sorted(manter)]
+    return "\n".join(sel)[-max_chars:]
+
 
 @dataclass(frozen=True)
 class IssueRef:
@@ -388,12 +431,15 @@ class GithubAppClient:
                 await client.aclose()
 
     async def _ci_via_actions(
-        self, client: httpx.AsyncClient, repo: str, sha: str, hdr: dict[str, str]
+        self, client: httpx.AsyncClient, repo: str, sha: str, hdr: dict[str, str],
+        *, with_logs: bool = False,
     ) -> tuple[bool, str]:
         """FALLBACK quando falta a permissão `Checks:read` (API de check-runs dá 403): lê o status
         da CI pela API de ACTIONS (precisa só de `Actions:read`, que o token do fleet costuma ter).
-        Granularidade = WORKFLOW (não job), mas basta p/ saber se falhou e p/ a triagem classificar.
-        Devolve `(algum_falhou, resumo_dos_que_falharam)`."""
+        Com `with_logs` (caminho da CORREÇÃO), BAIXA o log do(s) job(s) que falharam e extrai o ERRO
+        REAL (ex.: a msg do Postgres/tsc) — senão a correção fica cega (adivinha e não fecha o PR,
+        #455). Sem isso (caminho do POLL, a cada 60s) fica só no WORKFLOW (barato). Devolve
+        `(algum_falhou, resumo)`."""
         resp = await client.get(
             f"{self._api}/repos/{repo}/actions/runs",
             headers=hdr, params={"head_sha": sha, "per_page": "50"},
@@ -401,12 +447,62 @@ class GithubAppClient:
         resp.raise_for_status()
         runs = resp.json().get("workflow_runs", [])
         ruins = [r for r in runs if r.get("conclusion") in ("failure", "timed_out")]
-        resumo = "\n".join(
-            f"✖ {r.get('name', 'workflow')}: {r.get('conclusion')}"
-            + (f" ({r.get('html_url')})" if r.get("html_url") else "")
-            for r in ruins
-        )
-        return bool(ruins), resumo[:2000]
+        linhas: list[str] = []
+        for r in ruins:
+            cab = f"✖ {r.get('name', 'workflow')}: {r.get('conclusion')}"
+            if r.get("html_url"):
+                cab += f" ({r.get('html_url')})"
+            linhas.append(cab)
+            if with_logs:
+                detalhe = await self._ci_failed_log(client, repo, int(r.get("id") or 0), hdr)
+                if detalhe:
+                    linhas.append(detalhe)
+        return bool(ruins), "\n".join(linhas)[:4000]
+
+    async def _ci_failed_log(
+        self, client: httpx.AsyncClient, repo: str, run_id: int, hdr: dict[str, str]
+    ) -> str:
+        """Baixa o LOG do(s) job(s) que FALHARAM num workflow run e devolve o trecho do erro (via
+        `tail_ci_log`). É o equivalente a `gh run view --log-failed`, só com `Actions:read`.
+        Best-effort: sem run_id / erro de rede / sem log → '' (a correção segue com o resumo)."""
+        if not run_id:
+            return ""
+        try:
+            jr = await client.get(
+                f"{self._api}/repos/{repo}/actions/runs/{run_id}/jobs",
+                headers=hdr, params={"per_page": "50"},
+            )
+            jr.raise_for_status()
+            jobs = [
+                j for j in jr.json().get("jobs", [])
+                if j.get("conclusion") in ("failure", "timed_out")
+            ]
+        except httpx.HTTPError:
+            return ""
+        partes: list[str] = []
+        for j in jobs[:2]:  # no máx 2 jobs falhos (bound de custo — logs podem ser grandes)
+            jid = int(j.get("id") or 0)
+            if not jid:
+                continue
+            passo = next(
+                (s.get("name") for s in (j.get("steps") or [])
+                 if s.get("conclusion") in ("failure", "timed_out")),
+                "",
+            )
+            try:
+                lg = await client.get(
+                    f"{self._api}/repos/{repo}/actions/jobs/{jid}/logs",
+                    headers=hdr, follow_redirects=True,
+                )
+                if lg.status_code != 200:
+                    continue
+                trecho = salient_ci_error(lg.text)
+            except httpx.HTTPError:
+                continue
+            if trecho:
+                cab = f"  job {j.get('name', '')}" + (f" · passo '{passo}'" if passo else "")
+                partes.append(cab + ":\n" + trecho)
+        return "\n".join(partes)
 
     async def checks_failed(self, repo: str, sha: str) -> Result[bool, Error]:
         """True se algum check-run do commit falhou (gatilho check_suite failed, #166).
@@ -452,8 +548,8 @@ class GithubAppClient:
             cr = await client.get(
                 f"{self._api}/repos/{repo}/commits/{sha}/check-runs", headers=hdr
             )
-            if cr.status_code == 403:  # sem Checks:read → resumo (workflow+conclusão) via Actions
-                _, resumo = await self._ci_via_actions(client, repo, sha, hdr)
+            if cr.status_code == 403:  # sem Checks:read → via Actions, COM o log do job que falhou
+                _, resumo = await self._ci_via_actions(client, repo, sha, hdr, with_logs=True)
                 return Ok(resumo)
             cr.raise_for_status()
             partes: list[str] = []
@@ -632,12 +728,13 @@ class GithubAppClient:
 
     async def list_open_issues_full(
         self, repo: str, *, limit: int = 20
-    ) -> Result[list[tuple[int, str, str, list[str], str]], Error]:
-        """Issues abertas com CORPO (nº, título, corpo, labels, state), excluindo PRs. Para o mapa
-        de issues (árvore/DAG): o corpo carrega as deps ("Parte do épico #N" / "Depende de #N").
+    ) -> Result[list[tuple[int, str, str, list[str], str, str]], Error]:
+        """Issues abertas com CORPO (nº, título, corpo, labels, state, author), excluindo PRs. Para
+        o mapa de issues: o corpo carrega as deps ("Parte do épico #N" / "Depende de #N"); o author
+        permite pular issue de bot.
 
-        Reusa o mesmo endpoint do ``list_open_issues_rich``, mas devolve também o corpo e o estado —
-        a listagem REST já traz ambos, então não custa uma chamada por issue.
+        Reusa o mesmo endpoint do ``list_open_issues_rich``, mas devolve também corpo/estado/autor —
+        a listagem REST já traz todos, então não custa uma chamada por issue.
         """
         owns = self._client is None
         client = (
@@ -654,7 +751,7 @@ class GithubAppClient:
                 params={"state": "open", "per_page": limit},
             )
             resp.raise_for_status()
-            items: list[tuple[int, str, str, list[str], str]] = []
+            items: list[tuple[int, str, str, list[str], str, str]] = []
             for x in resp.json():
                 if not isinstance(x, dict) or "pull_request" in x:  # exclui PRs
                     continue
@@ -670,6 +767,7 @@ class GithubAppClient:
                         str(x.get("body") or ""),
                         labels,
                         str(x.get("state", "open")),
+                        str((x.get("user") or {}).get("login", "")),
                     )
                 )
             return Ok(items)
@@ -735,8 +833,9 @@ class GithubAppClient:
             if owns:
                 await client.aclose()
 
-    async def get_issue(self, repo: str, number: int) -> Result[tuple[str, str], Error]:
-        """Retorna (title, body) da issue — p/ o gate de prontidão antes de implementar (D28)."""
+    async def get_issue(self, repo: str, number: int) -> Result[tuple[str, str, str], Error]:
+        """Retorna (title, body, author_login) da issue — p/ o gate de prontidão antes de impl (D28)
+        e p/ pular issue de bot (author). O REST já traz `user.login`, sem custo extra."""
         owns = self._client is None
         client = (
             self._client if self._client is not None else httpx.AsyncClient(timeout=self._timeout)
@@ -752,7 +851,8 @@ class GithubAppClient:
             )
             resp.raise_for_status()
             data = resp.json()
-            return Ok((str(data.get("title", "")), str(data.get("body") or "")))
+            author = str((data.get("user") or {}).get("login", ""))
+            return Ok((str(data.get("title", "")), str(data.get("body") or ""), author))
         except httpx.HTTPError as exc:
             return Err(Error("github", f"get_issue {repo}#{number}: {exc}"))
         finally:

@@ -17,7 +17,7 @@ from roboto.llm.port import ChatMessage, Completion, Tier
 from roboto.orchestrator.model import Engine, Error, GithubEvent, InteractionKind, Run, RunState
 from roboto.orchestrator.store import InMemoryStore
 from roboto.result import Ok, Result
-from roboto.web.console import build_console
+from roboto.web.console import build_console, normalize_repo
 
 _T0 = datetime(2026, 1, 1, tzinfo=UTC)
 _TOKEN = "console-secret"
@@ -45,6 +45,7 @@ async def test_healthz_is_public() -> None:
         # front distingue de "setup"; engine "" = sem motor (aviso no cockpit, #277)
         body = resp.json()
         assert body.pop("autonomy") in ("careful", "normal", "free")  # modo (robusto ao env)
+        assert isinstance(body.pop("wip_limit"), int)  # paralelismo (J), robusto ao env
         assert body == {"ok": True, "mode": "running", "engine": ""}
 
 
@@ -60,6 +61,27 @@ async def test_autonomy_set_valida_e_persiste() -> None:
         # nível inválido → 400; sem token → 401
         assert (await c.put("/autonomy", json={"level": "x"}, headers=hdr)).status_code == 400
         assert (await c.put("/autonomy", json={"level": "free"})).status_code == 401
+
+
+async def test_wip_get_e_set_valida_e_persiste(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("ROBOTO_WIP_LIMIT", "3")
+    store = InMemoryStore()
+    hdr = {"authorization": f"Bearer {_TOKEN}"}
+    async with _client(store) as c:
+        # GET lê o valor corrente (do env)
+        assert (await c.get("/wip", headers=hdr)).json() == {"wip_limit": 3}
+        # POST clampa/persiste no app_config (fonte única) + reflete no env e no healthz
+        ok = await c.post("/wip", json={"wip_limit": 2}, headers=hdr)
+        assert ok.status_code == 200 and ok.json() == {"wip_limit": 2}
+        assert (await store.get_app_config())["ROBOTO_WIP_LIMIT"] == "2"
+        assert (await c.get("/wip", headers=hdr)).json() == {"wip_limit": 2}
+        assert (await c.get("/healthz")).json()["wip_limit"] == 2
+        # 0 = sem limite (sequencial é 1); valores válidos passam
+        assert (await c.post("/wip", json={"wip_limit": 0}, headers=hdr)).json() == {"wip_limit": 0}
+        # negativo e não-inteiro → 400; sem token → 401
+        assert (await c.post("/wip", json={"wip_limit": -1}, headers=hdr)).status_code == 400
+        assert (await c.post("/wip", json={"wip_limit": "x"}, headers=hdr)).status_code == 400
+        assert (await c.post("/wip", json={"wip_limit": 1})).status_code == 401
 
 
 async def test_flags_toggles_e_persiste(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -114,6 +136,27 @@ async def test_engine_switch_persiste_e_sinaliza_restart(monkeypatch: pytest.Mon
         assert (await c.put("/engine", json={"engine": "codex"})).status_code == 401
 
 
+async def test_restart_endpoint_chama_self_exit_injetado() -> None:
+    # Botão "Reiniciar para aplicar" (#455): POST /restart com bearer chama o reinício injetado
+    # (stub, p/ nunca matar o processo no teste) e devolve {"restarting": true}; sem token → 401 e
+    # o stub NÃO é chamado.
+    store = InMemoryStore()
+    calls: list[int] = []
+    app = build_console(
+        store, tenant="acme", token=_TOKEN, restart_daemon=lambda: calls.append(1)
+    )
+    async with httpx.AsyncClient(
+        transport=httpx.ASGITransport(app=app), base_url="http://console"
+    ) as c:
+        # sem token → 401 e o reinício NÃO dispara
+        assert (await c.post("/restart")).status_code == 401
+        assert calls == []
+        # com bearer → 200 {"restarting": true} e o stub foi chamado 1x
+        ok = await c.post("/restart", headers=_AUTH)
+        assert ok.status_code == 200 and ok.json() == {"restarting": True}
+        assert calls == [1]
+
+
 async def test_issue_provider_switch_persiste_e_sinaliza_restart(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
@@ -159,6 +202,236 @@ async def test_issue_provider_switch_persiste_e_sinaliza_restart(
         ).status_code == 400
         assert (await c.put("/issue-provider", json={"value": "native"})).status_code == 401
         assert (await c.get("/issue-provider")).status_code == 401
+
+
+async def test_forge_switch_persiste_e_sinaliza_restart(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    # espelha EXATAMENTE o teste de /issue-provider, mas para o eixo do code forge (trilha Q, #456).
+    monkeypatch.setenv("ROBOTO_FORGE", "github")
+    monkeypatch.delenv("GITHUB_API_TOKEN", raising=False)
+    monkeypatch.delenv("ROBOTO_GIT_TRANSPORT", raising=False)
+    store = InMemoryStore()
+    hdr = {"authorization": f"Bearer {_TOKEN}"}
+    # gitlab CONFIGURADO (credencial presente) → selecionável; o default github segue byte-idêntico.
+    app = build_console(
+        store, tenant="acme", token=_TOKEN, forge="github",
+        forges_configured=("github", "gitlab"),
+    )
+    async with httpx.AsyncClient(
+        transport=httpx.ASGITransport(app=app), base_url="http://console"
+    ) as c:
+        got = (await c.get("/forge", headers=hdr)).json()
+        assert got["running"] == "github" and got["saved"] == "github"
+        assert got["pending_restart"] is False
+        assert got["options"] == ["github", "gitlab"]
+        assert got["configured"] == ["github", "gitlab"]
+        # a credencial git MORA neste card (#455): sem token/chave ⇒ flags false; transporte https.
+        assert got["token_set"] is False and got["transport"] == "https"
+        assert got["ssh_key_set"] is False and got["ssh_public_key"] == ""
+        # trocar p/ gitlab: PERSISTE e sinaliza restart; forge EM EXECUÇÃO não muda (vale no boot).
+        sw = await c.put("/forge", json={"value": "gitlab"}, headers=hdr)
+        assert sw.status_code == 200
+        body = sw.json()
+        assert body["running"] == "github" and body["saved"] == "gitlab"
+        assert body["pending_restart"] is True
+        assert (await store.get_app_config())["ROBOTO_FORGE"] == "gitlab"
+        # github também é aceito e persiste.
+        back = await c.put("/forge", json={"value": "github"}, headers=hdr)
+        assert back.status_code == 200 and back.json()["saved"] == "github"
+        # sem token → 401 em GET e PUT.
+        assert (await c.put("/forge", json={"value": "gitlab"})).status_code == 401
+        assert (await c.get("/forge")).status_code == 401
+
+
+async def test_forge_rejects_unconfigured_gitlab_with_cred_hint(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setenv("ROBOTO_FORGE", "github")
+    store = InMemoryStore()
+    hdr = {"authorization": f"Bearer {_TOKEN}"}
+    # só github configurado (default, byte-idêntico) → gitlab NÃO selecionável.
+    app = build_console(store, tenant="acme", token=_TOKEN, forge="github")
+    async with httpx.AsyncClient(
+        transport=httpx.ASGITransport(app=app), base_url="http://console"
+    ) as c:
+        got = (await c.get("/forge", headers=hdr)).json()
+        assert got["configured"] == ["github"]
+        # gitlab sem credencial → 400 com a dica das env vars (nomeia GITLAB_TOKEN/HOST).
+        rej = await c.put("/forge", json={"value": "gitlab"}, headers=hdr)
+        assert rej.status_code == 400
+        assert "gitlab" in rej.json()["error"] and "GITLAB_TOKEN" in rej.json()["error"]
+        # forge totalmente desconhecido → 400 genérico.
+        assert (await c.put("/forge", json={"value": "xpto"}, headers=hdr)).status_code == 400
+
+
+def test_normalize_repo_forms() -> None:
+    # as 4 formas aceitas → canônico owner/repo + grupo aninhado do GitLab.
+    assert normalize_repo("https://github.com/owner/repo") == "owner/repo"
+    assert normalize_repo("https://github.com/owner/repo.git") == "owner/repo"
+    assert normalize_repo("https://gitlab.example.com/owner/repo/") == "owner/repo"
+    assert normalize_repo("git@github.com:owner/repo.git") == "owner/repo"
+    assert normalize_repo("  owner/repo  ") == "owner/repo"
+    assert normalize_repo("owner/repo.git") == "owner/repo"
+    # grupo aninhado do GitLab (2+ segmentos) É válido → caminho completo.
+    assert normalize_repo("https://gitlab.com/group/sub/project") == "group/sub/project"
+    assert normalize_repo("group/sub/project") == "group/sub/project"
+    # inválidos: vazio, sem "/", só 1 segmento → ValueError nomeando a origin.
+    for bad in ("", "   ", "semdbarra", "https://github.com/soowner"):
+        with pytest.raises(ValueError, match="origin inválido"):
+            normalize_repo(bad)
+
+
+async def test_repos_get_e_put_normaliza_persiste_e_sinaliza_restart(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    # pré-seta via monkeypatch p/ AUTO-RESTAURAR no teardown (o handler muta os.environ direto).
+    monkeypatch.setenv("ROBOTO_REPOS", "acme/app")
+    monkeypatch.setenv("ROBOTO_DEFAULT_REPO", "acme/app")
+    monkeypatch.delenv("GITHUB_API_TOKEN", raising=False)
+    store = InMemoryStore()
+    hdr = {"authorization": f"Bearer {_TOKEN}"}
+    app = build_console(
+        store, tenant="acme", token=_TOKEN,
+        repos=["acme/app"], default_repo="acme/app", github_token_set=False,
+    )
+    async with httpx.AsyncClient(
+        transport=httpx.ASGITransport(app=app), base_url="http://console"
+    ) as c:
+        # GET: os repos/default bootados; sem troca ⇒ nada pendente. A credencial git MUDOU pro card
+        # "Code forge" (/forge) — /repos não traz mais token/transporte/ssh.
+        got = (await c.get("/repos", headers=hdr)).json()
+        assert got["repos"] == ["acme/app"] and got["default"] == "acme/app"
+        assert got["options_source"] == "manual"
+        assert got["pending_restart"] is False
+        assert "token_set" not in got and "transport" not in got
+        assert "ssh_key_set" not in got and "ssh_public_key" not in got
+        # PUT: a URL normaliza p/ acme/app; persiste ROBOTO_REPOS/ROBOTO_DEFAULT_REPO e ecoa.
+        put = await c.put(
+            "/repos",
+            json={
+                "repos": ["https://github.com/acme/app", "acme/api"],
+                "default": "acme/app",
+            },
+            headers=hdr,
+        )
+        assert put.status_code == 200
+        body = put.json()
+        assert body["repos"] == ["acme/app", "acme/api"] and body["default"] == "acme/app"
+        assert body["pending_restart"] is True  # conjunto salvo difere do bootado
+        cfg = await store.get_app_config()
+        assert cfg["ROBOTO_REPOS"] == "acme/app,acme/api"
+        assert cfg["ROBOTO_DEFAULT_REPO"] == "acme/app"
+        # origin inválida → 400 nomeando a origin; default fora do conjunto → 400.
+        bad = await c.put(
+            "/repos", json={"repos": ["semdbarra"], "default": "semdbarra"}, headers=hdr
+        )
+        assert bad.status_code == 400 and "origin inválido" in bad.json()["error"]
+        out = await c.put(
+            "/repos", json={"repos": ["acme/app"], "default": "acme/other"}, headers=hdr
+        )
+        assert out.status_code == 400 and "acme/other" in out.json()["error"]
+        # sem token → 401 em GET e PUT.
+        assert (await c.get("/repos")).status_code == 401
+        assert (await c.put("/repos", json={"repos": ["a/b"], "default": "a/b"})).status_code == 401
+
+
+async def test_forge_put_token_persiste_e_marca_definido(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    # a credencial git MIGROU pro card "Code forge" (#455): o token vai pelo PUT /forge.
+    monkeypatch.setenv("ROBOTO_FORGE", "github")
+    monkeypatch.delenv("GITHUB_API_TOKEN", raising=False)
+    store = InMemoryStore()
+    hdr = {"authorization": f"Bearer {_TOKEN}"}
+    app = build_console(store, tenant="acme", token=_TOKEN, forge="github")
+    async with httpx.AsyncClient(
+        transport=httpx.ASGITransport(app=app), base_url="http://console"
+    ) as c:
+        assert (await c.get("/forge", headers=hdr)).json()["token_set"] is False
+        put = await c.put(
+            "/forge",
+            json={"value": "github", "token": "ghp_x"},
+            headers=hdr,
+        )
+        assert put.status_code == 200
+        body = put.json()
+        # token NUNCA é ecoado; só o sinal token_set vira true.
+        assert body["token_set"] is True
+        assert "ghp_x" not in put.text and "token" not in body
+        # GITHUB_API_TOKEN persistiu no app_config.
+        assert (await store.get_app_config())["GITHUB_API_TOKEN"] == "ghp_x"
+
+
+async def test_forge_ssh_keygen_gera_persiste_e_nao_ecoa_privada(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    # keygen MIGROU pro card "Code forge" (#455): POST /forge/ssh-keygen (não mais /repos/...).
+    monkeypatch.setenv("ROBOTO_FORGE", "github")
+    monkeypatch.delenv("ROBOTO_SSH_PRIVATE_KEY", raising=False)
+    monkeypatch.delenv("ROBOTO_SSH_PUBLIC_KEY", raising=False)
+    store = InMemoryStore()
+    hdr = {"authorization": f"Bearer {_TOKEN}"}
+    app = build_console(store, tenant="acme", token=_TOKEN, forge="github")
+    async with httpx.AsyncClient(
+        transport=httpx.ASGITransport(app=app), base_url="http://console"
+    ) as c:
+        resp = await c.post("/forge/ssh-keygen", headers=hdr)
+        assert resp.status_code == 200
+        body = resp.json()
+        # devolve a PÚBLICA (ssh-ed25519 …) e SÓ ela — nada de privada no JSON.
+        assert body["public_key"].startswith("ssh-ed25519 ")
+        assert list(body.keys()) == ["public_key"]
+        assert "PRIVATE KEY" not in resp.text
+        # privada persistida (selada em repouso pela store) + pública tb no app_config.
+        cfg = await store.get_app_config()
+        assert "PRIVATE KEY" in cfg["ROBOTO_SSH_PRIVATE_KEY"]
+        assert cfg["ROBOTO_SSH_PUBLIC_KEY"] == body["public_key"]
+        # GET /forge reflete: ssh_key_set=true + a pública exposta; token nunca.
+        got = (await c.get("/forge", headers=hdr)).json()
+        assert got["ssh_key_set"] is True
+        assert got["ssh_public_key"] == body["public_key"]
+        # a rota antiga sumiu (405/404), e sem token → 401.
+        assert (await c.post("/repos/ssh-keygen", headers=hdr)).status_code in (404, 405)
+        assert (await c.post("/forge/ssh-keygen")).status_code == 401
+
+
+async def test_forge_put_transport_ssh_persiste_e_valida(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    # transporte git MIGROU pro card "Code forge" (#455): vai pelo PUT /forge.
+    monkeypatch.setenv("ROBOTO_FORGE", "github")
+    monkeypatch.delenv("ROBOTO_GIT_TRANSPORT", raising=False)
+    monkeypatch.delenv("ROBOTO_SSH_PRIVATE_KEY", raising=False)
+    monkeypatch.delenv("ROBOTO_SSH_PUBLIC_KEY", raising=False)
+    store = InMemoryStore()
+    hdr = {"authorization": f"Bearer {_TOKEN}"}
+    app = build_console(store, tenant="acme", token=_TOKEN, forge="github", git_transport="https")
+    async with httpx.AsyncClient(
+        transport=httpx.ASGITransport(app=app), base_url="http://console"
+    ) as c:
+        # GET inicial: transporte https (default), sem chave, nada pendente.
+        got = (await c.get("/forge", headers=hdr)).json()
+        assert got["transport"] == "https"
+        assert got["ssh_key_set"] is False and got["ssh_public_key"] == ""
+        assert got["pending_restart"] is False
+        # PUT transport=ssh: persiste ROBOTO_GIT_TRANSPORT + marca pending (difere do boot https).
+        put = await c.put(
+            "/forge",
+            json={"value": "github", "transport": "ssh"},
+            headers=hdr,
+        )
+        assert put.status_code == 200
+        body = put.json()
+        assert body["transport"] == "ssh" and body["pending_restart"] is True
+        assert (await store.get_app_config())["ROBOTO_GIT_TRANSPORT"] == "ssh"
+        # transporte inválido → 400.
+        bad = await c.put(
+            "/forge",
+            json={"value": "github", "transport": "bogus"},
+            headers=hdr,
+        )
+        assert bad.status_code == 400 and "transporte inválido" in bad.json()["error"]
 
 
 async def test_issue_status_map_edita_persiste_e_sinaliza_restart(
@@ -339,6 +612,18 @@ def test_extract_proposal_fallback_without_markers() -> None:
     # mensagem de erro de modelo NÃO vira proposta (refino falho → vazio, não o texto do erro)
     err = "There's an issue with the selected model (claude-opus-5-5). It may not exist..."
     assert _extract_proposal([err]) == ""
+
+
+def test_extract_proposal_ignora_status_placeholder() -> None:
+    # #455: refino que falhou (ex.: 401) deixa só mensagens de STATUS/placeholder — NÃO pode virar
+    # "Aplicar na issue" (o catch-all max-by-len devolvia o placeholder mais longo como proposta).
+    from roboto.web.console import _extract_proposal
+
+    msgs = [
+        "motor iniciado (fase=refine); aguardando atividade…",
+        "Proposta emitida (sem marcadores para validar o DoR).",
+    ]
+    assert _extract_proposal(msgs) == ""
 
 
 def test_legacy_viewer_has_pwa_and_cockpit_hooks() -> None:
@@ -670,6 +955,44 @@ async def test_issue_detail_with_dor() -> None:
         d = (await c.get("/issues/180", headers=_AUTH)).json()
         assert d["number"] == 180 and d["title"] == "issue #180"
         assert d["dor"]["ready"] is False and d["dor"]["missing"]  # DoR incompleto
+
+
+# corpo que passa o DoR estrutural: as 4 seções + 1 critério verificável sob 'Critérios de aceite'.
+_DOR_OK = (
+    "## Contexto\nblá\n## Escopo\nblá\n"
+    "## Critérios de aceite\n- [ ] faz X\n## DoD\nblá"
+)
+
+
+async def test_readiness_issue_pronta() -> None:
+    # balcão guiado de DoR (#455): issue completa → ready:true, missing:[] (determinístico).
+    store = InMemoryStore()
+    src = _FakeIssues([], body=_DOR_OK)
+    async with _console(store, issues=src, default_repo="acme/app") as c:
+        r = await c.get("/issues/180/readiness", headers=_AUTH)
+        assert r.status_code == 200
+        d = r.json()
+        assert d["ready"] is True and d["missing"] == []
+        assert d["blockers"] == []
+        assert d["has_pending_proposal"] is False and d["pending_execution_id"] is None
+
+
+async def test_readiness_issue_incompleta() -> None:
+    # issue vazia → ready:false com as seções que faltam (Contexto/Escopo/Critérios/DoD).
+    store = InMemoryStore()
+    src = _FakeIssues([], body="corpo sem seções nem critérios")
+    async with _console(store, issues=src, default_repo="acme/app") as c:
+        d = (await c.get("/issues/180/readiness", headers=_AUTH)).json()
+        assert d["ready"] is False
+        assert any("Contexto" in m for m in d["missing"])
+        assert any("DoD" in m for m in d["missing"])
+
+
+async def test_readiness_requires_token() -> None:
+    store = InMemoryStore()
+    src = _FakeIssues([], body=_DOR_OK)
+    async with _console(store, issues=src, default_repo="acme/app") as c:
+        assert (await c.get("/issues/180/readiness")).status_code == 401
 
 
 async def test_issue_refine_returns_question() -> None:
@@ -1134,3 +1457,272 @@ async def test_models_catalog_sem_live_accounts_vazio_e_exige_auth() -> None:
         assert (await c.get("/models/catalog")).status_code == 401
         data = (await c.get("/models/catalog", headers=_AUTH)).json()
         assert data == {"catalog": {}}
+
+
+# --- allowlist do secret-scan (H, #455): GET/POST/DELETE + 400 quando vazio ----------------------
+from roboto.app.live_secret_allowlist import LiveSecretAllowlist  # noqa: E402
+
+_FB = "AIza" + "C" * 35  # Firebase Web API key de formato válido (pública por design)
+
+
+def _client_allowlist(store: InMemoryStore) -> httpx.AsyncClient:
+    al = LiveSecretAllowlist(store, lambda: _T0, [])
+    app = build_console(store, tenant="acme", token=_TOKEN, live_secret_allowlist=al)
+    return httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://console")
+
+
+async def test_secret_allowlist_get_post_delete_fluxo_e_redacao() -> None:
+    store = InMemoryStore()
+    async with _client_allowlist(store) as c:
+        assert (await c.get("/secret-allowlist")).status_code == 401  # exige auth
+        assert (await c.get("/secret-allowlist", headers=_AUTH)).json() == {"allowlist": []}
+        # POST com valor público → entra, mas vem REDIGIDO (nunca o literal inteiro)
+        r = await c.post(
+            "/secret-allowlist", headers=_AUTH,
+            json={"value": _FB, "note": "Firebase Web key — pública"},
+        )
+        assert r.status_code == 200
+        items = r.json()["allowlist"]
+        assert len(items) == 1
+        assert _FB not in str(items[0]["value_redacted"]) and items[0]["has_value"] is True
+        entry_id = items[0]["id"]
+        # DELETE pelo id → lista volta a vazia
+        d = await c.delete(f"/secret-allowlist/{entry_id}", headers=_AUTH)
+        assert d.status_code == 200 and d.json() == {"allowlist": []}
+
+
+async def test_secret_allowlist_post_sem_value_nem_path_da_400() -> None:
+    store = InMemoryStore()
+    async with _client_allowlist(store) as c:
+        r = await c.post("/secret-allowlist", headers=_AUTH, json={"note": "sem alvo"})
+        assert r.status_code == 400
+        assert "valor" in r.json()["error"].lower() or "caminho" in r.json()["error"].lower()
+
+
+async def test_secret_allowlist_indisponivel_sem_motor_409() -> None:
+    store = InMemoryStore()
+    async with _client(store) as c:  # build_console sem live_secret_allowlist
+        assert (await c.get("/secret-allowlist", headers=_AUTH)).status_code == 409
+
+
+async def _seed_blocked(store: InMemoryStore, path: str) -> int:
+    """Run FAILED com evento de bloqueio do secret-scan carregando ``path`` (#455)."""
+    from roboto.app.secret_scan import SECRET_PATHS_MARKER
+
+    run_id = await _seed(store, key="blk")
+    await store.append_session_event(
+        "acme", run_id, "message", _T0,
+        text=(
+            "🔒 secret-scan bloqueou o push: possível segredo no diff — GitHub token [ghp_…***] "
+            f"em {path}. {SECRET_PATHS_MARKER}{path}"
+        ),
+        author="system",
+    )
+    await store.set_state(run_id, RunState.FAILED, _T0)
+    return run_id
+
+
+async def test_run_detail_expoe_secret_paths() -> None:
+    store = InMemoryStore()
+    run_id = await _seed_blocked(store, "src/lib/firebase.ts")
+    async with _client(store) as c:
+        body = (await c.get(f"/executions/{run_id}", headers=_AUTH)).json()
+        assert body["secret_blocked"] is True
+        assert body["secret_paths"] == ["src/lib/firebase.ts"]
+
+
+async def test_liberar_falso_positivo_allowlist_por_caminho_evento_reenfileira() -> None:
+    store = InMemoryStore()
+    al = LiveSecretAllowlist(store, lambda: _T0, [])
+    run_id = await _seed_blocked(store, "src/lib/firebase.ts")
+    app = build_console(store, tenant="acme", token=_TOKEN, live_secret_allowlist=al)
+    async with httpx.AsyncClient(
+        transport=httpx.ASGITransport(app=app), base_url="http://console"
+    ) as c:
+        r = await c.post(f"/executions/{run_id}/allow-secret", headers=_AUTH)
+        assert r.status_code == 200 and r.json()["state"] == str(RunState.QUEUED)
+    # (a) allowlist ganhou uma entrada POR CAMINHO (nunca por valor cru)
+    snap = al.snapshot()
+    assert len(snap) == 1 and snap[0]["path"] == "src/lib/firebase.ts"
+    assert snap[0]["has_value"] is False and "falso-positivo" in str(snap[0]["note"])
+    # (b) emitiu o evento 🔓 na timeline (item da conversa, author human)
+    events = await store.session_events(run_id, 0, 50)
+    liberado = next(e for e in events if e.text.startswith("🔓"))
+    assert "src/lib/firebase.ts" in liberado.text and liberado.author == "human"
+    # (c) re-enfileirou (attempt+1) e manteve o override one-time
+    assert store._runs[run_id].state is RunState.QUEUED  # type: ignore[attr-defined]
+    assert await store.is_secret_allowed(run_id) is True
+
+
+async def test_secret_blocked_false_apos_liberar_mesmo_run_falhando_de_novo() -> None:
+    # regressão (#455): o evento `🔒 bloqueou` é append-only. Se o re-run falhava por OUTRO motivo
+    # (ex.: OAuth), secret_blocked voltava true e o balão reaparecia → operador liberava em loop pro
+    # mesmo arquivo. Depois de liberado (override durável), nunca mais oferece.
+    store = InMemoryStore()
+    al = LiveSecretAllowlist(store, lambda: _T0, [])
+    run_id = await _seed_blocked(store, "src/lib/firebase.ts")
+    app = build_console(store, tenant="acme", token=_TOKEN, live_secret_allowlist=al)
+    async with httpx.AsyncClient(
+        transport=httpx.ASGITransport(app=app), base_url="http://console"
+    ) as c:
+        await c.post(f"/executions/{run_id}/allow-secret", headers=_AUTH)
+        # re-run falha de novo por outro motivo → FAILED, com o bloqueio ainda no histórico
+        await store.set_state(run_id, RunState.FAILED, _T0)
+        body = (await c.get(f"/executions/{run_id}", headers=_AUTH)).json()
+    assert body["secret_blocked"] is False  # já liberado → NÃO oferece de novo
+
+
+async def test_liberar_sem_motor_com_caminhos_degrada_409() -> None:
+    # paths barrados + allowlist indisponível (sem motor) → 409 claro, sem crashar.
+    store = InMemoryStore()
+    run_id = await _seed_blocked(store, "src/lib/firebase.ts")
+    async with _client(store) as c:  # build_console sem live_secret_allowlist
+        r = await c.post(f"/executions/{run_id}/allow-secret", headers=_AUTH)
+        assert r.status_code == 409 and "allowlist" in r.json()["error"]
+
+
+# --- VS Code web (code-server, #455): GET /vscode + POST start/stop (degrade sem docker) ----------
+from roboto.app import vscode_control  # noqa: E402
+
+
+async def test_vscode_get_shape_e_auth() -> None:
+    store = InMemoryStore()
+    async with _client(store) as c:
+        assert (await c.get("/vscode")).status_code == 401  # exige auth
+        body = (await c.get("/vscode", headers=_AUTH)).json()
+        assert set(body) == {"running", "url"}  # sempre {running, url}
+        assert isinstance(body["running"], bool) and body["url"]
+
+
+async def test_vscode_start_stop_degradam_sem_docker(monkeypatch: pytest.MonkeyPatch) -> None:
+    # sem docker no container → os handlers devolvem 500 com o motivo (NÃO crasham).
+    def boom(*_a: object, **_k: object) -> tuple[int, str]:
+        raise FileNotFoundError
+
+    monkeypatch.setattr(vscode_control.subprocess, "run", boom)
+    store = InMemoryStore()
+    async with _client(store) as c:
+        r = await c.post("/vscode/start", headers=_AUTH)
+        assert r.status_code == 500 and "docker" in r.json()["error"].lower()
+        r2 = await c.post("/vscode/stop", headers=_AUTH)
+        assert r2.status_code == 500
+        # sem token → 401
+        assert (await c.post("/vscode/start")).status_code == 401
+
+
+# --- card do motor à prova de erro + roteamento visível (#455) ------------------------------------
+from starlette.applications import Starlette  # noqa: E402
+
+from roboto.app.live_models import LiveModels  # noqa: E402
+from roboto.llm.openrouter import OpenRouterGateway  # noqa: E402
+
+
+def _live_models(store: InMemoryStore, *extras: ProviderAccount) -> LiveModels:
+    registry = merge_accounts(default_openrouter_account("or-key"), extras)
+    return LiveModels(store, OpenRouterGateway("k"), lambda: _T0, {}, accounts=registry)
+
+
+def _models_app(store: InMemoryStore, *extras: ProviderAccount) -> Starlette:
+    return build_console(
+        store, tenant="acme", token=_TOKEN, live_models=_live_models(store, *extras)
+    )
+
+
+async def test_models_get_inclui_engine_accounts_e_routing() -> None:
+    store = InMemoryStore()
+    sub = ProviderAccount(
+        id="max", kind=ProviderKind.ANTHROPIC_SUBSCRIPTION, label="Claude Max", oauth_token="oat"
+    )
+    app = _models_app(store, sub)
+    async with httpx.AsyncClient(
+        transport=httpx.ASGITransport(app=app), base_url="http://console"
+    ) as c:
+        stages = (await c.get("/models", headers=_AUTH)).json()["stages"]
+        eng = next(s for s in stages if s["key"] == "ROBOTO_ENGINE_MODEL")
+        assert eng["is_engine"] is True
+        # contas capazes de motor entram no dropdown (assinatura Claude + OpenRouter/ccr)
+        ids = {a["id"] for a in eng["engine_accounts"]}
+        assert "max" in ids and "openrouter" in ids
+        assert eng["routing"]  # tem rótulo de roteamento (etapa de motor)
+        # etapa de gateway segue com a forma antiga (sem engine_accounts/routing)
+        cheap = next(s for s in stages if s["key"] == "CHEAP_MODEL")
+        assert "engine_accounts" not in cheap and "routing" not in cheap
+
+
+async def test_models_put_bloqueia_prefixo_sem_conta_e_modelo_vazio() -> None:
+    store = InMemoryStore()
+    sub = ProviderAccount(
+        id="max", kind=ProviderKind.ANTHROPIC_SUBSCRIPTION, label="Claude Max", oauth_token="oat"
+    )
+    app = _models_app(store, sub)
+    async with httpx.AsyncClient(
+        transport=httpx.ASGITransport(app=app), base_url="http://console"
+    ) as c:
+        # 'max,' (modelo vazio após a vírgula) → 400 com a dica do exemplo
+        r = await c.put("/models", json={"ROBOTO_ENGINE_MODEL": "max,"}, headers=_AUTH)
+        assert r.status_code == 400 and "depois da vírgula" in r.json()["error"]
+        # prefixo que não é conta de motor → 400
+        r = await c.put("/models", json={"ROBOTO_ENGINE_MODEL": "naoexiste,sonnet"}, headers=_AUTH)
+        assert r.status_code == 400 and "não existe ou não é conta de motor" in r.json()["error"]
+        # nada foi persistido (validação ANTES de aplicar)
+        assert "ROBOTO_ENGINE_MODEL" not in (await store.get_app_config())
+
+
+async def test_models_put_aceita_conta_valida_e_modelo_de_gateway() -> None:
+    store = InMemoryStore()
+    sub = ProviderAccount(
+        id="max", kind=ProviderKind.ANTHROPIC_SUBSCRIPTION, label="Claude Max", oauth_token="oat"
+    )
+    app = _models_app(store, sub)
+    async with httpx.AsyncClient(
+        transport=httpx.ASGITransport(app=app), base_url="http://console"
+    ) as c:
+        # conta de motor válida com modelo → ok + roteamento mostra a assinatura
+        r = await c.put("/models", json={"ROBOTO_ENGINE_MODEL": "max,sonnet"}, headers=_AUTH)
+        assert r.status_code == 200
+        eng = next(s for s in r.json()["stages"] if s["key"] == "ROBOTO_ENGINE_MODEL")
+        assert "assinatura Claude" in str(eng["routing"]) and "sonnet" in str(eng["routing"])
+        assert (await store.get_app_config())["ROBOTO_ENGINE_MODEL"] == "max,sonnet"
+        # modelo de gateway puro (sem vírgula) segue permitido
+        r = await c.put(
+            "/models", json={"ROBOTO_ENGINE_MODEL": "qwen/qwen3-coder"}, headers=_AUTH
+        )
+        assert r.status_code == 200
+
+
+async def test_executions_list_resolve_parent_issue_do_pr() -> None:
+    # #455: review/correct têm issue_id = nº do PR → o /executions resolve a issue-MÃE (quem abriu o
+    # PR via execution_pr) p/ o mapa agrupar sob ela, não num "#PR" solto.
+    store = InMemoryStore()
+    impl, _ = await store.insert_run_if_absent(
+        GithubEvent(
+            tenant="acme", repo="acme/app", issue_id="625", agent="impl", idempotency_key="impl625"
+        ),
+        _T0,
+    )
+    await store.set_execution_pr(impl.id, 644, "https://gh/acme/app/pull/644", "diff", _T0)
+    review, _ = await store.insert_run_if_absent(
+        GithubEvent(
+            tenant="acme", repo="acme/app", issue_id="644", agent="review", idempotency_key="rev644"
+        ),
+        _T0,
+    )
+    async with _client(store) as c:
+        items = (await c.get("/executions", headers=_AUTH)).json()["executions"]
+    by_id = {it["id"]: it for it in items}
+    assert by_id[review.id]["parent_issue"] == "625"  # review do PR 644 → issue-mãe 625
+    assert by_id[impl.id].get("parent_issue") is None  # run normal não ganha parent
+
+
+async def test_execution_prs_bulk() -> None:
+    store = InMemoryStore()
+    def _ev(iid: str, key: str) -> GithubEvent:
+        return GithubEvent(
+            tenant="acme", repo="acme/app", issue_id=iid, agent="impl", idempotency_key=key
+        )
+
+    r1, _ = await store.insert_run_if_absent(_ev("1", "a"), _T0)
+    r2, _ = await store.insert_run_if_absent(_ev("2", "b"), _T0)
+    await store.set_execution_pr(r1.id, 10, "u", "d", _T0)
+    prs = await store.execution_prs([r1.id, r2.id, 999])
+    assert set(prs) == {r1.id} and prs[r1.id].number == 10

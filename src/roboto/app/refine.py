@@ -17,6 +17,7 @@ from roboto.agents.refiner import IssueDraft, converse
 from roboto.agents.review import check_issue_readiness, review_issue_semantics
 from roboto.app.metering import MeteredGateway
 from roboto.channels.model import InboundMessage, MessageKind
+from roboto.issues.forge_urls import issue_url
 from roboto.llm.port import ModelGateway, Transcriber
 from roboto.orchestrator.model import Error, GithubEvent, InteractionKind, Run, RunState
 from roboto.orchestrator.store import Store
@@ -70,6 +71,7 @@ async def refine_to_issue(
 async def discuss_issue(
     msg: InboundMessage, *, repo: str, number: int, title: str, body: str,
     store: Store, now: datetime,
+    forge: str = "github", forge_host: str = "",  # URL de display por forge (Q6); default = github
 ) -> Result[Run, Error]:
     """Fala sobre issue que JÁ existe (D30): ABRE trazendo os detalhes dela (determinístico) e
     pergunta o que o humano quer; a conversa segue no reply -> propõe edição com o OK."""
@@ -93,7 +95,7 @@ async def discuss_issue(
     await store.answer_interaction(seed.id, seed_text, msg.user_id, now)
 
     # abertura DETERMINÍSTICA: traz os detalhes fiéis (sem LLM, sem alucinar) e pergunta a intenção
-    url = f"https://github.com/{repo}/issues/{number}"
+    url = issue_url(forge, repo, number, host=forge_host)
     opening = _issue_opening(number, title, body, url)
     inter = await store.create_interaction(
         msg.tenant, run.id, InteractionKind.QUESTION, opening, [], now

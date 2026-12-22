@@ -93,3 +93,63 @@ async def test_triar_gateway_falha_degrada_conservador() -> None:
     t = await triar_ci("erro", [], "", _Gw("", fail=True))
     assert t.categoria == CAT_INFRA
     assert acao_ci(t) == ACAO_ESCALAR
+
+
+async def test_override_deterministico_pnpm_audit_vira_dep_seguranca() -> None:
+    # #475: o modelo classificou ERRADO (infra_flaky), mas o log tem `pnpm audit` e o PR NÃO tocou
+    # deps → override determinístico p/ dependencia_seguranca (conf alta) → a política ABRE a issue
+    # de fix (não escala-e-abandona, que foi o erro do #646).
+    from roboto.app.ci_triage import ACAO_ABRIR_ISSUE
+
+    gw = _Gw("CATEGORIA: infra_flaky\nNOSSO: nao\nCONFIANCA: media\nDEDUP: x")
+    t = await triar_ci(
+        "verify: scan falhou — pnpm audit --audit-level=high: 3 Vulnerable versions",
+        changed_files=["apps/web/src/coupon.ts"],
+        diff="+++ b/apps/web/src/coupon.ts\n+code",
+        gateway=gw,
+    )
+    assert t.categoria == CAT_SEGURANCA
+    assert t.nosso is False and t.confianca == "alta"
+    assert acao_ci(t) == ACAO_ABRIR_ISSUE
+
+
+async def test_override_nao_dispara_se_pr_tocou_deps() -> None:
+    # se o PR mexeu em package.json, a vuln pode ser DELE (nosso) → confia no modelo, sem override.
+    gw = _Gw("CATEGORIA: nosso_codigo\nNOSSO: sim\nCONFIANCA: alta")
+    t = await triar_ci(
+        "pnpm audit --audit-level=high: 1 vulnerability",
+        changed_files=["package.json"],
+        diff="+++ b/package.json\n+dep",
+        gateway=gw,
+    )
+    assert t.categoria == CAT_NOSSO  # sem override determinístico; o modelo manda
+
+
+async def test_override_erro_cita_arquivo_do_pr_vira_nosso() -> None:
+    # #455/#652: o modelo chutou infra_flaky (viu "database/migrate"), MAS o log cita a migração que
+    # o PR adicionou → override determinístico p/ nosso_codigo (conf alta) → a política CORRIGE no
+    # PR (em vez de escalar-e-abandonar uma migração com SQL inválido).
+    gw = _Gw("CATEGORIA: infra_flaky\nNOSSO: nao\nCONFIANCA: alta\nDEDUP: db")
+    mig = "packages/db/prisma/migrations/20261219120000_coupon_reissue/migration.sql"
+    t = await triar_ci(
+        "verify: DB migrate\nApplying migration `20261219120000_coupon_reissue`\n"
+        "ERROR: functions in index predicate must be marked IMMUTABLE",
+        changed_files=[mig],
+        diff=f"+++ b/{mig}\n+sql",
+        gateway=gw,
+    )
+    assert t.categoria == CAT_NOSSO and t.nosso is True and t.confianca == "alta"
+    assert acao_ci(t) == ACAO_CORRIGIR
+
+
+async def test_override_nosso_nao_dispara_em_erro_alheio() -> None:
+    # guarda contra falso-positivo: erro de infra que NÃO cita arquivo do PR → segue infra (escala).
+    gw = _Gw("CATEGORIA: infra_flaky\nNOSSO: nao\nCONFIANCA: alta\nDEDUP: net")
+    t = await triar_ci(
+        "verify: ECONNREFUSED ao conectar no runner (timeout de rede)",
+        changed_files=["apps/web/src/lib/coupon-reissue.ts"],
+        diff="+++ b/apps/web/src/lib/coupon-reissue.ts\n+code",
+        gateway=gw,
+    )
+    assert t.categoria == CAT_INFRA  # não cita o arquivo → sem override
+    assert acao_ci(t) == ACAO_ESCALAR

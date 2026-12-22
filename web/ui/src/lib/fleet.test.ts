@@ -104,3 +104,21 @@ test('ordena: precisa-de-você/ao-vivo primeiro, depois por última atividade', 
   const convs = groupConversations(runs, null, {}, new Set())
   expect(convs[0].issueId).toBe('601') // live sobe mesmo sendo mais antigo
 })
+
+test('review/correct com parent_issue caem na conversa da issue-mãe (não "#PR" solto) (#455)', () => {
+  // impl da #625 abriu o PR #644; review/correct têm issue_id=644 + parent_issue="625".
+  const runs = [
+    run({ id: 1, issue_id: '625', agent: 'refine', state: 'done' }),
+    run({ id: 2, issue_id: '625', agent: 'impl', state: 'verifying' }),
+    run({ id: 3, issue_id: '644', agent: 'review', state: 'done', parent_issue: '625' }),
+    run({ id: 4, issue_id: '644', agent: 'correct', state: 'running', parent_issue: '625' }),
+  ]
+  const convs = groupConversations(runs, null, {}, new Set())
+  // UMA conversa (a #625), não duas (sem um "#644" solto)
+  expect(convs).toHaveLength(1)
+  const c = convs[0]
+  expect(c.issueId).toBe('625')
+  expect(c.phaseCount).toBe(4) // refino + impl + review + correct na MESMA conversa
+  expect(c.phaseAgent).toBe('correct') // fase atual = run mais recente
+  expect(c.latestRunId).toBe(4)
+})

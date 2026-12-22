@@ -8,6 +8,7 @@ não derruba o laço.
 from __future__ import annotations
 
 import asyncio
+import json
 import logging
 import os
 from collections.abc import Awaitable, Callable, Mapping
@@ -20,6 +21,7 @@ from roboto.agents.review import check_issue_readiness
 from roboto.app.code_intel_brief import code_intel_brief
 from roboto.app.deps import preserve_links
 from roboto.app.engine_loop import TurnOutcome, drive_turn
+from roboto.app.env_metrics import DiskMetrics
 from roboto.app.epic_closing import extract_children
 from roboto.app.epic_driver import drive_epic
 from roboto.app.epic_signal import assess_epic, epic_advisory
@@ -34,7 +36,7 @@ from roboto.engines.port import CodingEngine
 from roboto.issues.port import Issue, IssueId, IssueProvider
 from roboto.llm.decide import Decider
 from roboto.llm.port import ModelGateway, Transcriber
-from roboto.orchestrator.model import Error, GithubEvent, RunState
+from roboto.orchestrator.model import Error, GithubEvent, Run, RunState
 from roboto.orchestrator.store import Store
 from roboto.persona import anchor_line
 from roboto.result import Err, Ok, Result
@@ -63,6 +65,23 @@ def _marked_body(msgs: list[str]) -> str:
             if cleaned:
                 return cleaned
     return ""
+
+
+def _engine_auth_error(text: str) -> bool:
+    """A mensagem é um erro de AUTENTICAÇÃO do motor (assinatura OAuth)? Frases exatas do CLI — não
+    bare '401'/'oauth' (apareceriam em conteúdo legítimo). Um refino sem corpo + este erro = FALHA,
+    não 'proposta emitida'. #455"""
+    low = text.lower()
+    return any(
+        s in low
+        for s in (
+            "failed to authenticate",
+            "oauth access token",
+            "token has expired",
+            "oauth token revoked",
+            "re-authenticate to continue",
+        )
+    )
 
 
 def _refine_prompt(
@@ -233,6 +252,19 @@ async def process_refine_tick(
             "(vale dentro de subtítulos '### ...').\n\nCorpo anterior:\n" + body
         )
 
+    # refino FALHOU, não "concluído": o motor não produziu corpo E deixou um erro de autenticação
+    # (ex.: 401 OAuth expirado/revogado). Antes isso ia a DONE + "Proposta emitida" (status falso).
+    # Agora marca FAILED com o motivo — terminal igual (solta o lock), mas honesto. #455
+    if not body:
+        err = next((m for m in msgs if _engine_auth_error(m)), None)
+        if err:
+            await store.append_session_event(
+                run.tenant, run.id, "message", now(),
+                text=f"⚠️ refino falhou: o motor não autenticou — {err.strip()[:180]}",
+            )
+            await store.set_state(run.id, RunState.FAILED, now())
+            return
+
     # GATE DE VERIFICABILIDADE shift-left (Verifier's Law): classifica os Critérios de aceite.
     # Critério IRREDUTÍVEL (device físico real, QA manual, decisão de produto) → abre issue
     # needs-human JÁ AGORA (antes de gastar impl+correção) e a issue segue só no verificável. Mata o
@@ -319,6 +351,7 @@ async def process_driver_tick(
     budget_usd: float = 0.0,
     wip_limit: int = 0,
     autonomy: str = "free",
+    trigger_label: str = "",
 ) -> None:
     """Auto-advance do épico (régua de autonomia): o harness chama o próximo passo sozinho. No
     free/normal, re-roda o driver dos ÉPICOS abertos pra mover cada filha pela escada do passo —
@@ -356,11 +389,18 @@ async def process_driver_tick(
             return _as_rows(res.value) if isinstance(res, Ok) else []
 
         async def _is_active(n: int, _repo: str = repo) -> bool:
-            return any(
-                x.agent in ("impl", "refine") and x.repo == _repo and x.issue_id == str(n)
-                and x.state in active
-                for x in runs
-            )
+            # "não despachar": impl/refine RODANDO, OU já houve um impl que CONCLUIU (DONE). impl
+            # DONE = issue já implementada (PR aberto/mergeado) ou no-op deliberado ("já feito/
+            # revalidado") — re-despachar gera o LOOP (#86→#90→#95 na mesma issue). Refine DONE NÃO
+            # bloqueia (refinada → segue pro impl). (#455)
+            for x in runs:
+                if x.repo != _repo or x.issue_id != str(n):
+                    continue
+                if x.agent in ("impl", "refine") and x.state in active:
+                    return True
+                if x.agent == "impl" and x.state is RunState.DONE:
+                    return True
+            return False
 
         async def _dispatch(n: int, _repo: str = repo) -> bool:
             # BACKOFF: issue que já falhou demais → não re-despacha (para o burn; chama humano).
@@ -379,6 +419,13 @@ async def process_driver_tick(
             # mesma régua do botão: esqueleto (DoR incompleto) → refine; pronta → impl.
             agent = "impl"
             got = await github.get_issue(IssueId.github(_repo, n))
+            # GATE OPT-IN POR LABEL (#484): com trigger_label setado, o driver só toca filhas que
+            # CARREGAM a label (ex.: `dogfood`). Vazio = reage a tudo (compat c/ arenavalendo). Sem
+            # isto, uma 2ª instância varria TODAS as issues do repo-alvo (bug do dogfood #484).
+            if trigger_label and isinstance(got, Ok):
+                labels = {str(x).lower() for x in got.value.labels}
+                if trigger_label.lower() not in labels:
+                    return False
             if isinstance(got, Ok):
                 if not check_issue_readiness(
                     IssueDraft(title=got.value.title, body=got.value.body)
@@ -419,6 +466,7 @@ async def process_stall_watchdog(
     store: Store, *, tenant: str, now: datetime, zombie_timeout_s: float,
     is_live: Callable[[int], bool], verbose: bool = False, workdir_root: str = "/work",
     max_retries: int = 1,
+    delivered: Callable[[Run], Awaitable[bool]] | None = None,
 ) -> list[int]:
     """Watchdog de RUN ZUMBI (fora do motor). O idle-timeout do motor vive DENTRO do processo; se
     ele morre calado (crash, OOM, saída sem FINISHED — ex.: motor abriu o PR mas não sinalizou),
@@ -439,6 +487,19 @@ async def process_stall_watchdog(
         last = await store.last_session_event_at(r.id) or r.updated_at
         silencio = (now - last).total_seconds()
         if silencio > zombie_timeout_s:
+            # ENTREGUE? (#485): run mudo que JÁ empurrou sua branch / abriu PR NÃO é zumbi — o motor
+            # concluiu e só não sinalizou FINISHED. Re-tentar aqui APAGARIA o worktree e FALHARIA o
+            # run embora o PR exista (foi o run 5 do dogfood: PR #485 aberto, run marcado failed).
+            # Detecta a entrega e marca DONE — o fluxo normal de PR/review assume daqui.
+            if delivered is not None and await delivered(r):
+                await store.append_session_event(
+                    r.tenant, r.id, "message", now,
+                    text="✅ watchdog: run mudo mas a branch/PR JÁ foi entregue — marco DONE (sem "
+                    "re-tentar; o PR segue no fluxo de review).",
+                )
+                await store.set_state(r.id, RunState.DONE, now)
+                log.info("watchdog: run %s (issue %s) mudo porém ENTREGUE → DONE", r.id, r.issue_id)
+                continue
             motivo = (
                 f"watchdog: run RUNNING sem evento há {int(silencio)}s "
                 f"(> {int(zombie_timeout_s)}s) — processo do motor morto/sumido"
@@ -500,6 +561,77 @@ async def process_worktree_reaper(
     return out
 
 
+async def process_hygiene_tick(
+    store: Store,
+    *,
+    tenant: str,
+    now: Callable[[], datetime],
+    disk_reader: Callable[[], DiskMetrics | None] | None = None,
+    docker: Callable[[list[str]], tuple[int, str]] | None = None,
+    gc_pct: float = 85.0,
+    cache_cap_gb: float = 20.0,
+    worktree_max_age_days: int = 7,
+    workdir_root: str = "/work",
+) -> dict[str, object] | None:
+    """Agente de higiene PERIÓDICO (#472): monitora o disco e, SÓ quando aperta, roda o GC do docker
+    + o reaper de worktrees velhos. DETERMINÍSTICO (limiar, nunca LLM) e AUDITADO.
+
+    Barato no caso comum: uma leitura de disco. Disco < ``gc_pct`` (ou ilegível) → no-op. Disco ≥
+    ``gc_pct`` → orquestra as OPERAÇÕES JÁ EXISTENTES (``hygiene.gc_docker`` + ``reap_worktrees``) —
+    não reimplementa limpeza — e PERSISTE o 'última limpeza' (``HYGIENE_LAST_RUN`` no app_config:
+    ``{at, freed_gb, summary}``) p/ o cockpit mostrar. REUSA o leitor de disco do ``env_metrics`` e
+    o ``_docker`` do ``service_provision`` (injetáveis → testável sem disco/docker real).
+
+    Degrada com elegância: docker/disco ausente vira log + no-op, NUNCA derruba o daemon (o
+    ``run_periodic`` também já isola o tick, mas aqui não contamos com isso — tratamos na fonte).
+    Devolve o registro gravado (ou ``None`` quando no-op), p/ observabilidade/teste."""
+    from roboto.app.env_metrics import read_disk
+    from roboto.app.hygiene import gc_docker, reap_worktrees
+    from roboto.app.service_provision import _docker as default_docker
+
+    log = logging.getLogger(__name__)
+    reader = disk_reader or (lambda: read_disk("/"))
+    try:
+        disco = reader()
+    except OSError as exc:  # leitor custom pode lançar; o default já degrada p/ None
+        log.warning("higiene: leitura de disco falhou (%s) — pulo o tick", type(exc).__name__)
+        return None
+    if disco is None:
+        return None  # disco ilegível → no-op (não sabemos; não limpamos à toa)
+    pct = disco.percent
+    if pct < gc_pct:
+        return None  # folgado: caso comum, só a leitura de disco (barato)
+
+    dk = docker or default_docker
+    # runs ATIVOS (não-terminais): o reaper por-idade NUNCA recolhe worktree de run vivo.
+    active_ids = {
+        r.id for r in await store.list_runs(tenant, 500)
+        if r.state not in (RunState.DONE, RunState.FAILED, RunState.ABANDONED)
+    }
+    # OPERAÇÕES já existentes/testadas (#469/#471) — este tick só orquestra + audita.
+    gc = gc_docker(dk, cache_cap_gb=cache_cap_gb)
+    reap = reap_worktrees(
+        workdir_root, max_age_days=worktree_max_age_days,
+        now=lambda: now().timestamp(), active_run_ids=active_ids,
+    )
+    freed = round(gc.freed_gb, 2)
+    partes: list[str] = [f"disco a {pct:g}% ≥ {gc_pct:g}%"]
+    if gc.total_removed():
+        partes.append(f"docker: {gc.total_removed()} item(ns), ~{freed:g} GB")
+    reaped = reap.total_removed()
+    if reaped:
+        partes.append(f"worktrees velhos: {reaped}")
+    erros = gc.errors + reap.errors
+    if erros:
+        partes.append(f"{len(erros)} degradação(ões)")
+    summary = " · ".join(partes)
+    record = {"at": now().isoformat(), "freed_gb": freed, "summary": summary}
+    # PERSISTE o 'última limpeza' (1 blob JSON no app_config — o mesmo mecanismo da config viva).
+    await store.set_app_config({"HYGIENE_LAST_RUN": json.dumps(record)}, now())
+    log.info("higiene: %s", summary)
+    return record
+
+
 async def poll_tick(
     channel: Channel,
     store: Store,
@@ -511,6 +643,7 @@ async def poll_tick(
     github: IssueProvider | None = None,
     tenant: str | None = None,
     engine_scope: bool = False,
+    forge: str = "github", forge_host: str = "",  # URL de display por forge (Q6); default = github
 ) -> None:
     # retoma o cursor persistido (D30): no restart não relê mensagens já processadas
     if tenant is not None:
@@ -524,6 +657,7 @@ async def poll_tick(
         result = await dispatch_inbound(
             msg, repo=repo, gateway=gateway, transcriber=transcriber,
             store=store, now=now(), github=github, engine_scope=engine_scope,
+            forge=forge, forge_host=forge_host,
         )
         if isinstance(result, Ok) and result.value.reply:
             await channel.send(OutboundMessage(chat_id=msg.chat_id, text=result.value.reply))
@@ -585,7 +719,7 @@ async def process_epic_review_tick(
     com um prompt de verificação read-only, parseia VEREDITO/LACUNAS e age via `act_on_verdict`
     (parecer / follow-up com circuit-breaker / fecha / escala)."""
     from roboto.app.epic_closing import act_on_verdict, extract_children, parse_conclusion
-    from roboto.app.git_ops import GitError, SubprocessGit
+    from roboto.app.git_ops import GitError, SubprocessGit, resolve_base
 
     moment = now()
     run = await store.claim_next_queued(tenant, moment, lease_seconds, agent="epic-review")
@@ -607,7 +741,9 @@ async def process_epic_review_tick(
     # RESETA o workdir p/ a BASE (ex.: develop) ANTES do motor LER — o /work é compartilhado e pode
     # estar numa branch stale de outro run; sem isto o motor leria o código ERRADO e daria veredito
     # falso (mataria o propósito de "ler o código"). reset_to_base = fetch + reset --hard + clean.
-    eff_base = (repo_bases or {}).get(run.repo, base)
+    eff_base = await resolve_base(
+        run.repo, repo_bases, base, lambda: SubprocessGit(f"/work/{run.repo}").default_branch()
+    )
     try:
         await SubprocessGit(f"/work/{run.repo}").reset_to_base(eff_base)
     except GitError:

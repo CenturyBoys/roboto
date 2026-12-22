@@ -50,7 +50,10 @@ def provision(
     subidos: list[str] = []
     for s in services:
         name = _cname(run_id, s.name)
-        run(["rm", "-f", name])  # idempotente: mata um resíduo de tentativa anterior
+        # ``-v`` leva o VOLUME ANÔNIMO junto (postgres/redis criam um por default): sem ele cada run
+        # deixava um volume órfão → acumulou 522 na frota. O fleet só mexe no PRÓPRIO efêmero, nunca
+        # em volume de terceiro (ao contrário de uma varredura ``dangling`` cega).
+        run(["rm", "-fv", name])  # idempotente: mata um resíduo (+ volume) de tentativa anterior
         cmd = [
             "run", "-d", "--name", name, "--label", f"{_LABEL}={run_id}",
             "--network", f"container:{self_container}",
@@ -120,7 +123,7 @@ def teardown(run_id: int, *, docker: Docker | None = None) -> int:
     rc, out = run(["ps", "-aq", "--filter", f"label={_LABEL}={run_id}"])
     ids = [i for i in out.split() if i]
     if ids:
-        run(["rm", "-f", *ids])
+        run(["rm", "-fv", *ids])  # ``-v``: descarta o volume anônimo do efêmero (não acumula órfão)
     return len(ids)
 
 
@@ -135,5 +138,5 @@ def sweep_orphans(active_run_ids: set[int], *, docker: Docker | None = None) -> 
         if len(partes) >= 2 and partes[1].isdigit() and int(partes[1]) not in active_run_ids:
             orfaos.append(partes[0])
     if orfaos:
-        run(["rm", "-f", *orfaos])
+        run(["rm", "-fv", *orfaos])  # ``-v``: leva o volume anônimo do efêmero órfão junto
     return len(orfaos)

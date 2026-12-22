@@ -211,7 +211,7 @@ async def process_conflict_tick(
     ``resolve_conflict``."""
     from datetime import datetime
 
-    from roboto.app.git_ops import SubprocessGit
+    from roboto.app.git_ops import SubprocessGit, resolve_base
     from roboto.orchestrator.model import RunState
     from roboto.result import Ok
 
@@ -225,9 +225,9 @@ async def process_conflict_tick(
     import dataclasses
 
     pr_number = int(run.issue_id)
-    eff_base = (repo_bases or {}).get(run.repo, base)
     workdir = f"{workdir_root}/{run.repo}"
     git = SubprocessGit(workdir)
+    eff_base = await resolve_base(run.repo, repo_bases, base, git.default_branch)
     fileio = _OsFileIO(workdir)
     # INVARIANTE 2 / raça (#382 M6): zera `approved` JÁ no CLAIM (não no fim). Enquanto o conflito
     # está sendo resolvido, o laço de auto-merge (90s) NÃO pode ver `approved=True` e mergear a

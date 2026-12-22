@@ -1,22 +1,20 @@
 import { useCallback, useEffect, useState } from 'react'
 import {
-  allowSecret,
-  ApiError,
-  applyProposal,
   cancelExecution,
-  dispatchImplement,
   getExecution,
   getIssue,
   getIssueEvents,
   getPrDiff,
-  getProposal,
   getTerminal,
   retryExecution,
   revertExecution,
 } from '@/lib/api'
+import { isPrRun } from '@/lib/fleet'
 import type { ExecutionDetail, FeedEvent, IssueDetail, PrDiff, Risk, Terminal, ToolUsage } from '@/types'
 import { Button } from './ui/button'
 import { CardLabel } from './ui/card'
+import { DorGate } from './DorGate'
+import { SecretGate } from './SecretGate'
 import { MarkdownView } from './MarkdownView'
 import { Timeline } from './Timeline'
 import { ExecChapters } from './ExecChapters'
@@ -54,10 +52,9 @@ export function ExecDetail({
   const [error, setError] = useState<string | null>(null)
   const [drawerOpen, setDrawerOpen] = useState(false)
   const [confirm, setConfirm] = useState<Confirm | null>(null)
-  const [applyBody, setApplyBody] = useState<string | null>(null) // null = overlay fechado
-  const [applyPreview, setApplyPreview] = useState(true)
+  // mensagem curta de ação (revert). A liberação do secret-scan virou balão na timeline (SecretGate,
+  // #455); aplicar/implementar vivem no DorGate.
   const [applyMsg, setApplyMsg] = useState<string | null>(null)
-  const [applying, setApplying] = useState(false)
   const [descOpen, setDescOpen] = useState(false) // "ver mais" da descrição da issue no card de topo
 
   const load = useCallback(async () => {
@@ -86,29 +83,48 @@ export function ExecDetail({
     void load()
     const t = setInterval(() => {
       const st = data?.execution.state
-      if (st === 'done' || st === 'failed' || st === 'abandoned') return
+      // run terminal PARA de pollar — EXCETO se há sessão VIVA (chat/resume num run failed/done): aí
+      // continua, senão a aprovação (e eventos novos) só aparecem no inbox e NUNCA no timeline. #455
+      if (!data?.live && (st === 'done' || st === 'failed' || st === 'abandoned')) return
       void load()
     }, 4000)
     return () => clearInterval(t)
-  }, [load, data?.execution.state])
+  }, [load, data?.execution.state, data?.live])
 
-  // cabeçalho da issue (título+descrição) p/ o 1º card da thread — degrada em silêncio se falhar.
+  // cabeçalho da issue (título+descrição) p/ o 1º card da thread + o DoR que GATEIA o DorGate.
+  // Re-busca enquanto um REFINO está em curso e quando ele CONCLUI: o refino aplica o DoR, então sem
+  // re-buscar o `dor` ficava preso em "não pronto" e o botão "Implementar" só aparecia saindo e
+  // voltando (#455). Degrada em silêncio se falhar.
   useEffect(() => {
     if (issueNum === null) {
       setIssue(null)
       return
     }
-    getIssue(issueNum).then(setIssue).catch(() => setIssue(null))
-  }, [issueNum])
+    void getIssue(issueNum).then(setIssue).catch(() => setIssue(null))
+    const st = data?.execution.state
+    const isRefine = data?.execution.agent === 'refine'
+    const terminal = st === 'done' || st === 'failed' || st === 'abandoned'
+    // refino ativo → poll do DoR (aparece o botão assim que fica pronto); a mudança de `state` p/
+    // terminal re-dispara este efeito e faz a última busca (pega o DoR recém-aplicado).
+    if (!isRefine || terminal) return
+    const t = setInterval(
+      () => void getIssue(issueNum).then(setIssue).catch(() => {}),
+      4000,
+    )
+    return () => clearInterval(t)
+  }, [issueNum, data?.execution.agent, data?.execution.state])
 
   useEffect(() => {
     void loadIssueFeed()
-    const live = data?.live
-    // poll do feed da issue só enquanto há sessão viva (senão é histórico estável)
-    if (!live) return
+    const st = data?.execution.state
+    const terminal = st === 'done' || st === 'failed' || st === 'abandoned'
+    // poll do feed da issue enquanto há sessão VIVA **ou** o run NÃO está terminal (ex.: impl batch
+    // rodando): senão o mapa de fases e o balão do run novo (#15) não aparecem sem refresh manual —
+    // só o header/status atualizava. Terminal + sem sessão viva = histórico estável, não pula. #455
+    if (!data?.live && terminal) return
     const t = setInterval(() => void loadIssueFeed(), 4000)
     return () => clearInterval(t)
-  }, [loadIssueFeed, data?.live])
+  }, [loadIssueFeed, data?.live, data?.execution.state])
 
   async function act(fn: (id: number) => Promise<unknown>) {
     try {
@@ -134,29 +150,6 @@ export function ExecDetail({
     }
   }
 
-  async function openApply() {
-    setApplyMsg(null)
-    try {
-      const p = await getProposal(id)
-      setApplyBody(p.body || '')
-    } catch {
-      setApplyMsg('erro ao buscar a proposta')
-    }
-  }
-  async function doApply() {
-    if (applyBody === null || !applyBody.trim()) return
-    setApplying(true)
-    try {
-      const r = await applyProposal(id, applyBody)
-      setApplyMsg(`issue #${r.number} atualizada no GitHub ✓`)
-      setApplyBody(null)
-    } catch {
-      setApplyMsg('erro ao aplicar na issue')
-    } finally {
-      setApplying(false)
-    }
-  }
-
   async function doRevert() {
     setApplyMsg(null)
     try {
@@ -167,34 +160,13 @@ export function ExecDetail({
       setApplyMsg('não deu p/ reverter — esta execução tem um PR aberto?')
     }
   }
-  async function doImplement(issueId: string) {
-    setApplyMsg(null)
-    try {
-      const r = await dispatchImplement(Number(issueId))
-      setApplyMsg(`execução #${r.run_id} criada — implementando…`)
-      onOpenRun(r.run_id)
-    } catch (e) {
-      const detail = e instanceof ApiError && e.detail ? e.detail : ''
-      setApplyMsg(detail ? `não deu p/ implementar — ${detail}` : 'não deu p/ implementar')
-    }
-  }
-  async function doAllowSecret() {
-    setApplyMsg(null)
-    try {
-      await allowSecret(id)
-      setApplyMsg('push liberado (falso-positivo) — run reenfileirado; acompanhe o progresso.')
-      await load()
-    } catch {
-      setApplyMsg('não deu p/ liberar — tente de novo.')
-    }
-  }
-
   if (error) return <p className="text-muted">{error}</p>
   if (!data) return <p className="text-muted">carregando…</p>
   const e = data.execution
   const isIssue = !!e.issue_id && /^\d+$/.test(e.issue_id)
 
-  // bloco injetado no topo da thread (fatia 4/5): capítulos + alerta de secret + ações da issue
+  // bloco injetado no topo da thread (fatia 4/5): card da issue + capítulos. A liberação do
+  // secret-scan NÃO vive aqui — virou balão no FIM da conversa (footer da timeline, #455).
   const threadHeader = (
     <div className="flex flex-col gap-2">
       {/* 1º CARD da thread (#388): título + descrição da issue — contexto sem rolar até o começo */}
@@ -241,46 +213,40 @@ export function ExecDetail({
           jumpToPhase={issueFeed !== null}
         />
       )}
-      {data.secret_blocked && (
-        <div
-          data-testid="exec-secret-alert"
-          className="flex flex-wrap items-center gap-2 rounded-lg border border-warning/40 bg-warning/10 px-3 py-2 text-xs text-warning"
-        >
-          🔒 secret-scan barrou o push.
-          <button
-            data-testid="exec-allow-secret"
-            onClick={() =>
-              setConfirm({
-                title: 'Liberar o push mesmo com o secret-scan positivo?',
-                description:
-                  'Use só se for FALSO-POSITIVO (ex.: token de exemplo). O literal será versionado e fica auditado no feed.',
-                confirmLabel: 'Liberar push',
-                onConfirm: () => void doAllowSecret(),
-              })
-            }
-            className="rounded border border-warning/50 px-2 py-0.5 font-medium hover:bg-warning/10"
-          >
-            Liberar (falso-positivo)
-          </button>
-        </div>
-      )}
-      {/* ações da issue CONTEXTUAIS: só na fase de REFINO faz sentido aplicar a proposta / implementar
-          (numa run de impl, "aplicar" gravaria a última msg — lixo — no corpo da issue). */}
-      {e.agent === 'refine' && (
-        <div className="flex flex-wrap items-center gap-2">
-          <Button variant="outline" size="sm" onClick={() => void openApply()}>
-            📝 Aplicar na issue
-          </Button>
-          {isIssue && (
-            <Button variant="outline" size="sm" onClick={() => void doImplement(e.issue_id)}>
-              ▶ Implementar
-            </Button>
-          )}
-        </div>
-      )}
       {applyMsg && <p className="text-xs text-accent">{applyMsg}</p>}
     </div>
   )
+
+  // Balcão GUIADO de DoR (#455): vai como o ÚLTIMO BALÃO do feed (footer do Timeline), dentro da
+  // conversa — não como bloco solto no topo. A conversa "termina" nas opções (Refinar/Aplicar/
+  // Implementar, gateadas pela prontidão). `dor` já carregado no cabeçalho (evita re-fetch); a
+  // autonomia o DorGate auto-busca. onDispatchRun abre o run novo aqui; onRefreshIssue recarrega.
+  const dorFooter =
+    e.agent === 'refine' && issueNum !== null ? (
+      <DorGate
+        number={issueNum}
+        dor={issue?.dor}
+        onDispatchRun={onOpenRun}
+        onRefreshIssue={() => {
+          getIssue(issueNum).then(setIssue).catch(() => {})
+          void loadIssueFeed()
+        }}
+      />
+    ) : null
+
+  // Balão de LIBERAÇÃO do secret-scan (#455): vai como o ÚLTIMO BALÃO da conversa (footer da
+  // timeline), parte do processo — não um painel no header. Liberar recarrega o feed: o evento 🔓 +
+  // o run reenfileirado aparecem na hora.
+  const secretFooter = data.secret_blocked ? (
+    <SecretGate
+      id={id}
+      paths={data.secret_paths ?? []}
+      onLiberated={() => {
+        void load() // estado/live do run (voltou p/ a fila)
+        void loadIssueFeed() // feed da issue → o evento 🔓 entra na conversa
+      }}
+    />
+  ) : null
 
   return (
     <div className="flex min-h-0 flex-1 flex-col gap-2">
@@ -300,7 +266,10 @@ export function ExecDetail({
           {isIssue && issue?.title && (
             <span className="min-w-0 truncate text-sm">{issue.title}</span>
           )}
-          <span className="shrink-0 truncate text-sm text-muted">· issue {e.issue_id} · {e.agent}</span>
+          {/* review/correct de PR: o id é um PR, não issue — rotula "PR" p/ não se passar por issue (#455) */}
+          <span className="shrink-0 truncate text-sm text-muted">
+            · {isPrRun(e.agent) ? 'PR' : 'issue'} {e.issue_id} · {e.agent}
+          </span>
         </div>
         <StatePill state={e.state} live={data.live} />
         <RiskPill risk={data.risk} />
@@ -361,6 +330,14 @@ export function ExecDetail({
           }}
           fill
           header={threadHeader}
+          footer={
+            secretFooter || dorFooter ? (
+              <>
+                {secretFooter}
+                {dorFooter}
+              </>
+            ) : null
+          }
           issueEvents={issueFeed?.events}
           phases={issueFeed?.phases}
         />
@@ -516,35 +493,6 @@ export function ExecDetail({
         </Dialog>
       )}
 
-      {applyBody !== null && (
-        <div className="fixed inset-0 z-20 flex flex-col bg-background p-4">
-          <div className="mx-auto flex min-h-0 w-full max-w-3xl flex-1 flex-col gap-2">
-            <div className="flex shrink-0 items-center gap-2">
-              <div className="flex-1 text-sm font-bold">
-                Aplicar na issue <span className="text-muted">· revise antes de salvar no GitHub</span>
-              </div>
-              <Button variant="ghost" size="sm" onClick={() => setApplyPreview((p) => !p)}>
-                {applyPreview ? '✏️ editar' : '👁 visualizar'}
-              </Button>
-              <Button variant="default" size="sm" disabled={applying} onClick={() => void doApply()}>
-                {applying ? 'aplicando…' : 'confirmar e atualizar'}
-              </Button>
-              <Button variant="ghost" size="sm" onClick={() => setApplyBody(null)}>cancelar</Button>
-            </div>
-            {applyPreview ? (
-              <div className="markdown-body min-h-0 flex-1 w-full overflow-auto rounded-lg border border-border bg-surface p-3 text-sm">
-                <MarkdownView>{applyBody || '(sem corpo)'}</MarkdownView>
-              </div>
-            ) : (
-              <textarea
-                value={applyBody}
-                onChange={(ev) => setApplyBody(ev.target.value)}
-                className="min-h-0 flex-1 w-full resize-none rounded-lg border border-border bg-surface p-3 font-mono text-xs outline-none focus:border-accent"
-              />
-            )}
-          </div>
-        </div>
-      )}
     </div>
   )
 }

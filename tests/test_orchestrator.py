@@ -49,6 +49,26 @@ async def test_process_dispatches_once() -> None:
     assert len(runner.dispatched) == 1
 
 
+class _FailRunner:
+    """Runner que SEMPRE falha o dispatch (dispatch venenoso) — #455: a falha não pode ser muda."""
+
+    async def dispatch(self, run: GithubEvent) -> Result[None, Error]:  # type: ignore[override]
+        return Err(Error("dispatch", "motor indisponível"))
+
+
+async def test_process_failure_writes_reason_to_feed() -> None:
+    # #455 (fim da falha silenciosa): dispatch que falha → o motivo PRECISA aparecer no feed antes
+    # de o run virar FAILED (antes virava FAILED sem nada e o operador cavava no banco).
+    store, runner = InMemoryStore(), _FailRunner()
+    await ingest(store, _ev(), T0)
+    out = await process_next(store, runner, "acme", T0)
+    assert out.is_err
+    run = (await store.list_runs("acme", 10))[0]
+    assert run.state == RunState.FAILED
+    events = await store.session_events(run.id, 0, 10)
+    assert any("execução falhou" in e.text and "motor indisponível" in e.text for e in events)
+
+
 async def test_state_is_running_before_effect() -> None:
     store, runner = InMemoryStore(), StubRunner()
     await ingest(store, _ev(), T0)

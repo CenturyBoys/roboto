@@ -3,6 +3,7 @@ import type {
   BreakdownStep,
   Costs,
   CreatedSubIssue,
+  EnvMetrics,
   Execution,
   ExecutionDetail,
   FeedEvent,
@@ -14,7 +15,9 @@ import type {
   Overview,
   PrDiff,
   ProviderAccountPublic,
+  Readiness,
   RefineStep,
+  SecretAllowlistEntry,
   SetupStatus,
   StageModel,
   Terminal,
@@ -72,8 +75,15 @@ export const listExecutions = (opts?: { limit?: number; offset?: number; q?: str
 export const getExecution = (id: number) => api<ExecutionDetail>(`/executions/${id}`)
 export const getCosts = () => api<Costs>('/costs')
 export const getOverview = () => api<Overview>('/overview')
+// Métricas de AMBIENTE (#467): disco/CPU/memória + uso do docker. Determinístico (sem LLM), barato e
+// read-only — o Monitor sonda p/ ver a máquina chegando no limite ANTES de estourar (disco cheio = CI
+// morta). Cada bloco pode vir null (o backend degrada quando o leitor/docker falha).
+export const getEnv = () => api<EnvMetrics>('/env')
 export const listIssues = () => api<IssueList>('/issues')
 export const getIssue = (n: number) => api<IssueDetail>(`/issues/${n}`)
+// Balcão guiado de DoR (#455): veredito DETERMINÍSTICO de prontidão (sem LLM). Gateia o Implementar
+// no cockpit — DoR + bloqueadores por label + se há proposta de refino aguardando o OK humano (D30).
+export const getReadiness = (n: number) => api<Readiness>(`/issues/${n}/readiness`)
 // Mapa de issues (árvore/DAG): grafo que cruza as NOSSAS deps com as NATIVAS do GitHub.
 export const getIssueTree = () => api<IssueGraph>('/issues/tree')
 // Títulos por número (p/ a Frota): o tree só traz issues ABERTAS; isto resolve o título das FECHADAS
@@ -228,7 +238,8 @@ export const cancelExecution = (id: number) =>
   api<{ id: number; state: string }>(`/executions/${id}/cancel`, { method: 'POST' })
 export const retryExecution = (id: number) =>
   api<{ id: number; state: string }>(`/executions/${id}/retry`, { method: 'POST' })
-// H/B: override humano do secret-scan — marca falso-positivo, libera o push e reenfileira o run.
+// H/B (#455): libera o FALSO-POSITIVO do secret-scan — adiciona os caminhos barrados à allowlist
+// (por CAMINHO, nunca o valor cru), emite o evento 🔓 na timeline e reenfileira o run.
 export const allowSecret = (id: number) =>
   api<{ id: number; state: string }>(`/executions/${id}/allow-secret`, { method: 'POST' })
 // H (recuperação): reverte o PR da execução e reabre a issue (abre um PR de revert; merge humano).
@@ -237,6 +248,10 @@ export const revertExecution = (id: number) =>
 
 // Setup mode (trilha O): o daemon serve /healthz com o modo; a tela de config usa status/save.
 export const getHealth = () => api<Health>('/healthz')
+// Reiniciar o daemon p/ aplicar config que exige restart (#455): o processo encerra e o Docker
+// (restart: unless-stopped) o traz de volta lendo o app_config salvo. O fetch pode rejeitar no meio
+// (o servidor morre) — isso é ESPERADO; o front sonda /healthz até o daemon voltar e recarrega.
+export const restartDaemon = () => api<{ restarting: boolean }>('/restart', { method: 'POST' })
 // Saúde de UMA conexão específica (ponto verde/âmbar/vermelho do agente no sidebar) — não usa a
 // conexão ativa: aponta direto pra `conn` pra sondar backends que NÃO estão selecionados.
 export async function probeHealth(conn: { url: string; token: string }): Promise<Health> {
@@ -252,6 +267,17 @@ export const setAutonomy = (level: string) =>
     method: 'PUT',
     headers: { 'content-type': 'application/json' },
     body: JSON.stringify({ level }),
+  })
+// Paralelismo (WIP, trilha J): quantos runs rodam EM PARALELO. 0 = sem limite; 1 = sequencial (um
+// por vez); N = no máx N concorrentes. Persiste no app_config + env (como a autonomia), mas o cap
+// do laço é lido no BOOT → vale 100% no PRÓXIMO restart (a UI avisa). GET lê; POST clampa/persiste.
+export type Wip = { wip_limit: number }
+export const getWip = () => api<Wip>('/wip')
+export const setWip = (wip_limit: number) =>
+  api<Wip>('/wip', {
+    method: 'POST',
+    headers: { 'content-type': 'application/json' },
+    body: JSON.stringify({ wip_limit }),
   })
 // Flags booleanas do fleet (ao vivo). close_minors = polir menores; auto_merge = mergear PR
 // aprovado+CI verde (inverte D7 "merge humano"; default off).
@@ -299,6 +325,57 @@ export const setIssueProvider = (value: string) =>
     headers: { 'content-type': 'application/json' },
     body: JSON.stringify({ value }),
   })
+// Code forge (trilha Q, #456): onde vivem os PRs/CI/git — github × gitlab. EIXO SEPARADO da origem
+// da issue (issue⊥PR, §8.7). Mesmo shape/semântica do IssueProviderState: `running` = em execução,
+// `saved` = o que sobe no próximo restart; `options` = roadmap completo; `configured` = os
+// SELECIONÁVEIS agora (github sempre; gitlab só com credencial — fiação Q5). gitlab sem credencial
+// vem em `options` mas não em `configured`; o backend recusa a troca com 400 (dica de credencial).
+// CREDENCIAL git (#455): mora NESTE card. `token_set` = há token configurado (UI mostra "✓ definido"
+// SEM o segredo); `transport` = https (token, default) | ssh (deploy key); `ssh_key_set` = há chave
+// privada (segredo, nunca ecoada); `ssh_public_key` = a pública (texto, exibida p/ Deploy key). O PUT
+// aceita `token?`/`transport?`/`ssh_private_key?` (todos opcionais, só gravam se presentes) além do
+// `value`; o keygen gera um par e devolve SÓ a pública.
+export type ForgeState = {
+  running: string
+  saved: string
+  options: string[]
+  configured: string[]
+  token_set: boolean
+  transport: string
+  ssh_key_set: boolean
+  ssh_public_key: string
+  pending_restart: boolean
+}
+export const getForge = () => api<ForgeState>('/forge')
+export const setForge = (body: {
+  value: string
+  token?: string
+  transport?: string
+  ssh_private_key?: string
+}) =>
+  api<ForgeState>('/forge', {
+    method: 'PUT',
+    headers: { 'content-type': 'application/json' },
+    body: JSON.stringify(body),
+  })
+export const genSshKey = () =>
+  api<{ public_key: string }>('/forge/ssh-keygen', { method: 'POST' })
+// Repositórios do fleet (#455): QUAIS repos o fleet acompanha (poll/refino/PRs). `repos` = o
+// conjunto SALVO; `default` = o repo-alvo padrão; `pending_restart` = o salvo difere do que o daemon
+// bootou. Editar PERSISTE no app_config e vale no PRÓXIMO restart. A CREDENCIAL git (token + SSH)
+// MIGROU pro card "Code forge" (ForgeState/setForge) — aqui é SÓ a lista de repos + o default.
+export type ReposState = {
+  repos: string[]
+  default: string
+  pending_restart: boolean
+}
+export const getRepos = () => api<ReposState>('/repos')
+export const setRepos = (body: { repos: string[]; default: string }) =>
+  api<ReposState>('/repos', {
+    method: 'PUT',
+    headers: { 'content-type': 'application/json' },
+    body: JSON.stringify(body),
+  })
 // De→para de status por SaaS (RF3): o nome nativo do board de cada SaaS → nosso slug canônico. O
 // `map` é o SALVO (o que o próximo boot usa); `default` é o de→para embutido do adapter (native→
 // slug); `columns` (só Monday) são os ids das 4 colunas; `pending_restart` = o salvo difere do que
@@ -322,6 +399,30 @@ export const setIssueStatusMap = (
     headers: { 'content-type': 'application/json' },
     body: JSON.stringify({ provider, ...body }),
   })
+
+// Allowlist do secret-scan (H, #455): valores/arquivos PÚBLICOS por design (ex.: a Firebase Web API
+// key que vai no bundle do navegador) que o scan NÃO deve barrar. O operador marca o que é seguro;
+// o backend NUNCA devolve o segredo inteiro — só `value_redacted`. 409 quando não há motor.
+export const getSecretAllowlist = () =>
+  api<{ allowlist: SecretAllowlistEntry[] }>('/secret-allowlist')
+export const addSecretAllowlistEntry = (spec: { value?: string; path?: string; note: string }) =>
+  api<{ allowlist: SecretAllowlistEntry[] }>('/secret-allowlist', {
+    method: 'POST',
+    headers: { 'content-type': 'application/json' },
+    body: JSON.stringify(spec),
+  })
+export const removeSecretAllowlistEntry = (id: string) =>
+  api<{ allowlist: SecretAllowlistEntry[] }>(`/secret-allowlist/${encodeURIComponent(id)}`, {
+    method: 'DELETE',
+  })
+
+// VS Code web (code-server, #455): Ligar/Abrir/Desligar o container que edita o /work do motor
+// DIRETO do cockpit (sem terminal). `running` = o container está no ar; `url` = onde abrir no
+// navegador. start/stop devolvem o status NOVO (ou 500 com o motivo — ex.: sem docker no container).
+export type VscodeStatus = { running: boolean; url: string }
+export const getVscodeStatus = () => api<VscodeStatus>('/vscode')
+export const startVscode = () => api<VscodeStatus>('/vscode/start', { method: 'POST' })
+export const stopVscode = () => api<VscodeStatus>('/vscode/stop', { method: 'POST' })
 
 export const getSetupStatus = () => api<SetupStatus>('/setup/status')
 export const saveSetup = (values: Record<string, string>) =>

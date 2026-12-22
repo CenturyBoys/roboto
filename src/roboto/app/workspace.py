@@ -24,10 +24,30 @@ FLEET_GIT_NAME = "roboto fleet"
 FLEET_GIT_EMAIL = "fleet@roboto.local"
 
 
-def clone_url(repo: str, token: str) -> str:
-    """URL https com credencial embutida (``x-access-token``) p/ clonar repo privado. ``repo`` é
-    ``owner/name``. NUNCA logar o resultado (contém o token)."""
-    return f"https://x-access-token:{token}@github.com/{repo}.git"
+def clone_url(
+    repo: str, token: str, *, forge: str = "github", host: str = "", transport: str = "https"
+) -> str:
+    """URL p/ clonar/empurrar repo privado, POR FORGE (Trilha Q) e POR TRANSPORTE (#455 PART 2).
+    ``repo`` é ``owner/name``; ``host`` vazio = host default do forge (self-hosted/Enterprise
+    sobrescreve). NUNCA logar o resultado no https (contém o token).
+
+    - ``transport="ssh"`` → forma SSH ``git@{host|github.com}:{repo}.git`` (a auth é a deploy key do
+      ``GIT_SSH_COMMAND``; NÃO embute token — mesma forma p/ github/gitlab, muda só o host).
+    - ``transport="https"`` (default, byte-idêntico a hoje):
+      - ``github`` → ``https://x-access-token:{token}@{host|github.com}/{repo}.git`` (userinfo
+        ``x-access-token`` é específico do GitHub).
+      - ``gitlab`` → ``https://oauth2:{token}@{host|gitlab.com}/{repo}.git`` (PAT do GitLab sobre
+        https usa o userinfo ``oauth2:<token>`` — ver docs.gitlab.com, clone-with-token).
+    - forge desconhecido (no https) → ``ValueError`` listando os conhecidos."""
+    if transport == "ssh":
+        from roboto.app.ssh_key import ssh_clone_url
+
+        return ssh_clone_url(repo, host=host)
+    if forge == "github":
+        return f"https://x-access-token:{token}@{host or 'github.com'}/{repo}.git"
+    if forge == "gitlab":
+        return f"https://oauth2:{token}@{host or 'gitlab.com'}/{repo}.git"
+    raise ValueError(f"forge desconhecido: {forge!r} (conhecidos: github, gitlab)")
 
 
 def _redact(text: str, token: str) -> str:
@@ -48,23 +68,30 @@ async def ensure_repo_cloned(
     repo: str,
     *,
     token: str,
+    forge: str = "github",
+    host: str = "",
+    transport: str = "https",
     workdir_root: str = "/work",
     git_name: str = FLEET_GIT_NAME,
     git_email: str = FLEET_GIT_EMAIL,
 ) -> Result[str, Error]:
     """Garante ``{workdir_root}/{repo}`` clonado (idempotente) + identidade do fleet. Devolve o
-    path. Já clonado (tem ``.git``) → no-op. Erro do git é propagado com o token redigido."""
+    path. Já clonado (tem ``.git``) → no-op. Erro do git é propagado com o token redigido.
+
+    ``transport="ssh"`` usa o remote ``git@host:repo.git`` (auth pela deploy key do
+    ``GIT_SSH_COMMAND`` setado no boot); default ``https`` embute o token na URL (como hoje)."""
     dest = f"{workdir_root.rstrip('/')}/{repo}"
     if await asyncio.to_thread(_is_cloned, dest):
         return Ok(dest)  # já clonado
-    if not token:
+    # no SSH a auth é a chave (GIT_SSH_COMMAND), NÃO o token — não exigir token p/ clonar.
+    if transport != "ssh" and not token:
         return Err(Error("git", f"sem GITHUB_API_TOKEN p/ clonar {repo}"))
     await asyncio.to_thread(_make_parent, dest)
     # clone COMPLETO (sem --depth/--single-branch): o ciclo de `correct` precisa dar checkout no
     # branch do PR (ex.: roboto/run-1066). Com shallow+single-branch o refspec só rastreia o default
     # → `fetch origin <branch>` não cria `origin/<branch>` e o checkout falha ("not a commit").
     proc = await asyncio.create_subprocess_exec(
-        "git", "clone", clone_url(repo, token), dest,
+        "git", "clone", clone_url(repo, token, forge=forge, host=host, transport=transport), dest,
         stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.PIPE,
     )
     _, err = await proc.communicate()

@@ -17,6 +17,7 @@ from collections.abc import Callable
 from dataclasses import dataclass, replace
 from datetime import datetime, timedelta
 
+from roboto.app.infra_signals import NAO_TENTATIVA_SINAIS
 from roboto.issues.port import PrId, PullRequestProvider
 from roboto.orchestrator.model import GithubEvent, PrState
 from roboto.orchestrator.store import Store
@@ -98,10 +99,19 @@ async def process_pr_poll_tick(
     debounce_seconds: int = 1800,
     max_correct: int = 3,
     resolve_conflicts: bool = False,
+    trigger_label: str = "",
 ) -> None:
     """Laço do gatilho por polling (#166): por repo, lista os PRs abertos, aplica o debounce e, para
     cada PR que ESTABILIZOU num sha novo, enfileira um run `agent='correct'` (re-review → corrige/
-    avisa). Idempotente pelo sha (não re-dispara o mesmo estado). NÃO usa webhook."""
+    avisa). Idempotente pelo sha (não re-dispara o mesmo estado). NÃO usa webhook.
+
+    GATE OPT-IN POR LABEL (#484): com `trigger_label` setado (ex.: instância dogfood), o poll NÃO
+    toca NENHUM PR do repo-alvo. Era o bug do dogfood: uma 2ª instância despachava `correct` sobre
+    um PR HUMANO/de terceiro (o #444) do repo. Em modo gated o PR da própria frota é revisado inline
+    no impl; o re-review/correct por polling fica desligado (humano acompanha e mergeia). Vazio =
+    reage a tudo (compat c/ arenavalendo)."""
+    if trigger_label:
+        return
     moment = now()
     debounce = timedelta(seconds=debounce_seconds)
     for repo in repos:
@@ -158,8 +168,11 @@ async def process_pr_poll_tick(
             if decision.dispatch:
                 # CAP de tentativas (circuit-breaker, #614): se o fleet já tentou `correct` N vezes
                 # neste PR e a CI segue vermelha, PARA de re-enfileirar — era spam que travava
-                # (4 correct no mesmo PR). Deixa pro humano; o run fica FAILED e o PR aberto.
-                tentativas = await store.count_runs(tenant, repo, str(number), "correct")
+                # (4 correct no mesmo PR). Deixa pro humano; o run fica FAILED e o PR aberto. Conta
+                # só tentativas REAIS: falha de infra (worktree/disco) não gasta o cap (#455).
+                tentativas = await store.count_correct_attempts(
+                    tenant, repo, str(number), infra_markers=NAO_TENTATIVA_SINAIS
+                )
                 if tentativas >= max_correct:
                     if (tenant, repo, number) not in _correct_cap_warned:
                         _correct_cap_warned.add((tenant, repo, number))

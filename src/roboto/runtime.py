@@ -20,9 +20,11 @@ from datetime import UTC, datetime
 from roboto.app.compose import build_adapters
 from roboto.app.live_accounts import AccountSink, LiveAccounts
 from roboto.app.live_models import LiveModels, SwitchableEngine
+from roboto.app.live_secret_allowlist import LiveSecretAllowlist
 from roboto.app.loops import (
     poll_tick,
     process_driver_tick,
+    process_hygiene_tick,
     process_refine_tick,
     process_run_tick,
     process_stall_watchdog,
@@ -31,10 +33,22 @@ from roboto.app.loops import (
 )
 from roboto.app.mcp_config import build_mcp_servers
 from roboto.app.session_hub import SessionHub
-from roboto.config import BOOTSTRAP_KEYS, Config, load_config, settable_from_env
+from roboto.config import (
+    BOOTSTRAP_KEYS,
+    Config,
+    active_forge_token,
+    load_config,
+    settable_from_env,
+)
 from roboto.engines.port import CodingEngine
 from roboto.engines.stub import StubEngine
-from roboto.issues.factory import build_forge, build_issue_provider
+from roboto.issues.factory import (
+    GitlabConfig,
+    build_forge,
+    build_issue_provider,
+    build_pr_provider,
+)
+from roboto.issues.forge_urls import pr_url
 from roboto.issues.native_mirror import (
     FsIssueMirror,
     GitIssueMirror,
@@ -140,13 +154,20 @@ async def _run_daemon(config: Config, store: Store) -> None:
         mirror=_issue_mirror,
         saas=config.issue_backends,  # credenciais dos backends SaaS (Jira/Monday/Trello)
     )
+    # code forge dos PR/CI/git (Trilha Q, #456): default "github" ⇒ byte-idêntico a hoje
+    # (GithubForge/GithubPrProvider). "gitlab" sobe o GitlabForge SE houver credencial. Credencial
+    # vem do `config.gitlab` (GITLAB_TOKEN/GITLAB_HOST, Q5 #460); sem token ⇒ None ⇒ github-only
+    # inalterado (e a fábrica falha-rápido no boot se forge=gitlab sem credencial).
+    _gitlab_cfg: GitlabConfig | None = config.gitlab if config.gitlab.token else None
     _forge = build_forge(
         config.issue_provider,
+        forge=config.forge,
         github_client=adapters.github,
         native_store=_native_store,
         tenant=config.tenant,
         mirror=_issue_mirror,
         saas=config.issue_backends,
+        gitlab=_gitlab_cfg,
     )
     hub = SessionHub()  # sessões vivas do co-piloto (Fatia 5); o driver interativo as registra
 
@@ -163,13 +184,22 @@ async def _run_daemon(config: Config, store: Store) -> None:
             "ROBOTO_STRONG_MODEL": os.environ.get("ROBOTO_STRONG_MODEL", ""),
             "JEV_MODEL": config.jev_model,
         },
+        accounts=adapters.accounts,  # base do roteamento visível + validação do card (#455)
     )
 
     # contas de provedor ao vivo (multi-provedor, trilha O): CRUD + hot-reload. Sinks = gateway +
-    # motores (appendados quando construídos abaixo). Mesma lista por referência — requests só
-    # chegam pós-boot, então os motores já estão lá.
-    account_sinks: list[AccountSink] = [adapters.gateway]
+    # motores (appendados quando construídos abaixo) + o switcher (p/ o card refletir contas novas).
+    # Mesma lista por referência — requests só chegam pós-boot, então os motores já estão lá.
+    account_sinks: list[AccountSink] = [adapters.gateway, live_models]
     live_accounts = LiveAccounts(store, _now, adapters.accounts, account_sinks)
+
+    # allowlist do secret-scan ao vivo (H, #455): o humano marca valores/arquivos PÚBLICOS (ex.:
+    # Firebase Web API key) como seguros no cockpit — o secret-scan passa a ignorá-los, sem abrir
+    # brecha p/ segredos reais. Carrega do app_config (byte-idêntico a hoje quando vazio). O MESMO
+    # objeto é lido pelo cockpit (CRUD) e pelos ticks do ciclo (scan_diff) — editar vale na hora.
+    live_secret_allowlist = LiveSecretAllowlist.from_config(
+        store, _now, await store.get_app_config()
+    )
 
     async def start_live_session(run: Run, initial_prompt: str) -> bool:
         """Abre uma sessão viva/steerable sob demanda para `run`, ligando o driver
@@ -253,6 +283,7 @@ async def _run_daemon(config: Config, store: Store) -> None:
         store, config=config, hub=hub, issue_source=_forge,
         gateway=adapters.gateway, decider=console_decider, start_session=start_live_session,
         live_models=live_models, live_accounts=live_accounts,
+        live_secret_allowlist=live_secret_allowlist,
     )
     stop = asyncio.Event()
 
@@ -267,6 +298,7 @@ async def _run_daemon(config: Config, store: Store) -> None:
             github=_issue_provider,  # habilita o comando "issues" (listar) no Telegram
             tenant=config.tenant,  # persiste o cursor do Telegram (não relê no restart)
             engine_scope=(config.engine == "claude_code"),
+            forge=config.forge, forge_host=config.forge_host,  # URL de display por forge (Q6)
         )
 
     # preflight (K): valida pré-condições de infra antes de trabalhar — loga claro se faltar algo.
@@ -417,12 +449,55 @@ async def _run_daemon(config: Config, store: Store) -> None:
         # repos-alvo (idempotente) via GITHUB_API_TOKEN, com a identidade do fleet.
         from roboto.app.workspace import ensure_repo_cloned
 
+        # transporte git SSH (#455 PART 2): se ROBOTO_GIT_TRANSPORT==ssh E há chave privada, escreve
+        # a chave 0600 e seta o GIT_SSH_COMMAND no os.environ — como o clone/push rodam o git via
+        # create_subprocess_exec SEM env= (herdam o os.environ), isto cobre AMBOS com zero threading
+        # por-chamada. Transporte default (https/vazio) NÃO entra aqui → byte-idêntico a hoje.
+        if config.git_transport == "ssh" and os.environ.get("ROBOTO_SSH_PRIVATE_KEY"):
+            from roboto.app.ssh_key import git_ssh_command, materialize_key
+
+            _ssh_dir = "/home/roboto/.ssh"
+            _key_path = materialize_key(os.environ["ROBOTO_SSH_PRIVATE_KEY"], dir=_ssh_dir)
+            # known_hosts GRAVÁVEL (accept-new precisa escrever a host key na 1ª conexão); fica no
+            # mesmo dir 0700 da chave. NÃO logamos a chave, só que o transporte SSH está ativo.
+            _known_hosts = os.path.join(_ssh_dir, "known_hosts")
+            os.environ["GIT_SSH_COMMAND"] = git_ssh_command(_key_path, _known_hosts)
+            logger.info("workspace: transporte git SSH ATIVO (deploy key em %s)", _key_path)
+
+        # token do forge ATIVO p/ o transporte git (clone/push): GitLab usa o GITLAB_TOKEN, os
+        # demais (github, default) usam o GITHUB_API_TOKEN. Default forge=github ⇒ token do GitHub,
+        # inalterado. No SSH o token NÃO é usado p/ git (a auth é a chave), mas segue valendo p/ as
+        # chamadas de API (GithubAppClient) — por isso o mantemos sempre.
+        _clone_token = active_forge_token(config)
+        # BOOTSTRAP poliglota (#455): o script lê os manifestos do repo-alvo e instala deps/tool-
+        # chain por ecossistema (node/.nvmrc, python/uv, go.mod, Cargo.toml). Antes só no PoC → em
+        # produção repo não-JS ficava sem deps e o CI local falhava. Disparado best-effort em
+        # background após cada clone (não trava o boot).
+        _bootstrap_script = os.path.join(os.getcwd(), "scripts", "bootstrap.sh")
+        _has_bootstrap = os.path.isfile(_bootstrap_script)  # noqa: ASYNC240 — stat único no boot
+
+        async def _run_bootstrap(wd: str) -> None:
+            proc = await asyncio.create_subprocess_exec(
+                "bash", _bootstrap_script, wd,
+                stdout=asyncio.subprocess.DEVNULL, stderr=asyncio.subprocess.DEVNULL,
+            )
+            await proc.wait()
+
         for repo_alvo in sorted(config.repos):
-            cloned = await ensure_repo_cloned(repo_alvo, token=config.github.api_token)
+            cloned = await ensure_repo_cloned(
+                repo_alvo,
+                token=_clone_token,
+                forge=config.forge,
+                host=config.forge_host,
+                transport=config.git_transport,
+            )
             if isinstance(cloned, Err):
                 logger.warning("workspace: %s", cloned.error.message)
             else:
                 logger.info("workspace: repo pronto em %s", cloned.value)
+                if _has_bootstrap:  # deps poliglota em background (não trava o boot)
+                    asyncio.create_task(_run_bootstrap(cloned.value))
+                    logger.info("workspace: bootstrap poliglota disparado p/ %s", cloned.value)
         # reaper de worktree órfão (#368): no boot, recolhe os worktrees de runs terminais que
         # sobreviveram ao rebuild (volume /work persistente) — senão acumulam e prendem a branch
         # `roboto/run-<id>`, fazendo o `correct` colidir no checkout.
@@ -483,8 +558,12 @@ async def _run_daemon(config: Config, store: Store) -> None:
         ) -> tuple[int, dict[str, object]]:
             import httpx
 
+            from roboto.app.token_sync import CLI_USER_AGENT
+
             async with httpx.AsyncClient(timeout=30.0) as c:
-                r = await c.post(url, json=payload)
+                # User-Agent de CLI legítimo: sem ele o endpoint OAuth dá 429 e o refresh falhava
+                # calado → token virava "revoked". (#455)
+                r = await c.post(url, json=payload, headers={"User-Agent": CLI_USER_AGENT})
                 try:
                     body = r.json()
                 except ValueError:
@@ -498,17 +577,37 @@ async def _run_daemon(config: Config, store: Store) -> None:
                 DEFAULT_CREDENTIALS_PATH,
                 OAUTH_CLIENT_ID,
                 OAUTH_TOKEN_URL,
+                Credentials,
                 sync_subscription_token,
             )
 
             acc = live_accounts.engine_subscription()
             if acc is None:
                 return
+
+            async def _save_access(t: str) -> object:
+                # back-comp / sem rotação: só o access renovado (host já tinha refresh próprio)
+                return await live_accounts.save(
+                    {"id": acc.id, "kind": acc.kind.value, "oauth_token": t}
+                )
+
+            async def _save_full(c: Credentials) -> object:
+                # #455: grava o TRIO renovado de volta na conta (access + refresh rotacionado + novo
+                # expires) — o motor lê o oauth_token por-run; sem isto o laço de 401/~8h reabria.
+                return await live_accounts.save({
+                    "id": acc.id,
+                    "kind": acc.kind.value,
+                    "oauth_token": c.access_token,
+                    "refresh_token": c.refresh_token,
+                    "expires_at_ms": str(c.expires_at_ms),
+                })
+
             await sync_subscription_token(
                 seed_token=acc.oauth_token,
-                save_token=lambda t: live_accounts.save(
-                    {"id": acc.id, "kind": acc.kind.value, "oauth_token": t}
-                ),
+                seed_refresh=acc.refresh_token,  # #455: base de refresh vinda da CONTA (sem host)
+                seed_expires_at_ms=acc.expires_at_ms,
+                save_token=_save_access,
+                save_credentials=_save_full,
                 post=_oauth_post,
                 now_ms=int(_now().timestamp() * 1000),
                 host_path=os.environ.get(
@@ -531,6 +630,13 @@ async def _run_daemon(config: Config, store: Store) -> None:
             margin = int(os.environ.get("ROBOTO_TOKEN_SPAWN_MARGIN_MS", "") or 60 * 60 * 1000)
             await _sync_sub_token(margin, "pré-spawn")
 
+        def _wip_now() -> int:
+            # paralelismo (WIP, J) LIVE: relê do env POR-TICK (o /wip atualiza o os.environ) — senão
+            # o cap ficava preso no valor do boot e mudar no cockpit só valia após restart (igual à
+            # autonomia, que já relê). Robusto a env sujo (não-dígito → cai no valor do boot).
+            raw = os.environ.get("ROBOTO_WIP_LIMIT", "")
+            return int(raw) if raw.isdigit() else config.wip_limit
+
         async def _run_impl() -> None:
             # ciclo completo: motor->git->PR->review(≠autor)->correção. Merge = gate humano (D7).
             await process_pr_run_tick(
@@ -544,7 +650,7 @@ async def _run_daemon(config: Config, store: Store) -> None:
                 git_factory=lambda ws: SubprocessGit(ws),
                 now=_now,
                 base=config.base_branch,
-                wip_limit=config.wip_limit,  # backpressure (J)
+                wip_limit=_wip_now(),  # backpressure (J) — LIVE (relê por-tick; /wip vale na hora)
                 self_assign_login=config.bot_login,  # self-assign ao assumir (#150)
                 persona=config.impl_persona,  # âncora de papel (A/B atrás de flag)
                 decider=refine_decider,  # Jev degrau-2 do tier (#242); None = só determinístico
@@ -556,6 +662,8 @@ async def _run_daemon(config: Config, store: Store) -> None:
                 repo_models=config.repo_models,  # modelo do motor POR-REPO (#331 p2)
                 repo_personas=config.repo_personas,  # persona do impl POR-REPO (#331 p2)
                 ensure_token_fresh=_ensure_engine_token_fresh,  # anti-401-mid-run (pré-spawn, O)
+                forge=config.forge, forge_host=config.forge_host,  # URL de display por forge (Q6)
+                secret_allowlist=live_secret_allowlist,  # allowlist humana do secret-scan (H, #455)
             )
 
         async def _run_scope() -> None:
@@ -581,6 +689,7 @@ async def _run_daemon(config: Config, store: Store) -> None:
                 tenant=config.tenant, workdir_root="/work", reviewer="review",
                 git_factory=lambda ws: SubprocessGit(ws), now=_now, base=config.base_branch,
                 repo_bases=config.repo_bases,  # base POR-REPO (#331)
+                secret_allowlist=live_secret_allowlist,  # allowlist humana do secret-scan (H, #455)
             )
 
         async def _run_revert() -> None:
@@ -592,6 +701,7 @@ async def _run_daemon(config: Config, store: Store) -> None:
                 tenant=config.tenant, workdir_root="/work",
                 git_factory=lambda ws: SubprocessGit(ws), now=_now, base=config.base_branch,
                 repo_bases=config.repo_bases,  # base POR-REPO (#331)
+                forge=config.forge, forge_host=config.forge_host,  # URL de display por forge (Q6)
             )
 
         # gatilho por POLLING (#166): sem webhook, o daemon detecta PR estabilizado (debounce) e
@@ -608,6 +718,7 @@ async def _run_daemon(config: Config, store: Store) -> None:
                 _pr_provider, store, tenant=config.tenant, repos=poll_repos,
                 now=_now, debounce_seconds=poll_debounce, max_correct=_max_correct,
                 resolve_conflicts=_auto_merge_on,  # resolver conflito usa o motor (= auto-merge)
+                trigger_label=config.trigger_label,  # #484: gated não toca PR de terceiro
             )
 
         from roboto.app.automerge import process_automerge_tick
@@ -642,7 +753,7 @@ async def _run_daemon(config: Config, store: Store) -> None:
             run_pr = next((r for r in runs if r.repo == repo and r.issue_id == str(number)), None)
             if run_pr is None:
                 return
-            url = f"https://github.com/{repo}/pull/{number}"
+            url = pr_url(config.forge, repo, number, host=config.forge_host)
             texto = f"⚠️ auto-merge do PR #{number} falhou {tries}x — precisa de merge manual. {url}"
             await store.append_session_event(  # aparece no thread do cockpit, estilo ALERTA
                 config.tenant, run_pr.id, "message", _now(), text=texto, author="alert"
@@ -673,13 +784,15 @@ async def _run_daemon(config: Config, store: Store) -> None:
         # projeção do estado da issue -> label `estado:*` no GitHub (#161). Estado canônico = run
         # mais recente da issue; GitHub é adapter. `_label_seen` deduplica por processo.
         from roboto.app.issue_state import project_issue_labels_tick
-        from roboto.issues.github_provider import GithubPrProvider
 
-        # portas da Trilha P: issue (status/grafo/second brain) e PR/CI (code forge, §8.7). Os ticks
-        # falam com as PORTAS, não com o client GitHub direto; o adapter traduz p/ o GitHub. O
+        # portas Trilha P/Q: issue (status/grafo/second brain) e PR/CI (code forge, §8.7). Os ticks
+        # falam com as PORTAS, não com o client direto; o adapter traduz p/ GitHub/GitLab. O
         # `_issue_provider` e o `_forge` já foram criados no topo (o `_poll`/console os usam); aqui
-        # só o `_pr_provider` (code forge puro) que vive no bloco do motor.
-        _pr_provider = GithubPrProvider(adapters.github)
+        # só o `_pr_provider` (code forge puro) que vive no bloco do motor. Trilha Q (#456): o forge
+        # é selecionável (`config.forge`) — default github = EXATAMENTE o GithubPrProvider de hoje.
+        _pr_provider = build_pr_provider(
+            config.forge, github_client=adapters.github, gitlab=_gitlab_cfg
+        )
         _label_seen: dict[tuple[str, str], str] = {}
 
         async def _run_labels() -> None:
@@ -692,7 +805,8 @@ async def _run_daemon(config: Config, store: Store) -> None:
 
         async def _run_comments() -> None:
             await process_comment_poll_tick(
-                _issue_provider, store, tenant=config.tenant, repos=poll_repos, now=_now
+                _issue_provider, store, tenant=config.tenant, repos=poll_repos, now=_now,
+                trigger_label=config.trigger_label,  # #484: gated só obedece @potter se labelada
             )
 
         # AUTO-ADVANCE do épico (régua de autonomia): no free/normal o driver vira TICK — move cada
@@ -707,7 +821,8 @@ async def _run_daemon(config: Config, store: Store) -> None:
             _autonomy_now = os.environ.get("ROBOTO_AUTONOMY", "free")
             await process_driver_tick(
                 store, _issue_provider, tenant=config.tenant, repos=poll_repos, now=_now,
-                budget_usd=_epic_budget, wip_limit=config.wip_limit, autonomy=_autonomy_now,
+                budget_usd=_epic_budget, wip_limit=_wip_now(), autonomy=_autonomy_now,
+                trigger_label=config.trigger_label,  # #484: gated só avança filhas com a label
             )
 
         async def _run_budget_guard() -> None:
@@ -745,9 +860,17 @@ async def _run_daemon(config: Config, store: Store) -> None:
             # lado do daemon: run RUNNING mudo há > zombie_timeout → FAILED + GRAVA o motivo.
             idle = int(os.environ.get("ROBOTO_ENGINE_IDLE_TIMEOUT", "300") or "300")
             zt = int(os.environ.get("ROBOTO_ZOMBIE_TIMEOUT", "0") or "0") or max(900, idle * 3)
+
+            async def _delivered(r: Run) -> bool:
+                # ENTREGUE (#485): o run mudo já abriu o PR da sua branch? Se sim, NÃO é zumbi — o
+                # watchdog marca DONE em vez de re-tentar e falhar (apesar do PR existir).
+                got = await _pr_provider.find_open_pr(r.repo, f"roboto/run-{r.id}")
+                return isinstance(got, Ok) and got.value is not None
+
             await process_stall_watchdog(
                 store, tenant=config.tenant, now=_now(), zombie_timeout_s=float(zt),
                 is_live=lambda rid: hub.get(rid) is not None, verbose=config.verbose,
+                delivered=_delivered,
             )
 
         async def _run_worktree_reaper() -> None:
@@ -758,16 +881,39 @@ async def _run_daemon(config: Config, store: Store) -> None:
                 store, tenant=config.tenant, repos=sorted(config.repos)
             )
 
+        async def _run_hygiene() -> None:
+            # AGENTE DE HIGIENE periódico (#472): monitora o disco e, SÓ quando aperta (≥ GC_PCT),
+            # roda o GC do docker + o reaper de worktrees velhos — DETERMINÍSTICO (limiar, nunca
+            # LLM) e AUDITADO (grava o 'última limpeza' no app_config p/ o cockpit mostrar). Barato
+            # no caso comum (uma leitura de disco). Docker/disco ausente → no-op (não derruba o
+            # daemon). Limiares vêm da config viva; o tick orquestra as OPERAÇÕES já existentes.
+            await process_hygiene_tick(
+                store, tenant=config.tenant, now=_now,
+                gc_pct=config.disk_gc_pct, cache_cap_gb=config.build_cache_cap_gb,
+                worktree_max_age_days=config.worktree_max_age_days, workdir_root="/work",
+            )
+
         async def _run_graph_doctor() -> None:
-            # médico do grafo: remove `status:blocked` obsoleto (deps #N já fechadas) → destrava a
-            # cadeia do épico sozinho. RODA ANTES do driver (próximo tick já vê a issue pronta).
+            # médico do grafo: destrava `status:blocked` obsoleto, re-ancora órfão de épico
+            # fechado e limpa `status:failed` espúrio → cura a cadeia sozinho. RODA ANTES do
+            # driver (próximo tick já vê a issue destravada).
             from roboto.app.graph_doctor import process_graph_doctor_tick
 
             curados = await process_graph_doctor_tick(
-                _issue_provider, repos=poll_repos, now=_now
+                _issue_provider, repos=poll_repos, now=_now, store=store, tenant=config.tenant
             )
             if curados:
-                logger.info("graph-doctor: destravei %s", curados)
+                logger.info("graph-doctor: curei %s", curados)
+
+        async def _run_fleet_health() -> None:
+            # saúde da frota (#476): tick DETERMINÍSTICO — lê o estado e LOGA o resumo (runs
+            # parados/zumbis, precisam de humano, falhas por categoria). NÃO altera nada (correção
+            # é dos donos atuais). O /overview expõe o mesmo relatório pro cockpit.
+            from roboto.app.fleet_health import collect_health_report, format_health_summary
+
+            report = await collect_health_report(store, config.tenant, _now())
+            if not report.saudavel or report.falhas_por_categoria:
+                logger.info("%s", format_health_summary(report))
 
         # autoclose: completo+0 lacunas → fecha o épico; lacuna → abre follow-up. DEFAULT OFF
         # (opt-in): criar issue nova = ação de escopo. Mesmo ligado, o circuit-breaker (max_fu)
@@ -851,11 +997,14 @@ async def _run_daemon(config: Config, store: Store) -> None:
         tasks.append(run_periodic(_run_labels, 20.0, stop))
         tasks.append(run_periodic(_close_merged, 15.0, stop))
         tasks.append(run_periodic(_run_graph_doctor, 90.0, stop))  # cura stale blocks (grafo)
+        tasks.append(run_periodic(_run_fleet_health, 120.0, stop))  # saúde da frota #476 (lê+loga)
         tasks.append(run_periodic(_run_epic_closing, 300.0, stop))  # parecer de fechamento de épico
         tasks.append(run_periodic(_run_budget_guard, 120.0, stop))  # kill-switch budget (anti-burn)
         tasks.append(run_periodic(_run_token_sync, 90.0, stop))  # auto-refresh token assinatura (O)
         tasks.append(run_periodic(_run_stall_watchdog, 60.0, stop))  # mata run zumbi + grava motivo
         tasks.append(run_periodic(_run_worktree_reaper, 300.0, stop))  # recolhe worktree órfão
+        _hygiene_s = float(os.environ.get("ROBOTO_HYGIENE_INTERVAL_S", "1800") or "1800")
+        tasks.append(run_periodic(_run_hygiene, _hygiene_s, stop))  # higiene por limiar (#472)
         tasks.append(run_periodic(_run_tree_snapshot, 30.0, stop))  # snapshot do mapa (#389)
         tasks.append(run_periodic(_run_retention, 21600.0, stop))  # poda texto de fechada (6h)
 

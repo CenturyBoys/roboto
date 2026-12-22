@@ -20,6 +20,18 @@ const PATHS: Record<string, React.ReactNode> = {
   search: <path d="M11 4a7 7 0 100 14 7 7 0 000-14zM21 21l-5-5" />,
   chevron: <path d="M9 6l6 6-6 6" />, // caret ▸ — rotaciona 90° p/ ▾ quando a seção abre
   panel: <path d="M3 4h18v16H3zM3 9h18M8 9v11" />, // "visão geral" (grid/painel)
+  // aba "Comportamento do agente": knobs/sliders (config operacional)
+  sliders: <path d="M4 6h8M16 6h4M4 12h4M12 12h8M4 18h12M18 18h2M12 4v4M8 10v4M16 16v4" />,
+  disk: <path d="M12 3a9 9 0 100 18 9 9 0 000-18zM12 9a3 3 0 100 6 3 3 0 000-6zM12 3v6M12 15v6" />,
+  cpu: <path d="M7 7h10v10H7zM9 9h6v6H9M9 2v3M15 2v3M9 19v3M15 19v3M2 9h3M2 15h3M19 9h3M19 15h3" />,
+  memory: <path d="M4 7h16v10H4zM7 7v10M12 7v10M17 7v10M4 20h16" />,
+  docker: <path d="M4 12h3v3H4zM8 12h3v3H8zM12 12h3v3h-3M8 8h3v3H8zM12 8h3v3h-3M3 15h14a4 4 0 004-4 3 3 0 00-3 2" />,
+  // Paralelismo (WIP): um bloco em fila (sequencial), blocos lado a lado (paralelo), ∞ (sem limite)
+  sequential: <path d="M9 4h6v6H9zM12 10v4M9 14h6v6H9z" />,
+  parallel: <path d="M3 5h6v14H3zM15 5h6v14h-6z" />,
+  infinity: (
+    <path d="M7 12a3 3 0 100-.01M17 12a3 3 0 100-.01M9.5 10.5l5 3M9.5 13.5l5-3" />
+  ),
 }
 
 export type IconName = keyof typeof PATHS

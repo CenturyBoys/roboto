@@ -142,3 +142,19 @@ def test_entropy_still_flags_in_production_file() -> None:
     # fora de teste, a heurística segue ativa (não enfraquecemos o caso real).
     diff = '+++ b/src/config.ts\n+  apiKey: "xQ7v2Lp9Rz4Wk1Nf8Ht3Bc6",\n'
     assert any("heurística" in f.pattern for f in scan_diff(diff))
+
+
+def test_finding_carries_file_path_from_diff_header() -> None:
+    # #455: o finding agora carrega o CAMINHO do arquivo (+++ b/<path>) — um path não é segredo e
+    # permite surfar/liberar o falso-positivo POR CAMINHO. O valor segue redigido.
+    diff = f'+++ b/src/lib/firebase.ts\n+const t = "{_GHP}"\n'
+    findings = scan_diff(diff)
+    assert len(findings) == 1
+    assert findings[0].path == "src/lib/firebase.ts"
+    assert _GHP not in findings[0].redacted
+
+
+def test_heuristic_finding_also_carries_path() -> None:
+    diff = '+++ b/src/config.ts\n+  apiKey: "xQ7v2Lp9Rz4Wk1Nf8Ht3Bc6",\n'
+    findings = scan_diff(diff)
+    assert findings and all(f.path == "src/config.ts" for f in findings)

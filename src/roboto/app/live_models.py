@@ -18,6 +18,7 @@ from dataclasses import dataclass
 from datetime import datetime
 from typing import Protocol
 
+from roboto.engines.auth import bypasses_ccr, resolve_engine_auth
 from roboto.engines.port import CodingEngine
 from roboto.llm.port import RoutableGateway, Tier
 from roboto.llm.providers import ProviderAccount
@@ -70,33 +71,100 @@ class LiveModels:
         gateway: RoutableGateway,
         now: Callable[[], datetime],
         values: dict[str, str],
+        accounts: dict[str, ProviderAccount] | None = None,
     ) -> None:
         self._store = store
         self._gateway = gateway
         self._now = now
         self._values: dict[str, str] = {s.key: values.get(s.key, "") for s in STAGES}
         self._engines: dict[str, SwitchableEngine] = {}  # "impl"/"refine" (registrados no boot)
+        # contas de provedor (multi-provedor, trilha O): base do roteamento visível + da validação.
+        # LiveModels é um AccountSink (``set_accounts``) → acompanha o hot-reload das contas.
+        self._accounts: dict[str, ProviderAccount] = dict(accounts or {})
 
     def register_engine(self, role: str, engine: SwitchableEngine) -> None:
         """Liga um motor (``impl``/``refine``) ao switcher — chamado após o boot construí-lo."""
         self._engines[role] = engine
 
+    def set_accounts(self, accounts: dict[str, ProviderAccount]) -> None:
+        """Sink de contas (AccountSink): o registro de contas trocou a quente → o roteamento
+        visível e a validação dos modelos de motor passam a refletir as contas novas."""
+        self._accounts = dict(accounts)
+
+    def _engine_accounts(self) -> list[dict[str, object]]:
+        """Contas CAPAZES de motor (p/ o dropdown do card): id + label + kind. Enabled_engine =
+        não bloqueada, papel motor ligado e com credencial — é o que de fato ROTEIA pra conta."""
+        out: list[dict[str, object]] = []
+        for acc in self._accounts.values():
+            if acc.enabled_engine:
+                out.append({"id": acc.id, "label": acc.label or acc.id, "kind": acc.kind.value})
+        return out
+
+    def _routing_label(self, value: str) -> str:
+        """Texto humano de PARA ONDE um modelo de etapa-de-motor vai rotear (determinístico):
+        ``"max (assinatura Claude) · sonnet"`` quando resolve numa conta de motor; caso contrário
+        (sem vírgula, prefixo que não é conta de motor, ou modelo vazio após a vírgula) cai no
+        ``"OpenRouter (gateway)"``. Mesma lógica de ``resolve_engine_auth``/``bypasses_ccr``."""
+        if not value.strip():
+            return "default do motor (gateway)"
+        if not bypasses_ccr(value, self._accounts):
+            return "OpenRouter (gateway)"
+        auth = resolve_engine_auth(value, self._accounts)
+        acc = self._accounts.get(auth.account_id)
+        label = (acc.label or acc.id) if acc is not None else auth.account_id
+        tipo = "assinatura Claude" if auth.via_subscription else "API direta"
+        return f"{label} ({tipo}) · {auth.model}"
+
+    def validate(self, updates: dict[str, str]) -> str | None:
+        """Valida as trocas ANTES de aplicar (card à prova de erro, #455). Só as etapas de MOTOR
+        (``scope == 'engine'``) aceitam o prefixo ``<conta>,<modelo>`` — a conta tem que EXISTIR e
+        ser capaz de motor (``enabled_engine``; cobre tanto a assinatura/API que bypassa o ccr
+        quanto o override de rota do ccr, ex.: ``openrouter,qwen``). Devolve a mensagem de erro
+        (p/ 400) ou None se tudo ok. Determinístico (determinismo-primeiro): sem LLM."""
+        engine_keys = {s.key for s in STAGES if s.scope == _ENG}
+        engine_ids = {a.id for a in self._accounts.values() if a.enabled_engine}
+        for key, raw in updates.items():
+            if key not in engine_keys:
+                continue  # etapas de gateway seguem livres (modelo puro do ccr)
+            value = raw.strip()
+            if "," not in value:
+                continue  # sem prefixo = modelo de gateway puro → permitido
+            prefix, _, model = value.partition(",")
+            prefix = prefix.strip()
+            if prefix not in engine_ids:
+                return (
+                    f"modelo '{value}': a conta '{prefix}' não existe ou não é conta de motor — "
+                    "escolha uma conta válida ou um modelo sem prefixo (gateway)"
+                )
+            if not model.strip():
+                exemplo = f"{prefix}," if prefix else "max,"
+                return f"modelo '{value}': informe o modelo depois da vírgula, ex.: {exemplo}sonnet"
+        return None
+
     def snapshot(self) -> list[dict[str, object]]:
-        """Estado atual por etapa (p/ a UI): override salvo + modelo efetivo + se é live."""
+        """Estado atual por etapa (p/ a UI): override salvo + modelo efetivo + se é live.
+
+        Etapas de MOTOR (``scope == 'engine'``) ganham ``engine_accounts`` (dropdown de conta) e
+        ``routing`` (p/ onde o valor atual roteia) — assim o operador VÊ o destino e não configura
+        errado em silêncio. Etapas de gateway mantêm a forma atual (compat)."""
+        engine_accounts = self._engine_accounts()
         out: list[dict[str, object]] = []
         for s in STAGES:
             override = self._values.get(s.key, "")
-            out.append(
-                {
-                    "key": s.key,
-                    "label": s.label,
-                    "default": s.default,
-                    "value": override,
-                    "effective": override or s.default or "(default do motor)",
-                    "live": s.live,
-                    "scope": s.scope,
-                }
-            )
+            entry: dict[str, object] = {
+                "key": s.key,
+                "label": s.label,
+                "default": s.default,
+                "value": override,
+                "effective": override or s.default or "(default do motor)",
+                "live": s.live,
+                "scope": s.scope,
+            }
+            if s.scope == _ENG:
+                entry["is_engine"] = True
+                entry["engine_accounts"] = engine_accounts
+                entry["routing"] = self._routing_label(override or s.default)
+            out.append(entry)
         return out
 
     def _apply_routing(self) -> None:

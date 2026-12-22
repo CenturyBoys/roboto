@@ -38,6 +38,19 @@ class TelegramConfig:
 
 
 @dataclass(frozen=True)
+class GitlabConfig:
+    """Credenciais do code forge GitLab (Trilha Q). OPCIONAIS: vazio = forge não configurado (não é
+    erro) — o default ``github`` segue byte-idêntico. Segredo só via env → config (como o GitHub),
+    nunca no código. Mora AQUI (dataclass puro) p/ não criar ciclo config↔factory; a fábrica importa
+    daqui. ``bearer=False`` ⇒ header ``PRIVATE-TOKEN`` (PAT); ``True`` ⇒ ``Bearer`` (OAuth)."""
+
+    token: str = ""  # PAT/project/OAuth token (GITLAB_TOKEN)
+    host: str = "https://gitlab.com"  # base do GitLab self-managed override (GITLAB_HOST)
+    webhook_token: str = ""  # segredo do X-Gitlab-Token do webhook (GITLAB_WEBHOOK_TOKEN)
+    bearer: bool = False  # True = Authorization: Bearer (OAuth); False = PRIVATE-TOKEN (PAT)
+
+
+@dataclass(frozen=True)
 class IssueProvidersConfig:
     """Credenciais dos backends de issue SaaS (Trilha P). OPCIONAIS: ausente = provedor não
     configurado (não é erro). Segredo só via env → config (como ``GITHUB_API_TOKEN``), nunca no
@@ -89,14 +102,31 @@ class Config:
     # backend de issue (Trilha P): github (default) | native | jira | monday | trello. Os SaaS
     # exigem credenciais (ver issue_backends). PR/CI SEMPRE no GitHub (issue⊥PR, §8.7).
     issue_provider: str = "github"  # ROBOTO_ISSUE_PROVIDER: github|native|jira|monday|trello
+    # code forge dos PR/CI/git (Trilha Q): github (default) | gitlab. EIXO SEPARADO da origem da
+    # issue (issue⊥PR, §8.7): a issue pode vir do Jira enquanto os PRs vivem no GitLab. Default
+    # github ⇒ byte-idêntico a hoje (GithubForge/GithubPrProvider). ROBOTO_FORGE.
+    forge: str = "github"
+    # host do code forge p/ self-hosted/Enterprise (GHE, GitLab self-managed); vazio = default do
+    # forge (github.com / gitlab.com). Usado no transporte git (clone/push). ROBOTO_FORGE_HOST.
+    forge_host: str = ""
+    # transporte git (clone/push) do forge (#455 PART 2): "https" (default, token embutido na URL —
+    # byte-idêntico a hoje) | "ssh" (deploy key; GIT_SSH_COMMAND + remote git@host:repo.git). SSH só
+    # ativa com chave privada presente. ROBOTO_GIT_TRANSPORT.
+    git_transport: str = "https"
+    # chave PÚBLICA SSH do fleet (deploy key) — texto público, seguro de expor no cockpit. A PRIVADA
+    # vive só no app_config/env (selada; lida em runtime/console), não é campo tipado. ROBOTO_SSH_*.
+    ssh_public_key: str = ""
     # credenciais dos backends SaaS (Jira/Monday/Trello); vazio = provedor não configurado (P)
     issue_backends: IssueProvidersConfig = field(default_factory=IssueProvidersConfig)
+    # credenciais do code forge GitLab (Trilha Q, Q5 #460); vazio = forge não configurado → o
+    # default github segue byte-idêntico. GITLAB_TOKEN/GITLAB_HOST/GITLAB_WEBHOOK_TOKEN.
+    gitlab: GitlabConfig = field(default_factory=GitlabConfig)
     chat_id: str = ""  # chat padrão p/ perguntas do motor (ROBOTO_CHAT_ID)
-    base_branch: str = "main"  # branch base dos PRs (ROBOTO_BASE_BRANCH; jo-ken-po usa develop)
+    base_branch: str = ""  # base dos PRs (ROBOTO_BASE_BRANCH); "" = DESCOBRE a default do repo-alvo
     # base POR-REPO (#331). ROBOTO_REPO_BASES="org/be:main,org/fe:develop" (backend≠frontend)
     # Repo ausente no mapa cai no base_branch global. Resolve por run.repo nos laços de PR.
     repo_bases: Mapping[str, str] = field(default_factory=dict)
-    trigger_label: str = "roboto"  # opt-in por label (ROBOTO_TRIGGER_LABEL); vazio = reage a tudo
+    trigger_label: str = ""  # opt-in por label (ROBOTO_TRIGGER_LABEL); vazio = reage a tudo
     bot_login: str = ""  # opt-in por assignee (ROBOTO_BOT_LOGIN)
     code_intel: bool = True  # liga o MCP code-intel (ide_cc) no motor — economia de token (F)
     browser: bool = True  # liga o MCP Playwright (sobe serviço + navega headless) — ROBOTO_BROWSER
@@ -140,6 +170,14 @@ class Config:
     # persona (âncora de papel) do IMPL por-repo (#331 p2). ';' separa (texto pode ter vírgula).
     # ROBOTO_REPO_PERSONAS="org/fe:você é dev frontend sênior;org/be:1".
     repo_personas: Mapping[str, str] = field(default_factory=dict)
+    # higiene de ambiente (#469/#470/#471, ADR #466): limiares DETERMINÍSTICOS da limpeza/guarda.
+    # disk_gc_pct: disco ≥ isto → roda GC; disk_abort_pct: disco ≥ isto (após GC) → guarda PRÉ-CI
+    # aborta (sem espaço p/ subir serviços); build_cache_cap_gb: teto do build cache do docker;
+    # worktree_max_age_days: worktree/clone efêmero sem uso há mais que isto → recolhe.
+    disk_gc_pct: float = 85.0  # ROBOTO_DISK_GC_PCT
+    disk_abort_pct: float = 92.0  # ROBOTO_DISK_ABORT_PCT
+    build_cache_cap_gb: float = 20.0  # ROBOTO_BUILD_CACHE_CAP_GB
+    worktree_max_age_days: int = 7  # ROBOTO_WORKTREE_MAX_AGE_DAYS
 
 
 _REQUIRED = (
@@ -171,6 +209,14 @@ SETTABLE_KEYS: tuple[str, ...] = (
     "LEASE_SECONDS",
     "ROBOTO_ENGINE",
     "ROBOTO_ISSUE_PROVIDER",  # backend de issue (Trilha P): github|native|jira|monday|trello
+    "ROBOTO_FORGE",  # code forge dos PR/CI/git (Trilha Q): github|gitlab — eixo separado da issue
+    "ROBOTO_FORGE_HOST",  # host do forge self-hosted/Enterprise (GHE/GitLab self-managed) — Q2
+    "ROBOTO_GIT_TRANSPORT",  # transporte git: https (default) | ssh (deploy key) — #455 PART 2
+    "ROBOTO_SSH_PUBLIC_KEY",  # chave SSH pública do fleet (deploy key) — texto público, não segredo
+    "ROBOTO_SSH_PRIVATE_KEY",  # chave SSH privada do fleet — SEGREDO (selada em repouso)
+    "GITLAB_TOKEN",  # PAT/project/OAuth token do code forge GitLab (Trilha Q, Q5) — segredo
+    "GITLAB_HOST",  # base do GitLab self-managed (default https://gitlab.com) — Q5 (não é segredo)
+    "GITLAB_WEBHOOK_TOKEN",  # segredo do X-Gitlab-Token do webhook GitLab (Trilha Q, Q5) — segredo
     "JIRA_BASE_URL",  # site do Jira (ex.: https://x.atlassian.net) — backend SaaS (trilha P)
     "JIRA_EMAIL",  # e-mail da conta Jira (auth Basic) — backend SaaS
     "JIRA_API_TOKEN",  # API token do Jira (id.atlassian.com) — backend SaaS
@@ -218,6 +264,11 @@ SETTABLE_KEYS: tuple[str, ...] = (
     "JEV_MODEL",
     "REFINE_PERSONA",
     "IMPL_PERSONA",
+    "ROBOTO_DISK_GC_PCT",  # higiene (#469): disco ≥ % → roda GC do docker
+    "ROBOTO_DISK_ABORT_PCT",  # higiene (#469): disco ≥ % (após GC) → guarda PRÉ-CI aborta
+    "ROBOTO_BUILD_CACHE_CAP_GB",  # higiene (#470): teto do build cache do docker
+    "ROBOTO_WORKTREE_MAX_AGE_DAYS",  # higiene (#471): idade máx. de worktree/clone efêmero
+    "ROBOTO_HYGIENE_INTERVAL_S",  # higiene (#472): intervalo do agente periódico (default 1800s)
 )
 
 
@@ -232,6 +283,15 @@ def missing_required(env: Mapping[str, str]) -> list[str]:
     if not env.get("GITHUB_API_TOKEN") and not has_app:
         missing.append("GITHUB_API_TOKEN")  # ou o conjunto GITHUB_APP_* completo
     return missing
+
+
+def active_forge_token(config: Config) -> str:
+    """Token do forge ATIVO p/ o transporte git (clone/push): ``gitlab`` ⇒ o GITLAB_TOKEN; qualquer
+    outro (``github``, default) ⇒ o GITHUB_API_TOKEN. Default forge=github ⇒ token do GitHub
+    (byte-idêntico a hoje). Pura e determinística — não logar o retorno (é segredo)."""
+    if config.forge == "gitlab":
+        return config.gitlab.token
+    return config.github.api_token
 
 
 def config_status(env: Mapping[str, str]) -> dict[str, object]:
@@ -318,6 +378,20 @@ def load_config(env: Mapping[str, str]) -> Result[Config, Error]:
     if not maxtok_raw.isdigit():
         return Err(Error("config", f"ROBOTO_MAX_TOKENS inválido: {maxtok_raw!r}"))
 
+    # higiene de ambiente (#469/#470/#471): limiares numéricos — falha-rápido se inválidos.
+    gc_pct_raw = env.get("ROBOTO_DISK_GC_PCT", "85")
+    abort_pct_raw = env.get("ROBOTO_DISK_ABORT_PCT", "92")
+    cache_cap_raw = env.get("ROBOTO_BUILD_CACHE_CAP_GB", "20")
+    try:
+        disk_gc_pct = float(gc_pct_raw)
+        disk_abort_pct = float(abort_pct_raw)
+        build_cache_cap_gb = float(cache_cap_raw)
+    except ValueError:
+        return Err(Error("config", "limiares de higiene inválidos (GC_PCT/ABORT_PCT/CACHE_CAP)"))
+    wt_age_raw = env.get("ROBOTO_WORKTREE_MAX_AGE_DAYS", "7")
+    if not wt_age_raw.isdigit():
+        return Err(Error("config", f"ROBOTO_WORKTREE_MAX_AGE_DAYS inválido: {wt_age_raw!r}"))
+
     # de→para de status POR-PROVEDOR (RF3): JSON objeto nome-nativo→slug. Malformado = falha-rápido.
     jira_status_map = _parse_status_map(env.get("JIRA_STATUS_MAP", ""))
     if jira_status_map is None:
@@ -371,6 +445,10 @@ def load_config(env: Mapping[str, str]) -> Result[Config, Error]:
             console_token=env.get("CONSOLE_TOKEN", ""),
             engine=env.get("ROBOTO_ENGINE", ""),
             issue_provider=env.get("ROBOTO_ISSUE_PROVIDER", "github"),
+            forge=env.get("ROBOTO_FORGE", "github"),  # code forge dos PR/CI/git (Trilha Q)
+            forge_host=env.get("ROBOTO_FORGE_HOST", ""),  # host self-hosted/Enterprise (Q2)
+            git_transport=env.get("ROBOTO_GIT_TRANSPORT", "https"),  # https (default) | ssh (#455)
+            ssh_public_key=env.get("ROBOTO_SSH_PUBLIC_KEY", ""),  # deploy key pública (não segredo)
             issue_backends=IssueProvidersConfig(
                 jira_base_url=env.get("JIRA_BASE_URL", ""),
                 jira_email=env.get("JIRA_EMAIL", ""),
@@ -386,12 +464,21 @@ def load_config(env: Mapping[str, str]) -> Result[Config, Error]:
                 monday_people_column=env.get("MONDAY_PEOPLE_COLUMN", ""),
                 monday_body_column=env.get("MONDAY_BODY_COLUMN", ""),
             ),
+            gitlab=GitlabConfig(
+                token=env.get("GITLAB_TOKEN", ""),
+                host=env.get("GITLAB_HOST", "https://gitlab.com"),
+                webhook_token=env.get("GITLAB_WEBHOOK_TOKEN", ""),
+            ),
             chat_id=env.get("ROBOTO_CHAT_ID", ""),
-            base_branch=env.get("ROBOTO_BASE_BRANCH", "main"),
+            base_branch=env.get("ROBOTO_BASE_BRANCH", ""),  # "" = descobre a default do repo-alvo
             repo_bases=_parse_repo_bases(env.get("ROBOTO_REPO_BASES", "")),
             repo_models=_parse_repo_map(env.get("ROBOTO_REPO_MODELS", ""), ";"),
             repo_personas=_parse_repo_map(env.get("ROBOTO_REPO_PERSONAS", ""), ";"),
-            trigger_label=env.get("ROBOTO_TRIGGER_LABEL", "roboto"),
+            disk_gc_pct=disk_gc_pct,
+            disk_abort_pct=disk_abort_pct,
+            build_cache_cap_gb=build_cache_cap_gb,
+            worktree_max_age_days=int(wt_age_raw),
+            trigger_label=env.get("ROBOTO_TRIGGER_LABEL", ""),
             bot_login=env.get("ROBOTO_BOT_LOGIN", ""),
             code_intel=env.get("ROBOTO_CODE_INTEL", "1") not in ("0", "false", "no"),
             browser=env.get("ROBOTO_BROWSER", "1") not in ("0", "false", "no"),

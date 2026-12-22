@@ -14,6 +14,7 @@
         "z-ai/glm-4.6",
         "z-ai/glm-4.5-air",
         "deepseek/deepseek-r1-0528",
+        "deepseek/deepseek-chat",
         "openai/gpt-oss-120b"
       ],
       "transformer": { "use": ["openrouter"] }

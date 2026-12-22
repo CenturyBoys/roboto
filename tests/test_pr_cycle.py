@@ -9,6 +9,7 @@ import pytest
 from roboto.agents.review import Finding
 from roboto.app.git_ops import GitError
 from roboto.app.pr_cycle import (
+    _deliberate_noop,
     _should_polish_minors,
     process_correct_tick,
     process_pr_run_tick,
@@ -625,6 +626,27 @@ async def test_cycle_escala_modelo_forte_no_hook() -> None:
     assert any("Precisa de humano" in e.text for e in events)  # forte tb não cedeu → humano
 
 
+async def test_modelo_do_motor_sem_conta_valida_avisa_no_feed() -> None:
+    # #455 (fim do fallback silencioso): o operador pôs um prefixo de conta no modelo do motor
+    # (``naoexiste,sonnet``) querendo a assinatura, mas o prefixo NÃO resolve numa conta de motor →
+    # a impl vai pro gateway (OpenRouter) em silêncio. Agora grava ⚠️ no feed (sem mudar rota).
+    store = InMemoryStore()
+    run = await _run(store)
+    engine = StubEngine([EngineEvent(EngineEventKind.FINISHED)])
+    await run_pr_cycle(
+        engine=engine, gateway=_SeqGateway([""]),  # type: ignore[arg-type]
+        github=_FakeGithub(), git=_FakeGit(), run=run, workdir="/work/acme/app",
+        reviewer="review", store=store, now=_T0,
+        engine_model="naoexiste,sonnet",  # prefixo que não é conta de motor → cai no ccr
+    )
+    events = await store.session_events(run.id, 0, 90)
+    assert any(
+        "não aponta para uma conta de assinatura válida" in e.text
+        and "naoexiste,sonnet" in e.text
+        for e in events
+    )
+
+
 async def test_cycle_baseline_vermelho_surfa_divida_preexistente() -> None:
     # #247: o pre-commit do repo-alvo já falha na BASE (dívida pré-existente, ex.: 555 i18n) → o
     # fleet surfa isso e NÃO culpa a mudança do modelo.
@@ -768,6 +790,31 @@ async def test_process_pr_run_tick_fails_and_warns_on_secret_leak() -> None:
     assert github.opened == 0  # PR não aberto
     events = await store.session_events(run.id, 0, 50)
     assert any("secret-scan" in e.text for e in events)  # avisou no feed
+
+
+async def test_block_event_records_flagged_paths() -> None:
+    # #455: o evento de bloqueio carrega o(s) CAMINHO(s) barrado(s) — surfados ao humano e
+    # recuperáveis via paths_from_block_text (p/ a liberação por-caminho), sem vazar o segredo.
+    from roboto.app.secret_scan import paths_from_block_text
+    from roboto.orchestrator.model import RunState
+
+    store = InMemoryStore()
+    run = await _run(store)  # type: ignore[assignment]
+    engine = StubEngine([EngineEvent(EngineEventKind.FINISHED)])
+    leaky = _FakeGit()
+    leaky.diff_text = '+++ b/src/lib/firebase.ts\n+const t = "ghp_' + "a" * 36 + '"\n'
+    github = _FakeGithub()
+    await process_pr_run_tick(
+        engine, _SeqGateway([""]), github, store,  # type: ignore[arg-type]
+        tenant="acme", workdir_root="/work", reviewer="review",
+        git_factory=lambda ws: leaky, now=lambda: _T0,
+    )
+    assert store._runs[run.id].state is RunState.FAILED  # type: ignore[attr-defined]
+    events = await store.session_events(run.id, 0, 50)
+    block = next(e for e in events if "secret-scan" in e.text and "bloqueou" in e.text)
+    assert "src/lib/firebase.ts" in block.text  # caminho visível na msg
+    assert paths_from_block_text(block.text) == ["src/lib/firebase.ts"]  # e recuperável
+    assert "ghp_" + "a" * 36 not in block.text  # o segredo NUNCA entra no texto
 
 
 async def test_process_pr_run_tick_usa_base_por_repo() -> None:
@@ -976,6 +1023,29 @@ async def test_blocked_label_issue_waits_not_implemented() -> None:
     assert store._runs[run.id].state is RunState.WAITING  # type: ignore[attr-defined]
     assert len(engine.started) == 0  # não chegou a rodar o motor
     assert any("não-pronta" in c for c in github.comments)  # motivo comentado na issue
+
+
+async def test_dep_status_done_aberta_nao_bloqueia_impl() -> None:
+    # #455: a dep (#42) está ABERTA mas com label `status:done` (feita por no-op, GitHub não fechou)
+    # → conta como RESOLVIDA, NÃO manda o run pra WAITING. Senão o dependente trava pra sempre e o
+    # driver re-despacha em loop (bug do #663←#659-662). Dep aberta e NÃO-feita segue bloqueando.
+    from roboto.orchestrator.model import RunState
+
+    store = InMemoryStore()
+    run = await _run(store)  # type: ignore[assignment]
+    engine = StubEngine([EngineEvent(EngineEventKind.FINISHED)])
+    ready = "## Contexto\nx\n## Escopo\ny\n## Critérios de aceite\n- [ ] z\n## DoD\n- ci"
+    github = _FakeGithub(custom_body=ready + "\nDepende de #42")
+    github.blocker_state = "open"     # a #42 está aberta…
+    github.labels = ["status:done"]   # …mas FEITA → resolvida (não bloqueia)
+    await process_pr_run_tick(
+        engine, _SeqGateway([""]), github, store,  # type: ignore[arg-type]
+        tenant="acme", workdir_root="/work", reviewer="review",
+        git_factory=lambda ws: _FakeGit(), now=lambda: _T0,
+    )
+    assert store._runs[run.id].state is not RunState.WAITING  # passou do gate de dependência
+    assert len(engine.started) >= 1  # chegou a rodar o motor (não ficou esperando a dep)
+    assert not any("Bloqueada por #42" in c for c in github.comments)  # sem comentário de bloqueio
 
 
 async def test_self_heal_abre_deps_nomeadas_faltantes(monkeypatch) -> None:  # type: ignore[no-untyped-def]  # noqa: E501
@@ -1328,6 +1398,51 @@ async def test_correct_tick_prettier_barra_reformata_e_segue() -> None:
     assert store._runs[run.id].state is RunState.VERIFYING  # type: ignore[attr-defined]
 
 
+async def test_correct_tick_doc_sync_devolve_ao_motor_e_recupera() -> None:
+    # #455: o pre-commit `doc-sync` barra a correção (migração sem doc). Antes o correct SÓ tratava
+    # prettier → doc-sync matava a correção seca (PR #652). Agora devolve a saída ao motor p/ criar
+    # o doc no MESMO commit e re-tenta — igual ao ciclo de impl (resilient_commit).
+    store = InMemoryStore()
+    ev = GithubEvent(
+        tenant="acme", repo="acme/app", issue_id="221", agent="correct", idempotency_key="cd"
+    )
+    run, _ = await store.insert_run_if_absent(ev, _T0)
+    engine = StubEngine(
+        [
+            EngineEvent(EngineEventKind.MESSAGE, text="corrigido"),
+            EngineEvent(EngineEventKind.FINISHED),
+        ]
+    )
+
+    class _DocSyncOnce(_FakeGit):
+        def __init__(self) -> None:
+            super().__init__()
+            self._barrou = False
+
+        async def commit_all(self, message: str) -> None:
+            if not self._barrou:
+                self._barrou = True
+                raise GitError(
+                    "git -c falhou (code 1): ▶ doc-sync\n"
+                    "✖ doc-sync: mudança de regra SEM doc no mesmo commit: migration.sql"
+                )
+            self.commits.append(message)
+
+    git, github = _DocSyncOnce(), _FakeGithub()
+    gw = _SeqGateway([_FIND_REPROVA, ""])  # reprova → corrige → aprova
+    await process_correct_tick(
+        engine, gw, github, store,  # type: ignore[arg-type]
+        tenant="acme", workdir_root="/work", reviewer="review",
+        git_factory=lambda ws: git, now=lambda: _T0,
+    )
+    # recuperou: commitou e empurrou (não morreu seco no doc-sync)
+    assert git.commits and git.pushes == ["feature/pr-221"]
+    assert store._runs[run.id].state is RunState.VERIFYING
+    # o motor recebeu um TURNO de hook-fix com a saída do doc-sync (correção + 1 hook-fix = 2)
+    assert len(engine.started) == 2
+    assert "doc-sync" in engine.started[1].prompt
+
+
 async def test_correct_tick_rereview_recebe_contexto_previo() -> None:
     # convergência (#254): o RE-review tem de receber os pontos anteriores como contexto_previo —
     # senão revisa do zero e inventa bloqueadores novos a cada rodada, e o PR nunca fecha.
@@ -1539,6 +1654,89 @@ async def test_correct_tick_bound_escalates_after_max_attempts() -> None:
     assert git.pushes == []
     assert any("🚩" in c and "humano" in c for c in github.comments)  # escalou
     assert any(r.state is RunState.FAILED for r in store._runs.values())
+
+
+async def test_correct_tick_disparo_humano_ignora_o_bound() -> None:
+    # #455: o cap é anti-spam do POLLER. Um disparo EXPLÍCITO do humano (idempotency_key
+    # 'human-correct') passa reto pelo bound — re-disparar É a "decisão humana" a que ele defere
+    # (ex.: consertei o harness e quero tentar de novo).
+    store = InMemoryStore()
+    for i in range(4):  # 4 correct FAILED "reais" (sem marcador) → prior > cap p/ um poll comum
+        ev = GithubEvent(
+            tenant="acme", repo="acme/app", issue_id="221",
+            agent="correct", idempotency_key=f"poll-{i}",
+        )
+        r, _ = await store.insert_run_if_absent(ev, _T0)
+        await store.set_state(r.id, RunState.FAILED, _T0)
+    ev = GithubEvent(
+        tenant="acme", repo="acme/app", issue_id="221", agent="correct",
+        idempotency_key="human-correct:acme/app:221:now",
+    )
+    run, _ = await store.insert_run_if_absent(ev, _T0)
+    engine = StubEngine(
+        [
+            EngineEvent(EngineEventKind.MESSAGE, text="corrigido"),
+            EngineEvent(EngineEventKind.FINISHED),
+        ]
+    )
+    git, github = _FakeGit(), _FakeGithub()
+    github.ci_errs = "✖ verify: ainda vermelha"  # sem o override, bateria o bound e escalaria
+    await process_correct_tick(
+        engine,
+        _SeqGateway(["", _TRIAGE_NOSSO, ""]),  # type: ignore[arg-type]
+        github, store,
+        tenant="acme", workdir_root="/work", reviewer="review",
+        git_factory=lambda ws: git, now=lambda: _T0,
+    )
+    assert len(engine.started) == 1  # corrigiu (ignorou o cap)
+    assert git.pushes == ["feature/pr-221"]
+    assert not any("🚩" in c and "humano" in c for c in github.comments)  # NÃO escalou
+    assert store._runs[run.id].state is RunState.VERIFYING
+
+
+async def test_correct_tick_falhas_de_infra_nao_gastam_o_bound() -> None:
+    # #455: 3 correct morreram em INFRA (colisão de worktree) ANTES de corrigir → NÃO são teimosia e
+    # não podem gastar o cap. O 4º (1ª tentativa REAL) tem que corrigir, não escalar p/ humano.
+    store = InMemoryStore()
+    for i in range(3):  # 3 correct FAILED por infra (worktree) — não contam como tentativa
+        ev = GithubEvent(
+            tenant="acme", repo="acme/app", issue_id="221",
+            agent="correct", idempotency_key=f"infra-{i}",
+        )
+        r, _ = await store.insert_run_if_absent(ev, _T0)
+        await store.set_state(r.id, RunState.FAILED, _T0)
+        await store.append_session_event(
+            "acme", r.id, "message", _T0,
+            text="⚠️ execução falhou: roboto/run-44 already used by worktree",
+        )
+    ev = GithubEvent(
+        tenant="acme", repo="acme/app", issue_id="221", agent="correct", idempotency_key="real"
+    )
+    run, _ = await store.insert_run_if_absent(ev, _T0)
+    engine = StubEngine(
+        [
+            EngineEvent(EngineEventKind.MESSAGE, text="corrigido"),
+            EngineEvent(EngineEventKind.FINISHED),
+        ]
+    )
+    git, github = _FakeGit(), _FakeGithub()
+    github.ci_errs = "✖ verify: ainda vermelha"  # CI vermelha: sem o fix, o bound estouraria
+    await process_correct_tick(
+        engine,
+        # review(aprova) -> triagem(NOSSO) -> corrige -> re-review(aprova) -> VERIFYING
+        _SeqGateway(["", _TRIAGE_NOSSO, ""]),  # type: ignore[arg-type]
+        github,
+        store,
+        tenant="acme",
+        workdir_root="/work",
+        reviewer="review",
+        git_factory=lambda ws: git,
+        now=lambda: _T0,
+    )
+    assert len(engine.started) == 1  # corrigiu (não escalou mudo)
+    assert git.pushes == ['feature/pr-221']  # empurrou o fix
+    assert not any("🚩" in c and "humano" in c for c in github.comments)  # NÃO escalou
+    assert store._runs[run.id].state is RunState.VERIFYING
 
 
 async def test_correct_tick_ci_nao_nosso_abre_issue_e_nao_corrige() -> None:
@@ -1769,3 +1967,134 @@ async def test_pr_run_tick_token_fresh_falha_nao_derruba_o_ciclo() -> None:
         git_factory=lambda ws: _FakeGit(), now=lambda: _T0, ensure_token_fresh=_boom,
     )
     assert github.opened == 1  # seguiu o ciclo apesar do refresh falhar
+
+
+# --- #455 (GAP 1): no-op DELIBERADO (issue já resolvida) vira DONE, não FAILED ---
+def test_deliberate_noop_casa_as_marcas() -> None:
+    # cada marca de "nada a fazer / já resolvido" (na ÚLTIMA msg) conta como no-op deliberado.
+    for frase in (
+        "Analisei e não há nada a mudar aqui.",
+        "Conferi: nada a corrigir.",
+        "nada para corrigir",
+        "Conferido: já resolvido na base.",
+        "pnpm audit JÁ PASSA, deps atualizadas.",
+        "o repo já está limpo",
+        "não há o que fazer",
+        "não alterei nada",
+        "não fiz nenhuma alteração",
+        "sem mudança necessária",
+        "rodei o comando, exit 0.",
+        # tarefas de REVALIDAR contra develop (épico de auditoria #632): verificação PASSOU (#455)
+        "Veredito: já implementado em origin/develop.",
+        "Não alterei nenhum arquivo, como a issue pede.",
+        "A mudança já consta em develop.",
+    ):
+        assert _deliberate_noop(["msg qualquer no meio", frase]) is True, frase
+
+
+def test_deliberate_noop_rejeita_msg_generica_ou_vazia() -> None:
+    assert _deliberate_noop([]) is False  # sem msg = no-op SILENCIOSO → falha (#144)
+    assert _deliberate_noop(["Implementei o ajuste pedido."]) is False  # conclusão genérica
+    assert _deliberate_noop(["recurso ainda não implementado"]) is False  # "não implementado" ≠ já
+    # só a ÚLTIMA msg manda: uma marca no MEIO não salva um final genérico (motor seguiu e quebrou).
+    assert _deliberate_noop(["nada a mudar", "agora deu erro e parei"]) is False
+
+
+async def test_noop_deliberado_vira_done_sem_pr() -> None:
+    # empty-diff + a última msg do motor conclui "já resolvido" → run DONE, SEM PR, SEM falha.
+    store = InMemoryStore()
+    run = await _run(store)
+    engine = StubEngine([
+        EngineEvent(EngineEventKind.MESSAGE, text="Não alterei nada: pnpm audit já passa."),
+        EngineEvent(EngineEventKind.FINISHED),
+    ])
+    git = _FakeGit()
+    git.diff_text = ""  # motor não editou nada
+    github = _FakeGithub()
+    await process_pr_run_tick(
+        engine, _SeqGateway([""]), github, store,  # type: ignore[arg-type]
+        tenant="acme", workdir_root="/work", reviewer="review",
+        git_factory=lambda ws: git, now=lambda: _T0,
+    )
+    assert store._runs[run.id].state is RunState.DONE  # type: ignore[attr-defined]  # SUCESSO
+    assert github.opened == 0  # nenhum PR aberto
+    assert git.pushes == []  # nem push
+    events = await store.session_events(run.id, 0, 90)
+    assert any("Nada a mudar" in e.text and "já resolvida" in e.text for e in events)
+
+
+async def test_noop_silencioso_sem_conclusao_ainda_falha() -> None:
+    # empty-diff SEM conclusão deliberada = motor quebrou mudo → FALHA explícita (#144 preservado).
+    store = InMemoryStore()
+    run = await _run(store)
+    engine = StubEngine([EngineEvent(EngineEventKind.FINISHED)])  # nenhuma msg de conclusão
+    git = _FakeGit()
+    git.diff_text = ""
+    github = _FakeGithub()
+    await process_pr_run_tick(
+        engine, _SeqGateway([""]), github, store,  # type: ignore[arg-type]
+        tenant="acme", workdir_root="/work", reviewer="review",
+        git_factory=lambda ws: git, now=lambda: _T0,
+    )
+    assert store._runs[run.id].state is RunState.FAILED  # type: ignore[attr-defined]
+    assert github.opened == 0
+
+
+# --- #455 (GAP 2): open_pr 422 "já existe" VINCULA o PR aberto em vez de falhar ---
+class _Github422(_FakeGithub):
+    """open_pr sempre devolve 422 ("já existe"); find_open_pr só acha o PR na 2ª chamada (a 1ª, da
+    idempotência, devolve None p/ o ciclo CHEGAR no open_pr). `found` None = nunca acha (falha)."""
+
+    def __init__(self, found: int | None) -> None:
+        super().__init__()
+        self._found = found
+        self.find_calls = 0
+
+    async def find_open_pr(self, repo: str, head_branch: str):  # type: ignore[no-untyped-def]
+        self.find_calls += 1
+        if self.find_calls == 1:
+            return Ok(None)  # idempotência inicial: ainda não vê o PR
+        return Ok(PrId.github(repo, self._found) if self._found is not None else None)
+
+    async def open_pr(  # type: ignore[override]
+        self, repo: str, *, title: str, body: str, head: str, base: str = "main",
+        draft: bool = False,
+    ):
+        return Err(Error("github", "open_pr acme/app: 422 A pull request already exists"))
+
+
+async def test_open_pr_422_vincula_pr_existente_e_segue() -> None:
+    store = InMemoryStore()
+    run = await _run(store)
+    engine = StubEngine([EngineEvent(EngineEventKind.FINISHED)])
+    github = _Github422(found=77)
+    result = await run_pr_cycle(
+        engine=engine, gateway=_SeqGateway([""]), github=github, git=_FakeGit(),  # type: ignore[arg-type]
+        run=run, workdir="/work/acme/app", reviewer="review", store=store, now=_T0,
+    )
+    assert result.approved is True  # seguiu o ciclo (review/CI), não falhou
+    assert result.pr is not None and result.pr.number == 77  # vinculou o PR existente
+    assert github.opened == 0  # open_pr devolveu 422, não contou
+    # vinculou via set_execution_pr (como o caminho de sucesso)
+    pr = await store.get_execution_pr(run.id)
+    assert pr is not None and pr.number == 77
+    events = await store.session_events(run.id, 0, 90)
+    assert any("#77 já existia" in e.text and "vinculado" in e.text for e in events)
+
+
+async def test_open_pr_422_sem_pr_aberto_mantem_a_falha() -> None:
+    # 422 mas find_open_pr não acha NADA → preserva a falha original (#144: não revisa "o nada").
+    store = InMemoryStore()
+    run = await _run(store)
+    engine = StubEngine([EngineEvent(EngineEventKind.FINISHED)])
+    github = _Github422(found=None)
+    raised = False
+    try:
+        await run_pr_cycle(
+            engine=engine, gateway=_SeqGateway([""]), github=github, git=_FakeGit(),  # type: ignore[arg-type]
+            run=run, workdir="/work/acme/app", reviewer="review", store=store, now=_T0,
+        )
+    except RuntimeError:
+        raised = True
+    assert raised
+    assert github.opened == 0

@@ -101,6 +101,58 @@ async def test_sync_margem_grande_de_prespawn_forca_refresh(tmp_path) -> None:  
     assert pre is not None and pre.access_token == "sk-ant-oat-FRESH"  # RENOVOU no pré-spawn
 
 
+async def test_sync_semente_da_conta_renova_e_grava_trio_de_volta(tmp_path) -> None:  # type: ignore[no-untyped-def]
+    # #455 (coração do fix): SEM arquivo do host (container do cockpit) — a semente vem da CONTA
+    # (seed_token + seed_refresh + seed_expires). Com refresh perto de vencer, RENOVA e grava o TRIO
+    # novo (access + refresh rotacionado + novo expires) de volta via save_credentials.
+    now = 1_000_000
+    saved_full: list[Credentials] = []
+    saved_access: list[str] = []
+
+    async def _post(url, payload):  # type: ignore[no-untyped-def]
+        assert payload["refresh_token"] == "sk-ant-ort-R"
+        return 200, {"access_token": "sk-ant-oat-NEW", "refresh_token": "sk-ant-ort-R2",
+                     "expires_in": 28800}
+
+    async def _save_full(c: Credentials) -> object:
+        saved_full.append(c)
+        return None
+
+    cur = await sync_subscription_token(
+        seed_token="sk-ant-oat-OLD", seed_refresh="sk-ant-ort-R",
+        seed_expires_at_ms=now + 5 * _MIN,  # vence em 5min → dentro da margem de 20min
+        save_token=lambda t: _async_append(saved_access, t), save_credentials=_save_full,
+        post=_post, now_ms=now,
+        host_path=str(tmp_path / "ausente.json"), cache_path=str(tmp_path / "cache.json"),
+        margin_ms=20 * _MIN,
+    )
+    assert cur is not None and cur.access_token == "sk-ant-oat-NEW"
+    # gravou o TRIO completo de volta na conta (não só o access) — fecha o laço de 401/~8h
+    assert len(saved_full) == 1
+    assert saved_full[0].access_token == "sk-ant-oat-NEW"
+    assert saved_full[0].refresh_token == "sk-ant-ort-R2"  # rotacionou
+    assert saved_full[0].expires_at_ms == now + 28800 * 1000
+    assert saved_access == []  # quando renova, usa save_credentials (não o save_token de access)
+
+
+async def test_sync_sem_refresh_token_degrada_sem_quebrar(tmp_path) -> None:  # type: ignore[no-untyped-def]
+    # conta antiga (pré-#455): só access, SEM refresh. Mesmo vencido, NÃO renova (post proibido) e
+    # não quebra — degrada p/ o comportamento de hoje (precisaria de re-login manual).
+    now = 1_000_000
+
+    async def _post_proibido(url, payload):  # type: ignore[no-untyped-def]
+        raise AssertionError("sem refresh_token não deveria tentar renovar")
+
+    cur = await sync_subscription_token(
+        seed_token="sk-ant-oat-OLD", seed_refresh="", seed_expires_at_ms=now - _MIN,  # já venceu
+        save_token=lambda t: _async_noop(), save_credentials=lambda c: _async_noop(),
+        post=_post_proibido, now_ms=now,
+        host_path=str(tmp_path / "ausente.json"), cache_path=str(tmp_path / "c.json"),
+        margin_ms=20 * _MIN,
+    )
+    assert cur is not None and cur.access_token == "sk-ant-oat-OLD"  # mantém o velho, não quebra
+
+
 def _write(p: Path, obj: object) -> str:
     p.write_text(json.dumps(obj))
     return str(p)
@@ -216,3 +268,28 @@ def test_write_e_read_roundtrip(tmp_path: Path) -> None:
     dest = tmp_path / "sub" / "cache.json"  # cria o diretório
     assert write_credentials(str(dest), c) is True
     assert read_credentials(str(dest)) == c
+
+
+def test_write_preserva_campos_do_cli(tmp_path: Path) -> None:
+    # seat dedicado (A): o CLI escreve scopes/subscriptionType; ao regravar a linhagem, o container
+    # só atualiza os 3 campos OAuth e PRESERVA o resto — senão o credentials.json do bot quebraria.
+    dest = tmp_path / ".credentials.json"
+    dest.write_text(json.dumps({
+        "claudeAiOauth": {
+            "accessToken": "sk-ant-oat01-OLD",
+            "refreshToken": "rt-OLD",
+            "expiresAt": 1,
+            "scopes": ["user:inference"],
+            "subscriptionType": "max",
+        },
+        "outraChave": {"mantida": True},
+    }))
+    assert write_credentials(str(dest), Credentials("sk-ant-oat01-NEW", "rt-NEW", 9999)) is True
+    data = json.loads(dest.read_text())
+    o = data["claudeAiOauth"]
+    assert o["accessToken"] == "sk-ant-oat01-NEW"  # 3 campos OAuth atualizados
+    assert o["refreshToken"] == "rt-NEW"
+    assert o["expiresAt"] == 9999
+    assert o["scopes"] == ["user:inference"]  # extras do CLI preservados
+    assert o["subscriptionType"] == "max"
+    assert data["outraChave"] == {"mantida": True}  # chaves top-level preservadas

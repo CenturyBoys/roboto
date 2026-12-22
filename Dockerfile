@@ -42,7 +42,7 @@ RUN if [ "$WITH_ENGINE" = "1" ]; then \
          | tar -xz -C /usr/local/bin --strip-components=1 docker/docker \
       && curl -fsSL https://github.com/cli/cli/releases/download/v2.63.2/gh_2.63.2_linux_amd64.tar.gz \
          | tar -xz -C /usr/local/bin --strip-components=2 gh_2.63.2_linux_amd64/bin/gh \
-      && npm install -g @anthropic-ai/claude-code @musistudio/claude-code-router \
+      && npm install -g @anthropic-ai/claude-code @musistudio/claude-code-router@1.0.73 \
          @playwright/mcp playwright \
       && npx playwright install --with-deps chromium \
       && chmod -R a+rX /opt/ms-playwright \
@@ -63,6 +63,12 @@ RUN mkdir -p /home/roboto/.claude/projects && chown -R roboto:roboto /home/robot
 COPY --chown=roboto:roboto pyproject.toml ./
 COPY --chown=roboto:roboto src ./src
 COPY --chown=roboto:roboto migrations ./migrations
+# fleet skills (Trilha C): o motor as descobre em ~/.claude/skills (ver entrypoint). Antes só a
+# imagem PoC copiava fleet → em PRODUÇÃO as skills do roboto não existiam (gap de agnosticismo P0.3).
+COPY --chown=roboto:roboto fleet ./fleet
+# bootstrap poliglota (lê os manifestos do repo-alvo e instala deps/toolchain por ecossistema). Antes
+# só rodava no PoC → em produção repo não-JS ficava sem deps. O daemon o roda após clonar (runtime).
+COPY --chown=roboto:roboto poc/bootstrap.sh ./scripts/bootstrap.sh
 # ccr (template do router → OpenRouter) + entrypoint que o sobe antes do daemon.
 COPY --chown=roboto:roboto docker/ccr.config.json ./docker/ccr.config.json
 COPY docker/engine-entrypoint.sh /usr/local/bin/engine-entrypoint.sh

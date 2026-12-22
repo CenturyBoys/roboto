@@ -48,8 +48,11 @@ from roboto.app.comment_poll import BOT_MARKER
 from roboto.app.correction import CycleResult, correction_cycle
 from roboto.app.deps import blocked_by, blocking_labels
 from roboto.app.engine_loop import guarded_events
-from roboto.app.git_ops import GitError
+from roboto.app.git_ops import GitError, SubprocessGit, resolve_base
+from roboto.app.hygiene import guard_disk_precheck
 from roboto.app.i18n_assist import apply_i18n_stubs
+from roboto.app.infra_signals import NAO_TENTATIVA_SINAIS
+from roboto.app.issue_graph import is_done_issue
 from roboto.app.jev_guard import assess as assess_risk
 from roboto.app.manager import (
     MakeManager,
@@ -74,8 +77,15 @@ from roboto.app.repo_profile import (
     sample_test_excerpt,
 )
 from roboto.app.reuse_metric import reuse_stat
-from roboto.app.secret_scan import SecretLeakError, scan_diff
+from roboto.app.secret_scan import (
+    SECRET_PATHS_MARKER,
+    Allowlist,
+    SecretFinding,
+    SecretLeakError,
+    scan_diff,
+)
 from roboto.app.self_heal import heal_missing_deps, named_deps
+from roboto.app.service_provision import _docker as _docker_cli
 from roboto.app.service_provision import provision, teardown, wait_ready
 from roboto.app.session_guard import may_resume, session_config_hash
 from roboto.app.session_hub import SessionHub
@@ -94,6 +104,7 @@ from roboto.app.verify_gate import (
 from roboto.app.workspace import ensure_run_worktree, remove_run_worktree
 from roboto.engines.auth import bypasses_ccr
 from roboto.engines.port import CodingEngine, EngineEventKind, RunSpec
+from roboto.issues.forge_urls import pr_url
 from roboto.issues.port import Forge, IssueId, PrId, from_github_label
 from roboto.llm.decide import Decider
 from roboto.llm.port import ModelGateway
@@ -130,6 +141,44 @@ def classificar_retry(exc: BaseException, detalhe: str, attempt: int) -> tuple[b
     return (False, None)
 
 
+# #455 (GAP 1): frases que sinalizam um no-op DELIBERADO do motor — "olhei e não há nada a mudar"
+# (issue já resolvida: pnpm audit já passa, deps já atualizadas). Diferente do no-op SILENCIOSO (o
+# motor quebrou e não editou nada, #144): aquele continua FALHA. Match case-insensitive em qualquer
+# uma das marcas na ÚLTIMA mensagem do motor (determinístico, sem LLM).
+_NOOP_MARKS = (
+    "nada a mudar",
+    "nada a corrigir",
+    "nada para corrigir",
+    "já resolvid",
+    "já passa",
+    "já está limpo",
+    "não há o que",
+    "não alterei nada",
+    "não alterei nenhum arquivo",  # revalidação: "não alterei nenhum arquivo, como a issue pede"
+    "não fiz nenhuma alteração",
+    "já implementad",  # REVALIDAR: "já implementado em develop" = verificação PASSOU (#455)
+    "já está implementad",
+    "já consta em",  # "já consta em develop"
+    "sem mudança",
+    "exit 0",
+)
+
+
+def _deliberate_noop(msgs: list[str]) -> bool:
+    """True se a ÚLTIMA mensagem do motor concluir, de propósito, que não havia o que mudar
+    (issue já resolvida). Puro/determinístico. Lista vazia → False (no-op silencioso = falha)."""
+    if not msgs:
+        return False
+    ultima = msgs[-1].lower()
+    return any(marca in ultima for marca in _NOOP_MARKS)
+
+
+class DeliberateNoopDone(Exception):
+    """#455 (GAP 1): sinaliza que o motor olhou e, DE PROPÓSITO, não havia o que mudar (issue já
+    resolvida) — diff vazio + conclusão deliberada. O caller (``process_pr_run_tick``) trata como
+    SUCESSO: marca o run DONE, SEM PR, SEM falha. Distinto do no-op silencioso (#144 = FALHA)."""
+
+
 class GitOps(Protocol):
     async def prepare_branch(self, name: str) -> None: ...
     async def reset_to_base(self, base: str) -> None: ...  # limpa /work p/ a base (isolamento #225)
@@ -146,22 +195,49 @@ class GitOps(Protocol):
 
 
 async def _guard_secrets(
-    git: GitOps, base: str, *, store: Store | None, run: Run, now: datetime | None
+    git: GitOps,
+    base: str,
+    *,
+    store: Store | None,
+    run: Run,
+    now: datetime | None,
+    allowlist: Allowlist | None = None,
 ) -> str | None:
     """Gate de segredo (H): varre o diff LOCAL antes do push. Se achar credencial, registra no feed
     e DEVOLVE o resumo (o chamador decide: auto-corrigir ou abortar). O segredo nunca é enviado —
-    o push só acontece depois que a varredura volta limpa. Sem vazamento → ``None``."""
-    leaks = scan_diff(await git.diff(base))
+    o push só acontece depois que a varredura volta limpa. Sem vazamento → ``None``.
+
+    ``allowlist`` (gerida pelo humano no cockpit): valores/arquivos PÚBLICOS marcados como seguros
+    (ex.: Firebase Web API key) são descartados — não barram o push. ``None`` = sem liberação."""
+    leaks = scan_diff(await git.diff(base), allowlist)
     if not leaks:
         return None
     resumo = "; ".join(f"{leak.pattern} [{leak.redacted}]" for leak in leaks)
+    # caminhos distintos dos findings (um PATH não é segredo — é seguro surfar/persistir). Permitem
+    # ao humano liberar o falso-positivo POR CAMINHO (#455) e à UI mostrar o(s) arquivo(s).
+    paths = _secret_paths(leaks)
     if store is not None and now is not None:
+        onde = f" em {', '.join(paths)}" if paths else ""
         await store.append_session_event(
             run.tenant, run.id, "message", now,
-            text=f"🔒 secret-scan bloqueou o push: possível segredo no diff — {resumo}.",
+            # o marcador SECRET_PATHS=... (fim da linha) é parseável pelo run-detail p/ devolver os
+            # caminhos à UI sem nova coluna/migração; o segredo em si NUNCA entra aqui.
+            text=(
+                f"🔒 secret-scan bloqueou o push: possível segredo no diff — {resumo}{onde}."
+                + (f" {SECRET_PATHS_MARKER}{','.join(paths)}" if paths else "")
+            ),
             author="system",
         )
     return resumo
+
+
+def _secret_paths(leaks: list[SecretFinding]) -> list[str]:
+    """Caminhos DISTINTOS (em ordem) dos findings — ignora os vazios. Seguro: path ≠ segredo."""
+    out: list[str] = []
+    for leak in leaks:
+        if leak.path and leak.path not in out:
+            out.append(leak.path)
+    return out
 
 
 # tentativas de AUTO-CORREÇÃO de segredo (H): o motor recebe o bloqueio e troca o literal por
@@ -205,6 +281,18 @@ _FMT_FIX_ATTEMPTS = 3
 # que o CI reprovava (lint `no-explicit-any`) porque NÃO rodava a porta do repo localmente — a saída
 # vermelha chegava invisível ao operador. Agora roda a MESMA porta e devolve o vermelho ao motor.
 _LOCAL_CI_FIX_ATTEMPTS = 3
+_DOC_GATE_ATTEMPTS = 2  # tentativas do motor adicionar doc quando o repo impõe doc-in-sync (#485)
+
+
+def _doc_gate_prompt(hint: str) -> str:
+    """Prompt do gate de doc-in-sync (#485): o motor mudou código mas NÃO a doc, e o repo EXIGE —
+    volta p/ adicionar a doc (o doc-guard do repo reprovaria o PR). Determinístico no harness."""
+    return (
+        "Você mudou CÓDIGO mas NÃO atualizou a DOCUMENTAÇÃO — e este repo EXIGE doc-in-sync "
+        "(o CI tem um doc-guard que REPROVA um PR com código sem doc). Atualize a doc AGORA, no "
+        f"mesmo worktree: {hint} Toque o doc relevante (docs/, README, AGENTS) refletindo a sua "
+        "mudança — basta o que o gate exige, sem inventar doc demais. NÃO abra PR nem rode git."
+    )
 
 
 # TS `noUncheckedIndexedAccess`: acessar índice de array/record vira `T | undefined`. Modelos de
@@ -250,6 +338,113 @@ def _hook_fix_prompt(saida: str) -> str:
         f"{saida}\n\n"
         "Edite os arquivos necessários e pare (NÃO faça commit nem push — o harness re-tenta)."
     )
+
+
+async def resilient_commit(
+    *,
+    git: GitOps,
+    workdir: str,
+    message: str,
+    hook_turn: Callable[[str, str | None], Awaitable[None]],
+    modelo_base: str,
+    modelo_fin: str,
+    modelo_forte: str,
+    baseline_red: str = "",
+    store: Store | None,
+    run: Run,
+    now: datetime | None,
+) -> None:
+    """Commita resiliente ao pre-commit hook do repo-alvo (determinismo 1º, depois motor).
+
+    Fonte ÚNICA usada pelo ciclo de impl E pela correção (process_correct_tick) — antes a correção
+    só tratava `prettier` e doc-sync/i18n morriam secos (#455: PR #652 barrava no doc-sync e falhava
+    sem nunca pedir o doc ao motor). Escada: prettier → autoformat; i18n → stub determinístico;
+    QUALQUER outro hook (doc-sync/lint/tipo) → devolve a saída ao motor p/ corrigir e re-tenta
+    (bounded), com degrau p/ o MODELO FORTE; esgotou → escala LIMPO p/ humano e propaga o GitError.
+
+    `hook_turn(prompt, model)` roda UM turno do motor (edita o repo + alimenta o feed); injetado p/
+    o helper não saber como cada caller dirige o motor. `baseline_red` != "" = o hook já falhava na
+    base (dívida do repo) → a nota de escalada diz que não é culpa da mudança.
+    """
+    formatados = await autoformat(workdir)  # motor esquece de formatar; formata antes do 1º commit
+    if formatados and store is not None and now is not None:
+        await store.append_session_event(
+            run.tenant, run.id, "message", now,
+            text=f"🎨 auto-format: {len(formatados)} arquivo(s) formatado(s) antes do commit.",
+        )
+    fmt_tries = hook_tries = i18n_tries = 0
+    escalado = False  # degrau (#242): 1 turno no modelo forte se o base travar
+    while True:
+        try:
+            await git.commit_all(message)
+            return
+        except GitError as _exc:
+            low = str(_exc).lower()
+            if ("prettier" in low or "code style" in low) and fmt_tries < _FMT_FIX_ATTEMPTS:
+                fmt_tries += 1
+                refmt = await autoformat(workdir)
+                if refmt and store is not None and now is not None:
+                    await store.append_session_event(
+                        run.tenant, run.id, "message", now,
+                        text=f"🎨 commit barrado por formatação → reformatei {len(refmt)}.",
+                    )
+                continue
+            # i18n DETERMINÍSTICO (#247): o check:i18n ENTREGA a chave exata faltando — o harness a
+            # stuba nos locales (imune ao drift do modelo). Antes do motor (determinismo 1º). 1×.
+            if "i18n" in low and i18n_tries < 1:
+                i18n_tries += 1
+                stubbed = apply_i18n_stubs(workdir, str(_exc))
+                if stubbed and store is not None and now is not None:
+                    await store.append_session_event(
+                        run.tenant, run.id, "message", now,
+                        text=f"🌐 i18n: stub determinístico de {len(stubbed)} chave(s) "
+                             "(revise as traduções no PR).",
+                    )
+                if stubbed:
+                    await autoformat(workdir)
+                    continue
+            if hook_tries < _HOOK_FIX_ATTEMPTS:
+                hook_tries += 1
+                if store is not None and now is not None:
+                    await store.append_session_event(
+                        run.tenant, run.id, "message", now,
+                        text=f"↻ commit barrado por hook → motor corrige (try {hook_tries}).",
+                    )
+                await hook_turn(_hook_fix_prompt(str(_exc)), modelo_fin)
+                await autoformat(workdir)  # motor pode ter criado locales → reformata pré-commit
+                continue
+            # DEGRAU (#242): base esgotou o hook → 1 turno com o MODELO FORTE antes de desistir.
+            if modelo_forte and modelo_base != modelo_forte and not escalado:
+                escalado = True
+                if store is not None and now is not None:
+                    await store.append_session_event(
+                        run.tenant, run.id, "message", now,
+                        text="⚡ hook não cedeu no modelo base → escalando p/ o MODELO FORTE.",
+                    )
+                await hook_turn(_hook_fix_prompt(str(_exc)), modelo_forte)
+                await autoformat(workdir)
+                continue
+            # não-mecânico (i18n/doc-sync) não cedeu nem no forte → escala LIMPO p/ humano.
+            if store is not None and now is not None:
+                extra = (
+                    " NOTA: este hook JÁ estava vermelho na BASE (dívida pré-existente do "
+                    "repo) — precisa de LIMPEZA do repo, não é a sua mudança."
+                    if baseline_red else ""
+                )
+                await store.append_session_event(
+                    run.tenant, run.id, "message", now,
+                    text=(f"🚩 hook de pre-commit não passou após {_HOOK_FIX_ATTEMPTS} "
+                          f"tentativas (não é mecânico). Precisa de humano.{extra}"),
+                )
+                if run.origin_chat_id:
+                    await store.enqueue_effect(
+                        run.tenant, run.id, "telegram_notify",
+                        {"chat_id": run.origin_chat_id,
+                         "text": f"🚩 #{run.issue_id}: hook de pre-commit (i18n/doc-sync) "
+                                 f"não passou após {_HOOK_FIX_ATTEMPTS} tentativas — humano."},
+                        f"hookfail:{run.id}", now,
+                    )
+            raise  # esgotou as tentativas → propaga (FAILED), agora com sinal claro p/ humano
 
 
 def _should_polish_minors(
@@ -367,11 +562,14 @@ async def run_pr_cycle(
     store: Store | None = None,
     now: datetime | None = None,
     allow_secret: bool = False,  # override humano (H): libera o push mesmo com secret-scan positivo
+    secret_allowlist: Allowlist | None = None,  # allowlist humana do secret-scan (H, #455): público
     persona: str = "",  # âncora de papel opcional (A/B atrás de flag) — ver roboto/persona.py
     engine_model: str = "",  # modelo do motor POR-REPO (#331 p2); "" = modelo global do engine
     decider: Decider | None = None,  # Jev degrau-2 do tier (#242): promove o que o keyword perdeu
     ci_runner: Runner | None = None,  # executor da porta de CI local (teste); None = subprocess
     make_manager: MakeManager | None = None,  # escada worker→gerente→humano (fatia 1, #322)
+    forge: str = "github",  # URL de display por forge (Q6); default = github (byte-idêntico)
+    forge_host: str = "",  # host self-hosted/Enterprise da URL de display (Q6); "" = default
 ) -> CycleResult:
     branch = f"roboto/run-{run.id}"
     # título/corpo do PR seguem a ISSUE (não "run 1: 107"): título = título da issue; corpo linka
@@ -426,6 +624,24 @@ async def run_pr_cycle(
             await store.append_session_event(
                 run.tenant, run.id, "message", now, text="⚠️ " + _mf_reason,
             )
+    # fallback do MOTOR nunca silencioso (#455): o modelo BASE do motor = engine_model por-repo, ou
+    # o modelo próprio do motor (ROBOTO_ENGINE_MODEL via spec.model vazio). Se o operador PÔS um
+    # prefixo (``max,sonnet`` → quer a conta de assinatura) mas ele NÃO resolve numa conta de motor
+    # (prefixo errado OU vazio após a vírgula, ``max,``), o run vai pro ccr (OpenRouter/qwen) em vez
+    # da assinatura — em silêncio, só o banco contava. Grava ⚠️ no feed (não muda o roteamento).
+    _accounts_eng = getattr(engine, "_accounts", {})
+    _modelo_base = engine_model or getattr(engine, "_model", "") or ""
+    if "," in _modelo_base and not bypasses_ccr(_modelo_base, _accounts_eng):
+        _em_reason = (
+            f"modelo do motor '{_modelo_base}' não aponta para uma conta de assinatura válida — "
+            "a implementação vai pro gateway (OpenRouter/qwen), não para a assinatura. "
+            "Confira a conta no card 'Contas e modelos'."
+        )
+        print(f"[tier] {_em_reason}")
+        if store is not None and now is not None:
+            await store.append_session_event(
+                run.tenant, run.id, "message", now, text="⚠️ " + _em_reason,
+            )
     # forte-UPFRONT desligado por default (#242): o grosso começa no BASE barato e o DEGRAU só sobe
     # pro forte QUANDO TRAVA — forte vira resgate RARO, não a task toda (exec #88/#93 inteiros no
     # forte = 315k/261k). Ligue ROBOTO_FORTE_UPFRONT=1 p/ começar grande direto no forte.
@@ -462,17 +678,41 @@ async def run_pr_cycle(
         risk_md = await _risk_section()
         if risk_md:
             parts.append(risk_md)
+        # CODEOWNERS do repo (agnosticismo): sugere quem revisa (o merge costuma exigir o dono) —
+        # o fleet não impõe seus revisores, aponta os que o repo declara.
+        from roboto.app.repo_discovery import (
+            discover_codeowners,
+            discover_pr_template,
+            fetch_required_checks,
+        )
+        owners = discover_codeowners(workdir)
+        if owners:
+            parts.append("## Revisão (CODEOWNERS do repo)\n" + " ".join(owners[:10]))
+        # BRANCH PROTECTION: o que o merge EXIGE (checks obrigatórios) — informativo p/ o humano.
+        req = await fetch_required_checks(run.repo, base)
+        if req:
+            parts.append("## Merge exige (branch protection)\n" + ", ".join(f"`{c}`" for c in req))
+        # PR TEMPLATE do repo (agnosticismo): se o repo versiona um PULL_REQUEST_TEMPLATE, inclui-o
+        # pro PR seguir o checklist que o time espera (não impõe o formato do roboto).
+        tpl = discover_pr_template(workdir)
+        if tpl:
+            parts.append(f"## Checklist do repo (PULL_REQUEST_TEMPLATE)\n{tpl}")
         parts.append(f"_Gerado pelo fleet roboto (run {run.id}). Revisar antes do merge._")
         return "\n\n".join(parts)
 
     async def _risk_section() -> str:
-        # risco determinístico (jev-guard, H) pelos arquivos tocados. Só surfa médio/alto — não
-        # polui PR trivial e NÃO bloqueia (o gate segue sendo o merge humano).
+        # risco determinístico (jev-guard, H): arquivos tocados + FRAGMENTAÇÃO do diff (preditor de
+        # dificuldade #1, pesquisa 2608.18280). Só surfa médio/alto — não polui PR trivial e NÃO
+        # bloqueia (o gate segue sendo o merge humano).
+        from roboto.app.jev_guard import assess_diff
         try:
-            files = await git.changed_files(base)  # type: ignore[attr-defined]
-        except Exception:  # noqa: BLE001 — best-effort
-            return ""
-        risk = assess_risk(files)
+            diff_txt = await git.diff(base)
+            risk = assess_diff(diff_txt)
+        except Exception:  # noqa: BLE001 — best-effort (fallback p/ arquivos se o diff falhar)
+            try:
+                risk = assess_risk(await git.changed_files(base))  # type: ignore[attr-defined]
+            except Exception:  # noqa: BLE001
+                return ""
         if risk.level == "baixo":
             return ""
         emoji = "🔴" if risk.level == "alto" else "🟡"
@@ -537,6 +777,27 @@ async def run_pr_cycle(
     # manda o motor "ler sozinho" (gasta token F e pode ignorar). Capado pelo orçamento de token.
     conventions = read_agents_conventions(workdir)
     conventions_block = f"\n{conventions}\n" if conventions else ""
+    # SKILLS do repo-alvo (P0.3/#455): o Claude Code as descobre NATIVO pelo cwd (`.claude/skills`)
+    # — não injeta (progressive disclosure poupa token). Motor SEM discovery (aider/codex) ficaria
+    # cego: pra ele o harness DESCOBRE e ANUNCIA as skills no prompt (precedência repo > roboto).
+    skills_block = ""
+    if engine.engine != "claude_code":
+        from roboto.app.repo_discovery import discover_repo_skills, skills_prompt_block
+        _sk = skills_prompt_block(discover_repo_skills(workdir))
+        skills_block = f"\n{_sk}\n" if _sk else ""
+    # DOC POLICY descoberta (P0 agnosticismo): se o repo IMPÕE doc (gate doc-sync/skill), o prompt
+    # manda SEGUIR a doc do repo; senão mantém a política enxuta. Antes era cravado "não precisa de
+    # doc / não cace convenção" (regra §5 do PRÓPRIO roboto) — conflitava com o doc-sync do alvo.
+    from roboto.app.repo_discovery import discover_doc_policy, doc_in_sync_missing
+    doc_policy = discover_doc_policy(workdir)
+    doc_policy_hint = doc_policy.hint
+    # STACK poliglota + RELEASE descobertos (agnosticismo): repo não-JS ganha o perfil de stack (o
+    # repo_profile é JS-only); se o repo usa release-please/changesets/semantic-release/skill, avisa
+    # o motor p/ NÃO editar version/CHANGELOG/tags à mão (é da ferramenta do repo).
+    from roboto.app.repo_discovery import discover_release, polyglot_profile_block
+    _poly = polyglot_profile_block(workdir)
+    _rel = discover_release(workdir).hint
+    extra_block = "".join(f"\n{b}\n" for b in (_poly, _rel) if b)
     # second brain (G): o harness recalla decisões/fatos relevantes e injeta — continuidade entre
     # runs sem sessão gigante. Recall determinístico (FTS/overlap), capado por orçamento (F).
     memory = await recall_block(store, run.tenant, f"{pr_title} {contexto}") if store else ""
@@ -566,7 +827,7 @@ async def run_pr_cycle(
         f"{anchor_line(persona)}"
         f"Implement issue {run.issue_id} in repo {run.repo} (cwd {workdir}).{contexto}"
         f"{profile_block}{test_block}{ci_block}{symbols_block}{map_block}"
-        f"{conventions_block}{memory_block}{aprendizado_block}\n"
+        f"{conventions_block}{skills_block}{extra_block}{memory_block}{aprendizado_block}\n"
         "MINIMAL SCOPE: deliver ONLY what the issue's Acceptance Criteria ask — nothing more. Do "
         "NOT create extra docs/files (e.g. a breakdown or epic 'update'), do NOT edit the epic nor "
         "other issues, do NOT touch unrelated code, do NOT commit lockfile/deps unless the issue "
@@ -584,9 +845,7 @@ async def run_pr_cycle(
         "for. Non-trivial logic (branch/loop/parser/money/security) ships with 1 small test. "
         "A deliberate shortcut that cuts a real corner → a `shortcut: <limit>, <when to revisit>` "
         "comment on the line (the review treats that as a decision, not a bug). "
-        "Follow AGENTS.md. doc-in-sync (§5): update docs ONLY if you CHANGED a rule/domain; a new "
-        "endpoint/code that FOLLOWS the existing pattern needs no doc and no hunting for a doc "
-        "convention (don't spend turns looking for where to document). "
+        f"Follow AGENTS.md. {doc_policy_hint} "
         "Do ONE quick self-check: lint/typecheck + the TEST of the file(s) you changed (e.g. "
         "`vitest run <path-to-your-test>`). If it passes, great; if the environment won't let it "
         "run (infra/DB missing, slowness) or a PRE-EXISTING test fails on infra, do NOT insist — "
@@ -738,107 +997,21 @@ async def run_pr_cycle(
                     diag = await asyncio.to_thread(code_intel_diagnostics, workdir, amostra)
             except Exception:  # noqa: BLE001 — diagnostics é best-effort; não derruba o ciclo
                 pass
-        # auto-format (F/B, determinismo): o motor costuma esquecer de formatar e o pre-commit hook
-        # (prettier --check) barra o commit. O harness formata os arquivos alterados pré-commit.
-        formatados = await autoformat(workdir)
-        if formatados and store is not None and now is not None:
-            await store.append_session_event(
-                run.tenant, run.id, "message", now,
-                text=f"🎨 auto-format: {len(formatados)} arquivo(s) formatado(s) antes do commit.",
-            )
-        # commit resiliente ao pre-commit hook: a saída do hook é a fonte da verdade (determinismo).
-        # - formatação (#228, prettier --check): o harness formata e re-tenta (não gasta o motor).
-        # - qualquer OUTRO hook (doc-sync, lint, i18n, tipo): devolve a saída ao motor p/ corrigir e
-        #   re-tenta — bounded. Era o buraco que matava motor bom (#57: doc-sync exige doc da rota
-        #   nova; o motor tinha implementado tudo, só faltava o doc).
+        # commit resiliente ao pre-commit hook (determinismo 1º, depois motor): prettier→autoformat,
+        # i18n→stub, outro hook (doc-sync)→devolve a saída ao motor e re-tenta. Fonte ÚNICA com a
+        # correção (resilient_commit) — era o buraco que matava motor bom (#57/#455).
         _msg = title if not feedback else f"{title} (correção)"
-        fmt_tries = hook_tries = i18n_tries = 0
-        escalado = False  # degrau (#242): 1 turno no modelo forte se o base travar
-        while True:
-            try:
-                await git.commit_all(_msg)
-                break
-            except GitError as _exc:
-                low = str(_exc).lower()
-                if ("prettier" in low or "code style" in low) and fmt_tries < _FMT_FIX_ATTEMPTS:
-                    fmt_tries += 1
-                    refmt = await autoformat(workdir)
-                    if refmt and store is not None and now is not None:
-                        await store.append_session_event(
-                            run.tenant, run.id, "message", now,
-                            text=f"🎨 commit barrado por formatação → reformatei {len(refmt)}.",
-                        )
-                    continue
-                # i18n DETERMINÍSTICO (#247): o check:i18n ENTREGA a chave exata faltando — o
-                # harness a stuba nos locales (imune ao drift do modelo, que inventa camelCase).
-                # Antes do modelo (determinismo 1º). 1×: se não resolver, cai no motor/forte.
-                if "i18n" in low and i18n_tries < 1:
-                    i18n_tries += 1
-                    stubbed = apply_i18n_stubs(workdir, str(_exc))
-                    if stubbed and store is not None and now is not None:
-                        await store.append_session_event(
-                            run.tenant, run.id, "message", now,
-                            text=f"🌐 i18n: stub determinístico de {len(stubbed)} chave(s) "
-                                 "(revise as traduções no PR).",
-                        )
-                    if stubbed:
-                        await autoformat(workdir)
-                        continue
-                if hook_tries < _HOOK_FIX_ATTEMPTS:
-                    hook_tries += 1
-                    if store is not None and now is not None:
-                        await store.append_session_event(
-                            run.tenant, run.id, "message", now,
-                            text=f"↻ commit barrado por hook → motor corrige (try {hook_tries}).",
-                        )
-                    await _engine_turn(
-                        _hook_fix_prompt(str(_exc)), coder.get("native"), model=modelo_fin
-                    )
-                    # determinismo: o motor pode ter criado/editado arquivos no turno acima (ex.:
-                    # locales i18n) → re-formata com o prettier ANTES do próximo commit; senão o
-                    # `--check` barra e a correção à mão do modelo nunca casa (buraco do #245).
-                    await autoformat(workdir)
-                    continue
-                # DEGRAU DE ESCALONAMENTO (#242): o modelo BASE esgotou o hook → antes de desistir,
-                # 1 turno com o MODELO FORTE (Sonnet) corrigindo o hook. O forte fecha
-                # i18n/doc-sync que o qwen não fecha (medido: Sonnet corrige limpo). Bounded (1×).
-                if modelo_forte and modelo_do_motor != modelo_forte and not escalado:
-                    escalado = True
-                    if store is not None and now is not None:
-                        await store.append_session_event(
-                            run.tenant, run.id, "message", now,
-                            text="⚡ hook não cedeu no modelo base → escalando p/ o MODELO FORTE.",
-                        )
-                    await _engine_turn(
-                        _hook_fix_prompt(str(_exc)), coder.get("native"), model=modelo_forte
-                    )
-                    await autoformat(workdir)
-                    continue
-                # hook NÃO-prettier não cedeu nem no forte (i18n/doc-sync não são mecânicos). Escala
-                # LIMPO p/ humano em vez de FAILED seco com GitError cru (exec #80: morreu no i18n).
-                if store is not None and now is not None:
-                    extra = (
-                        " NOTA: este hook JÁ estava vermelho na BASE (dívida pré-existente do "
-                        "repo) — precisa de LIMPEZA do repo, não é a sua mudança."
-                        if baseline_red else ""
-                    )
-                    await store.append_session_event(
-                        run.tenant, run.id, "message", now,
-                        text=(f"🚩 hook de pre-commit não passou após {_HOOK_FIX_ATTEMPTS} "
-                              f"tentativas (não é mecânico). Precisa de humano.{extra}"),
-                    )
-                    if run.origin_chat_id:
-                        await store.enqueue_effect(
-                            run.tenant, run.id, "telegram_notify",
-                            {"chat_id": run.origin_chat_id,
-                             "text": f"🚩 #{run.issue_id}: hook de pre-commit (i18n/doc-sync) "
-                                     f"não passou após {_HOOK_FIX_ATTEMPTS} tentativas — humano."},
-                            f"hookfail:{run.id}", now,
-                        )
-                raise  # esgotou as tentativas → propaga (FAILED), agora com sinal claro p/ humano
+        await resilient_commit(
+            git=git, workdir=workdir, message=_msg,
+            hook_turn=lambda p, m: _engine_turn(p, coder.get("native"), model=m),
+            modelo_base=modelo_do_motor, modelo_fin=modelo_fin, modelo_forte=modelo_forte,
+            baseline_red=baseline_red, store=store, run=run, now=now,
+        )
         # H: secret-scan com AUTO-CORREÇÃO — bloqueia o push e devolve ao motor p/ trocar o literal
         # por placeholder/env, re-escaneando. Esgotou → aborta (o push nunca sai com segredo).
-        leak = await _guard_secrets(git, base, store=store, run=run, now=now)
+        leak = await _guard_secrets(
+            git, base, store=store, run=run, now=now, allowlist=secret_allowlist
+        )
         fixes = 0
         while leak and fixes < _SECRET_FIX_ATTEMPTS:
             fixes += 1
@@ -849,7 +1022,9 @@ async def run_pr_cycle(
                 )
             await _engine_turn(_secret_fix_prompt(leak), coder.get("native"), model=modelo_fin)
             await git.commit_all("remove literal com cara de segredo (secret-scan)")
-            leak = await _guard_secrets(git, base, store=store, run=run, now=now)
+            leak = await _guard_secrets(
+                git, base, store=store, run=run, now=now, allowlist=secret_allowlist
+            )
         if leak and not allow_secret:
             raise SecretLeakError(leak)  # persistiu após auto-correção → terminal (último recurso)
         if leak and allow_secret and store is not None and now is not None:
@@ -858,9 +1033,25 @@ async def run_pr_cycle(
                 run.tenant, run.id, "message", now,
                 text=f"⚠️ secret-scan OVERRIDE humano: push liberado apesar de — {leak}",
             )
-        # #144: diff vazio = motor não editou nada → FALHA explícita (não revisa "o nada").
+        # #144/#455: diff vazio = o motor não editou nada. DISTINGUE dois casos pela ÚLTIMA mensagem
+        # do motor: (a) no-op DELIBERADO (olhou e a issue JÁ estava resolvida — ex.: pnpm audit já
+        # passa, deps já atualizadas) → SUCESSO sem PR (DONE), não "falha-fantasma"; (b) no-op
+        # SILENCIOSO (o motor quebrou e não fez nada, sem concluir) → FALHA explícita (#144
+        # preservado: não se revisa "o nada"). O sinal é determinístico (_deliberate_noop, sem LLM).
         diff_atual = await git.diff(base)
         if not diff_atual.strip():
+            msgs: list[str] = []
+            if store is not None:
+                events = await store.session_events(run.id, 0, 500)
+                msgs = [e.text for e in events if e.kind == "message" and e.text.strip()]
+            if _deliberate_noop(msgs):
+                if store is not None and now is not None:
+                    await store.append_session_event(
+                        run.tenant, run.id, "message", now,
+                        text="✅ Nada a mudar — issue já resolvida (sem diferença vs base); nenhum "
+                             "PR aberto.",
+                    )
+                raise DeliberateNoopDone  # caller marca DONE sem PR (SUCESSO, não FAILED)
             raise RuntimeError("motor não editou nada (diff vazio vs base) — nada a revisar")
         # MÉTRICA DE REUSO (Ponytail): quantas chamadas do código novo reusam símbolos já no repo —
         # KPI de "reuse-first" por run. Best-effort; ROBOTO_REUSE_METRIC=0 desliga.
@@ -923,6 +1114,26 @@ async def run_pr_cycle(
                     else []
                 )
                 _provisionado = False
+                # GUARDA DE DISCO PRÉ-CI (#469, determinística): o disco da frota já encheu (92%) e
+                # matou a CI com "No space left" MUDO ao subir o postgres. Antes de provisionar,
+                # confere o disco: ≥ GC_PCT roda o GC do docker (poda build cache/dangling/efêmeros/
+                # volumes órfãos, allowlist intocada); se após o GC ainda ≥ ABORT_PCT, NÃO sobe
+                # serviço e SURFA o motivo no feed (⚠️) — melhor que o erro silencioso. Degrada OK
+                # quando o disco não é legível (não bloqueia a CI por não saber). ROBOTO_DISK_*
+                if _svcs:
+                    _guarda = await asyncio.to_thread(
+                        guard_disk_precheck,
+                        _docker_cli,
+                        gc_pct=float(os.environ.get("ROBOTO_DISK_GC_PCT", "85")),
+                        abort_pct=float(os.environ.get("ROBOTO_DISK_ABORT_PCT", "92")),
+                        cache_cap_gb=float(os.environ.get("ROBOTO_BUILD_CACHE_CAP_GB", "20")),
+                    )
+                    if not _guarda.ok:
+                        if store is not None and now is not None:
+                            await store.append_session_event(
+                                run.tenant, run.id, "message", now, text=_guarda.reason,
+                            )
+                        _svcs = []  # sem espaço: não provisiona (teste roda sem efêmeros; CI juiz)
                 if _svcs:
                     _nomes = await asyncio.to_thread(
                         provision, _svcs, run_id=run.id, self_container=socket.gethostname(),
@@ -1065,6 +1276,41 @@ async def run_pr_cycle(
                                 run.tenant, run.id, "message", now,
                                 text=f"🧹 derrubei {_n} serviço(s) efêmero(s) do teste.",
                             )
+        # GATE DOC-IN-SYNC (determinismo 1º, #485): o repo-alvo IMPÕE doc (doc-guard/doc-sync) e o
+        # motor mexeu em código SEM tocar doc → o PR nasce VERMELHO no doc-guard. O hint do prompt
+        # não basta (modelo fraco ignora) — ESPELHA o gate do repo localmente e volta ao motor p/
+        # ADICIONAR a doc antes do push ("fleet = superset do repo": segue a regra do alvo, não só
+        # anuncia). NÃO faz skip silencioso (respeita "doc sempre"): se o motor não adicionar,
+        # surfa e deixa o doc-guard do GitHub reprovar (humano decide). ROBOTO_DOC_GATE=0 desliga.
+        if (
+            doc_policy.enforced
+            and os.environ.get("ROBOTO_DOC_GATE", "1") not in ("0", "off", "false", "no")
+            and doc_in_sync_missing(changed_files_from_diff(await git.diff(base)), title)
+        ):
+            for _doc_try in range(_DOC_GATE_ATTEMPTS):
+                if store is not None and now is not None:
+                    await store.append_session_event(
+                        run.tenant, run.id, "message", now,
+                        text=f"📄 doc-in-sync: mexi em código sem doc e o repo EXIGE — "
+                        f"adicionando a doc ({_doc_try + 1}/{_DOC_GATE_ATTEMPTS}).",
+                    )
+                await _engine_turn(
+                    _doc_gate_prompt(doc_policy.hint), coder.get("native"), model=modelo_fin
+                )
+                await autoformat(workdir)
+                try:
+                    await git.commit_all(f"{title} (doc-in-sync, #485)")
+                except GitError:
+                    pass
+                if not doc_in_sync_missing(changed_files_from_diff(await git.diff(base)), title):
+                    break
+            else:
+                if store is not None and now is not None:
+                    await store.append_session_event(
+                        run.tenant, run.id, "message", now,
+                        text="⚠️ doc-in-sync: não consegui adicionar doc automaticamente — o PR vai "
+                        "reprovar no doc-guard do repo; precisa de doc (ou `[skip-docs]`) humano.",
+                    )
         # #281: o PUSH tem de incluir TUDO que o CI local validou (o worktree). Motor deixou arquivo
         # fora do commit (ex.: import órfão do #310) → CI local verde, GitHub vermelho.
         # commit_all faz `git add -A` e é no-op se a árvore está limpa.
@@ -1090,13 +1336,38 @@ async def run_pr_cycle(
                 # #144: open_pr falho NÃO vira PR nº 0 silencioso — propaga e FALHA o run (senão o
                 # review rodava sobre diff vazio). A msg do adapter traz o motivo real (422).
                 if isinstance(opened, Err):
-                    raise RuntimeError(f"open_pr falhou: {opened.error}")
-                state["pr"] = opened.value.id.number
+                    # #455 (GAP 2): o 422 "A pull request already exists"/"Validation Failed" NÃO é
+                    # falha — o motor já abriu o PR via `gh` no chat. Em vez de matar o run, acha o
+                    # PR aberto do branch (find_open_pr) e VINCULA-O ao run, seguindo o ciclo normal
+                    # (review/CI). Só vira falha se NÃO achar PR aberto (preserva #144).
+                    msg_err = str(opened.error.message)
+                    _ja_existe = (
+                        "422" in msg_err
+                        or "already exists" in msg_err.lower()
+                        or "validation failed" in msg_err.lower()
+                    )
+                    achado = (
+                        await github.find_open_pr(run.repo, branch) if _ja_existe else opened
+                    )
+                    if (
+                        _ja_existe and isinstance(achado, Ok) and achado.value is not None
+                    ):
+                        state["pr"] = achado.value.number
+                        if store is not None and now is not None:
+                            await store.append_session_event(
+                                run.tenant, run.id, "message", now,
+                                text=f"🔗 PR #{achado.value.number} já existia (aberto na "
+                                     "sessão) — vinculado ao run, seguindo o ciclo.",
+                            )
+                    else:
+                        raise RuntimeError(f"open_pr falhou: {opened.error}")
+                else:
+                    state["pr"] = opened.value.id.number
         number = state["pr"]
         diff = await github.get_pr_diff(PrId.github(run.repo, number))
         diff_text = diff.value if isinstance(diff, Ok) else ""
         if store is not None and now is not None and number:  # cache p/ o cockpit (Fatia 4)
-            url = f"https://github.com/{run.repo}/pull/{number}"
+            url = pr_url(forge, run.repo, number, host=forge_host)
             await store.set_execution_pr(run.id, number, url, diff_text, now)
         return PullRequest(number=number, author=str(engine.engine), title=title, diff=diff_text)
 
@@ -1116,8 +1387,11 @@ async def run_pr_cycle(
         )
         # review ESTRUTURADO (Trilha D): findings tipados → inline enxuto (<details> p/ evidência).
         strategy = os.environ.get("ROBOTO_REVIEW_STRATEGY", "single")
+        # P0.1: o review recebe o AGENTS.md do repo-alvo — antes julgava "aderência ao AGENTS.md"
+        # sem receber o arquivo (a dimensão `conformidade` operava no vácuo).
         res = await revisar_pr(
-            pr, review_gw, reviewer=reviewer, verify_findings=achados, strategy=strategy
+            pr, review_gw, reviewer=reviewer, verify_findings=achados, strategy=strategy,
+            convencoes=read_agents_conventions(workdir),
         )
         findings = res.value if isinstance(res, Ok) else []
         # P1c: o review NÃO aprova sobre CI vermelha — se os checks do PR estão vermelhos, injeta um
@@ -1328,6 +1602,9 @@ async def process_pr_run_tick(
     make_manager: MakeManager | None = None,  # escada worker→gerente→humano (fatia 1, #322)
     github_token: str = "",  # setado → run em git worktree ISOLADO (anti-contenção); "" = legado
     ensure_token_fresh: Callable[[], Awaitable[None]] | None = None,  # pré-spawn (anti-401-mid-run)
+    forge: str = "github",  # URL de display por forge (Q6); default = github (byte-idêntico)
+    forge_host: str = "",  # host self-hosted/Enterprise da URL de display (Q6); "" = default
+    secret_allowlist: Allowlist | None = None,  # allowlist humana do secret-scan (H, #455)
 ) -> None:
     """Pega o próximo run da fila e roda o ciclo. Aprovado -> VERIFYING; desistiu -> FAILED.
 
@@ -1347,7 +1624,11 @@ async def process_pr_run_tick(
             await ensure_token_fresh()
         except Exception:  # noqa: BLE001 — refresh é best-effort; segue com o token atual
             logging.getLogger(__name__).warning("pré-spawn token-sync falhou; sigo com o atual")
-    base = (repo_bases or {}).get(run.repo, base)  # base POR-REPO (#331): resolve pelo repo do run
+    # base POR-REPO (#331) + DISCOVERY: override explícito > default branch descoberta do repo-alvo
+    # (fim do palpite cravado "main" que violava GitFlow de repo com default `develop`).
+    base = await resolve_base(
+        run.repo, repo_bases, base, lambda: SubprocessGit(f"/work/{run.repo}").default_branch()
+    )
     persona = (repo_personas or {}).get(run.repo, persona)  # persona POR-REPO (#331 p2)
     repo_engine_model = (repo_models or {}).get(run.repo, "")  # modelo do motor POR-REPO (#331 p2)
 
@@ -1422,13 +1703,20 @@ async def process_pr_run_tick(
             # Serializa o que colide (ex.: #220 depende do #79) e evita codar sobre o inexistente.
             for bloq in blocked_by(f"{title}\n{body}"):
                 st = await github.get_issue_state(IssueId.github(run.repo, bloq))
-                if isinstance(st, Ok) and st.value == "open":
-                    await github.comment(
-                        IssueId.github(run.repo, int(run.issue_id)),
-                        f"Bloqueada por #{bloq} (ainda aberta) — não implemento até ela fechar.",
-                    )
-                    await store.set_state(run.id, RunState.WAITING, moment)
-                    return
+                if not (isinstance(st, Ok) and st.value == "open"):
+                    continue  # fechada → resolvida
+                # aberta MAS `status:done` = feita (no-op "já revalidado"), o GitHub só não fechou →
+                # RESOLVIDA, não bloqueia. Senão o dependente fica WAITING pra sempre e o driver
+                # re-despacha em loop (bug do #663←#659-662, todas status:done+open). (#455)
+                labs = await github.get_issue_labels(IssueId.github(run.repo, bloq))
+                if isinstance(labs, Ok) and is_done_issue(labs.value):
+                    continue
+                await github.comment(
+                    IssueId.github(run.repo, int(run.issue_id)),
+                    f"Bloqueada por #{bloq} (ainda aberta) — não implemento até ela fechar.",
+                )
+                await store.set_state(run.id, RunState.WAITING, moment)
+                return
             # gate anti-codar-definição (#158): task de DEFINIÇÃO não vira código — seu "done" é a
             # spec aprovada. Só bloqueia quando a classificação é CONFIANTE (keyword); "sem critério
             # + sem keyword" é ambíguo (dev incompleto) → deixa o gate de DoR pedir pra completar.
@@ -1504,11 +1792,19 @@ async def process_pr_run_tick(
             store=store,  # medição de token (llm_call)
             now=moment,
             allow_secret=secret_ok,
+            secret_allowlist=secret_allowlist,  # allowlist humana do secret-scan (H, #455)
             persona=persona,
             engine_model=repo_engine_model,  # modelo do motor POR-REPO (#331 p2)
             decider=decider,
             make_manager=make_manager,
+            forge=forge, forge_host=forge_host,  # URL de display por forge (Q6)
         )
+    except DeliberateNoopDone:
+        # #455 (GAP 1): o motor olhou e a issue JÁ estava resolvida (diff vazio DELIBERADO) →
+        # SUCESSO sem PR. O feed ("✅ Nada a mudar…") já foi emitido no ciclo. Marca DONE e sai
+        # (não é FAILED).
+        await store.set_state(run.id, RunState.DONE, moment)
+        return
     except Exception as exc:  # noqa: BLE001 — motor travado (watchdog) / git / PR: tira de RUNNING
         # OBSERVABILIDADE: alguns erros (ex.: engine/CLI) têm str() vazio → a msg virava "execução
         # falhou:" sem nada (inútil p/ diagnóstico). Agora caímos no TIPO do erro + logamos o
@@ -1617,6 +1913,10 @@ _CORRECT_ESCALATE_AT = 2
 
 
 def _correct_prompt(repo: str, pr_number: int, workdir: str, issues: list[str]) -> str:
+    # P0.1: o correct também recebe as convenções do repo-alvo (antes só impl/refine recebiam) —
+    # ao corrigir apontamentos, o motor relê a regra real do repo, não corrige no vácuo.
+    conv = read_agents_conventions(workdir)
+    conv_block = f"\n\n{conv}\n" if conv else ""
     return (
         f"Corrija os APONTAMENTOS do review no PR #{pr_number} do repo {repo} (cwd {workdir}). "
         "Você está NA branch do PR, com o código já implementado — faça SÓ os ajustes abaixo, sem "
@@ -1624,6 +1924,7 @@ def _correct_prompt(repo: str, pr_number: int, workdir: str, issues: list[str]) 
         "mexeu, não a suíte); se o ambiente não deixar rodar (infra/DB), NÃO insista — conclua. "
         "NUNCA rode `git stash`, `git reset`, `git checkout -- ` nem `git clean` — DESCARTA o seu "
         "trabalho (exec #88 perdeu tudo num stash); o FLEET cuida do git. "
+        f"{conv_block}"
         "Pontos do review:\n- " + "\n- ".join(issues)
     )
 
@@ -1642,6 +1943,7 @@ async def process_correct_tick(
     base: str = "main",
     repo_bases: Mapping[str, str] | None = None,  # base POR-REPO (#331)
     lease_seconds: int = 3600,
+    secret_allowlist: Allowlist | None = None,  # allowlist humana do secret-scan (H, #455)
 ) -> None:
     """B — corrige um PR JÁ ABERTO conforme o review, no PRÓPRIO branch do PR. `run.issue_id`
     carrega o NÚMERO do PR. Fluxo: checkout da branch do PR (contexto do PR, não da base) → review
@@ -1651,7 +1953,9 @@ async def process_correct_tick(
     run = await store.claim_next_queued(tenant, moment, lease_seconds, agent="correct")
     if run is None:
         return
-    base = (repo_bases or {}).get(run.repo, base)  # base POR-REPO (#331)
+    base = await resolve_base(  # base POR-REPO (#331) + discovery da default branch do repo-alvo
+        run.repo, repo_bases, base, lambda: SubprocessGit(f"/work/{run.repo}").default_branch()
+    )
     if not run.issue_id.isdigit():
         await store.set_state(run.id, RunState.FAILED, moment)
         return
@@ -1783,8 +2087,13 @@ async def process_correct_tick(
         # bloqueador) → para e escala p/ humano. Antes só escalava com `ci_errs`, então um juiz que
         # achava bloqueador novo a cada rodada (sem CI) re-disparava pra sempre (#254). O ganho da
         # auto-correção zera por falta de CONTEXTO, não de tentativas.
-        prior = await store.count_runs(run.tenant, run.repo, str(pr_number), "correct")
-        if prior > _CORRECT_MAX_ATTEMPTS and (ci_errs or not verdict.approved):
+        prior = await store.count_correct_attempts(
+            run.tenant, run.repo, str(pr_number), infra_markers=NAO_TENTATIVA_SINAIS
+        )
+        # disparo EXPLÍCITO do humano (cockpit) ignora o cap — o bound é anti-spam do POLLER e já
+        # defere à "decisão humana"; re-disparar É essa decisão (ex.: consertei o harness). (#455)
+        humano = run.idempotency_key.startswith("human-correct")
+        if not humano and prior > _CORRECT_MAX_ATTEMPTS and (ci_errs or not verdict.approved):
             motivo = "a CI segue vermelha" if ci_errs else "o review ainda aponta bloqueadores"
             await github.comment_pr(
                 pr_id,
@@ -1805,7 +2114,7 @@ async def process_correct_tick(
         prompt = _correct_prompt(run.repo, pr_number, workdir, issues)
         # DEGRAU DE ESCALONAMENTO (#242 Fatia 3): 1ª correção no modelo base; da 2ª em diante (não
         # convergiu), a correção sobe pro MODELO FORTE antes de bater o bound e escalar p/ humano.
-        # `prior` conta os runs de correct deste PR (inclui este).
+        # `prior` conta as tentativas REAIS deste PR (inclui esta; desconta falhas de infra).
         _forte_default = "openrouter,anthropic/claude-sonnet-4.6"
         modelo_forte = os.environ.get("ROBOTO_STRONG_MODEL", _forte_default)
         # mesmo guard do ciclo de impl: id forte ausente do ccr → fallback p/ base (senão a 2ª
@@ -1826,55 +2135,59 @@ async def process_correct_tick(
                 run.tenant, run.id, "message", moment,
                 text=f"⚡ correção não convergiu no base ({prior}ª rodada) → MODELO FORTE.",
             )
-        await engine.start(
-            RunSpec(
-                tenant=run.tenant, repo=run.repo, workdir=workdir, prompt=prompt, model=model_corr
-            )
-        )
-        tin = tout = 0
-        try:
-            async for event in guarded_events(engine.events()):  # feed ao vivo no cockpit
-                if event.kind is EngineEventKind.MESSAGE and event.text:
-                    await store.append_session_event(
-                        run.tenant, run.id, "message", moment, text=event.text
-                    )
-                elif event.kind is EngineEventKind.TOOL_CALL:
-                    await store.append_session_event(
-                        run.tenant, run.id, "tool_call", moment, tool=event.tool
-                    )
-                elif event.kind is EngineEventKind.FINISHED:
-                    tin, tout = event.tokens_in, event.tokens_out
-        finally:
-            # custo do coder da correção (L): registra SEMPRE (inclusive em stall → acumulado do
-            # motor), com o modelo REAL — sem isto o run de correct aparecia com custo 0 no cockpit.
-            if not (tin or tout):
-                tin = getattr(engine, "tokens_in", 0) or 0
-                tout = getattr(engine, "tokens_out", 0) or 0
-            if tin or tout:
-                await store.record_llm_call(
-                    tenant=run.tenant, run_id=run.id, provider="openrouter",
-                    model=model_corr or "openrouter", tier="frontier",
-                    tokens_in=tin, tokens_out=tout,
-                    cost_usd=(tin + tout) / 1_000_000 * _COST_PER_MTOK, now=moment,
+        async def _corrige_turn(p: str, model: str | None) -> None:
+            # UM turno do motor na correção: edita o repo, alimenta o feed e mede o token (L).
+            # Reusado pelo resilient_commit p/ os hook-fixes (doc-sync/i18n), igual ao impl.
+            await engine.start(
+                RunSpec(
+                    tenant=run.tenant, repo=run.repo, workdir=workdir, prompt=p, model=model or ""
                 )
-
-        # commit resiliente ao prettier (mesmo motivo do run_pr_cycle): o correct tick tem commit
-        # próprio e, sem isto, o pre-commit `prettier --check` barra os arquivos que a correção
-        # tocou e MATA a correção (PR #254). Formata (determinístico) e re-tenta; bounded.
-        await autoformat(workdir)
-        _fmt_tries = 0
-        while True:
+            )
+            tin = tout = 0
             try:
-                await git.commit_all(f"fix(review): corrige apontamentos (PR #{pr_number})")
-                break
-            except GitError as _exc:
-                low = str(_exc).lower()
-                if ("prettier" in low or "code style" in low) and _fmt_tries < _FMT_FIX_ATTEMPTS:
-                    _fmt_tries += 1
-                    await autoformat(workdir)
-                    continue
-                raise  # outro hook (doc-sync/i18n): sem turno de modelo aqui → propaga
-        leak = await _guard_secrets(git, base, store=store, run=run, now=moment)  # H: antes do push
+                async for event in guarded_events(engine.events()):  # feed ao vivo no cockpit
+                    if event.kind is EngineEventKind.MESSAGE and event.text:
+                        await store.append_session_event(
+                            run.tenant, run.id, "message", moment, text=event.text
+                        )
+                    elif event.kind is EngineEventKind.TOOL_CALL:
+                        await store.append_session_event(
+                            run.tenant, run.id, "tool_call", moment, tool=event.tool
+                        )
+                    elif event.kind is EngineEventKind.FINISHED:
+                        tin, tout = event.tokens_in, event.tokens_out
+            finally:
+                # custo SEMPRE (inclusive em stall → acumulado do motor), com o modelo REAL — senão
+                # o run de correct aparecia com custo 0 no cockpit.
+                if not (tin or tout):
+                    tin = getattr(engine, "tokens_in", 0) or 0
+                    tout = getattr(engine, "tokens_out", 0) or 0
+                if tin or tout:
+                    await store.record_llm_call(
+                        tenant=run.tenant, run_id=run.id, provider="openrouter",
+                        model=model or "openrouter", tier="frontier",
+                        tokens_in=tin, tokens_out=tout,
+                        cost_usd=(tin + tout) / 1_000_000 * _COST_PER_MTOK, now=moment,
+                    )
+
+        await _corrige_turn(prompt, model_corr)
+        # commit resiliente ao pre-commit hook (prettier/i18n/doc-sync): fonte ÚNICA com o ciclo de
+        # impl (resilient_commit). Antes o correct SÓ tratava prettier → doc-sync/i18n matavam a
+        # correção seca (PR #652 barrava no doc-sync sem nunca pedir o doc ao motor). (#455)
+        # tipo de commit VÁLIDO no repo (lê o commitlint do alvo; `fix` se permitido/sem convenção)
+        # — antes `fix(review):` era cravado e um commitlint com outros tipos podia rejeitá-lo.
+        from roboto.app.repo_discovery import discover_commit_convention, safe_commit_type
+        _ctype = safe_commit_type(discover_commit_convention(workdir), "fix")
+        await resilient_commit(
+            git=git, workdir=workdir,
+            message=f"{_ctype}(review): corrige apontamentos (PR #{pr_number})",
+            hook_turn=_corrige_turn,
+            modelo_base=model_corr, modelo_fin=model_corr, modelo_forte=modelo_forte,
+            store=store, run=run, now=moment,
+        )
+        leak = await _guard_secrets(  # H: antes do push (com a allowlist humana, #455)
+            git, base, store=store, run=run, now=moment, allowlist=secret_allowlist
+        )
         if leak:
             raise SecretLeakError(leak)  # correção vazou segredo → bloqueia (push nunca sai sujo)
         await git.strip_coauthors(base)  # garante 'sem co-autor' na correção também

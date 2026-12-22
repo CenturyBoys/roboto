@@ -87,6 +87,59 @@ async def test_save_toggle_ausente_preserva_o_atual() -> None:
     assert conta.label == "OA"
 
 
+async def test_save_grava_refresh_token_e_expires_da_assinatura() -> None:
+    # #455: o login OAuth grava o TRIO (access + refresh + expires). O refresh_token é persistido e
+    # NÃO aparece no snapshot público (só a presença).
+    la, _, store = _fixture()
+    res = await la.save({
+        "id": "max", "kind": "anthropic_subscription",
+        "oauth_token": "sk-ant-oat01-A", "refresh_token": "sk-ant-ort-R",
+        "expires_at_ms": "1700000",
+    })
+    assert isinstance(res, Ok)
+    conta = la.get("max")
+    assert conta is not None
+    assert conta.oauth_token == "sk-ant-oat01-A"
+    assert conta.refresh_token == "sk-ant-ort-R"
+    assert conta.expires_at_ms == 1700000
+    # persistiu (sobrevive a restart) e o snapshot não vaza o refresh_token
+    persisted = accounts_from_json((await store.get_app_config())["PROVIDER_ACCOUNTS"])
+    assert persisted[0].refresh_token == "sk-ant-ort-R"
+    assert "sk-ant-ort-R" not in str(la.snapshot())
+
+
+async def test_save_write_back_da_renovacao_atualiza_o_trio() -> None:
+    # #455: o auto-refresh grava o access RENOVADO (+ refresh rotacionado + novo expires) de volta —
+    # é o mesmo caminho do save. Simula o write-back do loop (como runtime._save_full chama).
+    la, _, _ = _fixture()
+    await la.save({
+        "id": "max", "kind": "anthropic_subscription",
+        "oauth_token": "old", "refresh_token": "rt-old", "expires_at_ms": "100",
+    })
+    await la.save({
+        "id": "max", "kind": "anthropic_subscription",
+        "oauth_token": "new", "refresh_token": "rt-new", "expires_at_ms": "200",
+    })
+    conta = la.get("max")
+    assert conta is not None
+    assert conta.oauth_token == "new"  # o motor lê este por-run
+    assert conta.refresh_token == "rt-new" and conta.expires_at_ms == 200
+
+
+async def test_save_so_access_novo_preserva_refresh_antigo() -> None:
+    # back-comp (runtime._save_access): grava só o access — refresh/expires ausentes PRESERVAM
+    la, _, _ = _fixture()
+    await la.save({
+        "id": "max", "kind": "anthropic_subscription",
+        "oauth_token": "old", "refresh_token": "rt-keep", "expires_at_ms": "100",
+    })
+    await la.save({"id": "max", "kind": "anthropic_subscription", "oauth_token": "new"})
+    conta = la.get("max")
+    assert conta is not None
+    assert conta.oauth_token == "new"
+    assert conta.refresh_token == "rt-keep" and conta.expires_at_ms == 100  # preservados
+
+
 async def test_save_recusa_editar_a_default() -> None:
     la, _, _ = _fixture()
     res = await la.save({"id": DEFAULT_ACCOUNT_ID, "kind": "openrouter", "api_key": "x"})
@@ -127,3 +180,16 @@ async def test_sink_motor_recebe_hot_reload() -> None:
     la = LiveAccounts(store, _now, registry, [_Sink()])
     await la.save({"id": "anthropic", "kind": "anthropic_api", "api_key": "k"})
     assert "anthropic" in seen["last"]
+
+
+def test_sanitize_oauth_token_extrai_do_paste_baguncado() -> None:
+    from roboto.app.live_accounts import sanitize_oauth_token
+    # caso real: operador colou o token grudado com o resto do credentials.json
+    raw = 'sk-ant-oat01-ABCdef_123-XYZ","refreshToken":"sk-ant-ort01-OUTRO-TOKEN'
+    assert sanitize_oauth_token(raw) == 'sk-ant-oat01-ABCdef_123-XYZ'
+    # token limpo passa intacto
+    assert sanitize_oauth_token('  sk-ant-oat01-PURO  ') == 'sk-ant-oat01-PURO'
+    # aspas em volta somem
+    assert sanitize_oauth_token('"sk-ant-oat01-PURO"') == 'sk-ant-oat01-PURO'
+    # formato não-Claude (ex.: ChatGPT) passa trimado, sem regressão
+    assert sanitize_oauth_token('  outro-formato-xyz  ') == 'outro-formato-xyz'

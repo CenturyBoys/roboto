@@ -24,8 +24,14 @@ DEFAULT_CREDENTIALS_PATH = "/run/claude-credentials.json"
 
 # Endpoint/credencial OAuth do Claude Code (constantes PÚBLICAS do fluxo do CLI). Configuráveis por
 # env (ROBOTO_OAUTH_*) p/ corrigir sem rebuild se a Anthropic mudar — o refresh é best-effort.
-OAUTH_TOKEN_URL = "https://console.anthropic.com/v1/oauth/token"
+# ATENÇÃO (rebrand Anthropic→Claude): os endpoints migraram de console.anthropic.com/claude.ai para
+# platform.claude.com/claude.com. O host ANTIGO responde 404 (e 429 p/ UA não-CLI) — fazia o login
+# dar "rate limit" e o refresh falhar → o token virava "OAuth token revoked". (#455)
+OAUTH_TOKEN_URL = "https://platform.claude.com/v1/oauth/token"
 OAUTH_CLIENT_ID = "9d1c250a-e61b-44d9-88ed-5944d1962f5e"
+# User-Agent de CLI legítimo: o endpoint OAuth ESTRANGULA (429) requisição sem UA claude-cli — o UA
+# genérico tomava 429 em qualquer rede, enquanto o CLI real logava. Alinhado ao claude-cli.
+CLI_USER_AGENT = "claude-cli/2.1.316 (external, cli)"
 
 # margem p/ renovar ANTES de vencer (20 min): não espera expirar — renova com folga no tick de 90s.
 REFRESH_MARGIN_MS = 20 * 60 * 1000
@@ -78,16 +84,28 @@ def read_oauth_token(path: str | None = None) -> str:
 
 
 def write_credentials(path: str, creds: Credentials) -> bool:
-    """Grava Credentials no formato credentials.json (p/ o CACHE gravável do container).
-    Best-effort: erro de I/O → False (o chamador segue). Cria o diretório se preciso."""
+    """Grava Credentials no credentials.json, PRESERVANDO os campos que já estavam no arquivo (ex.:
+    ``scopes``/``subscriptionType`` que o CLI escreve) — só atualiza os 3 campos OAuth. Assim o
+    arquivo do SEAT DEDICADO do bot (seat A, linhagem própria) segue válido p/ o CLI mesmo depois do
+    container regravá-lo a cada refresh. Best-effort: erro de I/O → False (o chamador segue). Cria o
+    diretório se preciso."""
     try:
         p = Path(path)
         p.parent.mkdir(parents=True, exist_ok=True)
-        p.write_text(json.dumps({"claudeAiOauth": {
-            "accessToken": creds.access_token,
-            "refreshToken": creds.refresh_token,
-            "expiresAt": creds.expires_at_ms,
-        }}))
+        existing: dict[str, object] = {}
+        try:
+            loaded = json.loads(p.read_text())
+            if isinstance(loaded, dict):
+                existing = loaded
+        except (OSError, ValueError):
+            existing = {}  # ausente/ilegível → começa limpo (sem extras a preservar)
+        oauth_raw = existing.get("claudeAiOauth")
+        oauth: dict[str, object] = dict(oauth_raw) if isinstance(oauth_raw, dict) else {}
+        oauth["accessToken"] = creds.access_token
+        oauth["refreshToken"] = creds.refresh_token
+        oauth["expiresAt"] = creds.expires_at_ms
+        existing["claudeAiOauth"] = oauth
+        p.write_text(json.dumps(existing))
         return True
     except OSError:
         return False
@@ -161,6 +179,9 @@ async def sync_subscription_token(
     now_ms: int,
     host_path: str,
     cache_path: str,
+    seed_refresh: str = "",
+    seed_expires_at_ms: int = 0,
+    save_credentials: Callable[[Credentials], Awaitable[object]] | None = None,
     margin_ms: int = REFRESH_MARGIN_MS,
     token_url: str = OAUTH_TOKEN_URL,
     client_id: str = OAUTH_CLIENT_ID,
@@ -168,15 +189,26 @@ async def sync_subscription_token(
 ) -> Credentials | None:
     """Um ciclo de sync do token de assinatura: escolhe o mais FRESCO (host vs cache), renova pelo
     `refreshToken` se dentro da `margin_ms` de vencimento (persistindo no cache, que ROTACIONA), e
-    HOT-RELOAD da conta (`save_token`) se o accessToken mudou. I/O todo injetado → puro-testável.
+    HOT-RELOAD da conta se o token mudou. I/O todo injetado → puro-testável.
+
+    Fecha o laço do #455: o container do cockpit NÃO tem o credentials.json do host — a semente vem
+    da CONTA (`seed_*`). Antes a semente era só o access (sem refresh) → `cur.refresh_token` vazio →
+    NUNCA renovava → o access vencia (~8h) → 401. Agora `seed_refresh`/`seed_expires_at_ms` dão a
+    base de refresh, e quando renova chamamos `save_credentials` com o TRIO novo (access rotacionado
+    + refresh rotacionado + novo expires) p/ gravar de volta na conta — o motor lê o access por-run.
+    Sem refresh_token (conta antiga, pré-#455) degrada p/ o comportamento de hoje (não renova, não
+    quebra). `save_token` (back-comp) recebe só o access p/ quem ainda quer a string.
 
     `margin_ms` é o botão de agressividade: o TICK periódico usa a margem padrão (20min); o chamador
     PRÉ-SPAWN passa uma margem do tamanho de um run INTEIRO — assim o run nasce com TTL cheio e não
     estoura o token no meio (401 mid-run), já que o motor lê o token só 1x no spawn. Ver token_sync.
     """
     cur = fresher(read_credentials(host_path), read_credentials(cache_path))
-    if cur is None and seed_token:  # sem arquivo: usa o token já na conta como base de refresh
-        cur = Credentials(access_token=seed_token)
+    if cur is None and seed_token:  # sem arquivo (cockpit): a CONTA é a base de refresh
+        cur = Credentials(
+            access_token=seed_token, refresh_token=seed_refresh, expires_at_ms=seed_expires_at_ms
+        )
+    refreshed = False
     if cur is not None and needs_refresh(cur, now_ms, margin_ms) and cur.refresh_token:
         novo = await refresh_oauth(
             cur.refresh_token, now_ms, post=post, token_url=token_url, client_id=client_id
@@ -184,8 +216,14 @@ async def sync_subscription_token(
         if novo is not None:
             write_credentials(cache_path, novo)  # persiste (refreshToken rotaciona!)
             cur = novo
+            refreshed = True
             if on_refresh is not None:
                 on_refresh()
     if cur is not None and cur.access_token and cur.access_token != seed_token:
-        await save_token(cur.access_token)  # hot-reload: lido POR-RUN, não toca run em curso
+        # hot-reload: lido POR-RUN, não toca run em curso. Grava o TRIO novo (refresh+expires) na
+        # conta quando renovou — senão o próximo boot volta a semear sem refresh e o laço reabre.
+        if refreshed and save_credentials is not None:
+            await save_credentials(cur)
+        else:
+            await save_token(cur.access_token)
     return cur

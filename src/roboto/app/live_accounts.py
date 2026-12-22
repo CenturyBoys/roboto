@@ -8,6 +8,7 @@ chave, não numa conta extra. Toda troca persiste e aplica EM MEMÓRIA, propagan
 
 from __future__ import annotations
 
+import re
 from collections.abc import Callable
 from datetime import datetime
 from typing import Protocol
@@ -23,6 +24,20 @@ from roboto.orchestrator.model import Error
 from roboto.orchestrator.store import Store
 from roboto.result import Err, Ok, Result
 
+# token OAuth de assinatura Claude (sk-ant-oat…). Usado p/ sanitizar um paste bagunçado.
+_OAT_RE = re.compile(r"sk-ant-oat\d*-[A-Za-z0-9_-]+")
+
+
+def sanitize_oauth_token(raw: str) -> str:
+    """Extrai o token OAuth LIMPO de um paste bagunçado. O operador às vezes cola o
+    ``credentials.json`` inteiro (ou o token grudado com ``","refreshToken":"…``) — se a gente
+    guardasse isso cru, o ``CLAUDE_CODE_OAUTH_TOKEN`` quebraria ("Not logged in") e só o banco
+    consertaria. Aqui: se houver um ``sk-ant-oat…``, devolve SÓ ele; senão, o valor trimado (sem
+    aspas). Tokens de outro formato (ex.: ChatGPT) passam trimados — sem regressão."""
+    s = raw.strip().strip('"').strip()
+    m = _OAT_RE.search(s)
+    return m.group(0) if m else s
+
 
 def _coerce_bool(raw: str, default: bool) -> bool:
     """Toggle vindo da UI (o route coage tudo p/ str): "true"/"1" → True, "false"/"0" → False.
@@ -31,6 +46,15 @@ def _coerce_bool(raw: str, default: bool) -> bool:
     if not v:
         return default
     return v in ("true", "1", "yes", "on")
+
+
+def _coerce_int(raw: str) -> int:
+    """epoch-ms do vencimento (#455) vindo da UI/console como str. Vazio/inválido → 0 (desconhecido:
+    o with_secret preserva o atual; o auto-refresh trata 0 como 'pode vencer' → tenta renovar)."""
+    try:
+        return int(raw.strip() or 0)
+    except ValueError:
+        return 0
 
 
 class AccountSink(Protocol):
@@ -103,16 +127,22 @@ class LiveAccounts:
             base_url=spec.get("base_url", base.base_url),
             api_key=base.api_key,
             oauth_token=base.oauth_token,
+            refresh_token=base.refresh_token,
+            expires_at_ms=base.expires_at_ms,
             # controle do operador: campo ausente no spec PRESERVA o atual (toggles independentes)
             blocked=_coerce_bool(spec.get("blocked", ""), base.blocked),
             use_gateway=_coerce_bool(spec.get("use_gateway", ""), base.use_gateway),
             use_engine=_coerce_bool(spec.get("use_engine", ""), base.use_engine),
         )
-        # credencial nova só sobrepõe se veio preenchida (redacted da UI não apaga o segredo)
+        # credencial nova só sobrepõe se veio preenchida (redacted da UI não apaga o segredo). Os
+        # campos de refresh (#455) acompanham o oauth: o login OAuth os traz; o auto-refresh grava o
+        # access RENOVADO (+ refresh rotacionado + novo expires) de volta — ausentes preservam.
         updated = with_secret(
             updated,
             api_key=spec.get("api_key", "").strip(),
-            oauth_token=spec.get("oauth_token", "").strip(),
+            oauth_token=sanitize_oauth_token(spec.get("oauth_token", "")),
+            refresh_token=spec.get("refresh_token", "").strip(),
+            expires_at_ms=_coerce_int(spec.get("expires_at_ms", "")),
         )
         self._accounts[account_id] = updated
         await self._persist_and_reload()

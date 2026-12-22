@@ -10,7 +10,7 @@ o bloco `driver` (runs ativos, do banco) é montado fresco no handler, pois muda
 
 from __future__ import annotations
 
-from roboto.app.issue_graph import IssueGraph, RawIssue, build_graph
+from roboto.app.issue_graph import IssueGraph, RawIssue, build_graph, is_done_issue
 from roboto.issues.port import IssueProvider
 from roboto.result import Err, Ok
 
@@ -46,14 +46,18 @@ async def compute_tree_payload(
             "repo": repo, "nodes": [], "edges": [], "has_cycle": False,
             "error": full.error.message,
         }
+    # issue FINALIZADA sai do mapa (pedido do dono): o GitHub só devolve abertas, mas a frota marca
+    # `status:done` ANTES de o GitHub fechar — e algumas NUNCA fecham (Dependency Dashboard do bot
+    # Renovate fica OPEN pra sempre). Filtra aqui p/ o mapa mostrar só o que está EM ABERTO. (#455)
+    vivas = [issue for issue in full.value if not is_done_issue(issue.labels)]
     raws = [
         RawIssue(
             number=issue.id.number, title=issue.title, body=issue.body,
             labels=issue.labels, state=issue.state,
         )
-        for issue in full.value
+        for issue in vivas
     ]
-    native = await issues.native_issue_links(repo, [issue.id for issue in full.value])
+    native = await issues.native_issue_links(repo, [issue.id for issue in vivas])
     native_edges = (
         [(s.number, t.number, kind) for s, t, kind in native.value]
         if isinstance(native, Ok)

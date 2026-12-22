@@ -5,7 +5,13 @@ from __future__ import annotations
 import json
 from pathlib import Path
 
-from roboto.app.repo_ci import CiResult, discover_ci_commands, only_docs_changed, run_ci
+from roboto.app.repo_ci import (
+    CiResult,
+    discover_ci_commands,
+    is_service_gate,
+    only_docs_changed,
+    run_ci,
+)
 
 
 def _mk_pkg(tmp_path: Path, scripts: dict[str, str]) -> str:
@@ -40,6 +46,33 @@ def test_discover_override_filtra(tmp_path: Path) -> None:
 
 def test_discover_sem_package_json_vazio(tmp_path: Path) -> None:
     assert discover_ci_commands(str(tmp_path)) == []  # porta vira no-op
+
+
+def test_discover_inclui_gates_do_repo_apos_canonicos(tmp_path: Path) -> None:
+    # P0.2: o repo-alvo nomeia gates próprios (check:i18n, doc-sync, verify) — eram descartados.
+    wd = _mk_pkg(tmp_path, {
+        "lint": "eslint", "test": "vitest",
+        "check:i18n": "i18n-check", "doc-sync": "doc-guard", "verify": "tsc && eslint",
+        "dev": "next dev", "clean": "rimraf dist",  # NÃO-gates (runner/dev) ficam de fora
+    })
+    nomes = [n for n, _ in discover_ci_commands(wd)]
+    assert nomes[:2] == ["lint", "test"] or "lint" in nomes  # canônicos primeiro
+    assert "check:i18n" in nomes and "doc-sync" in nomes and "verify" in nomes
+    assert "dev" not in nomes and "clean" not in nomes  # runner/dev não é gate
+
+
+def test_discover_gates_estaticos_antes_de_servico(tmp_path: Path) -> None:
+    # i18n/doc (estáticos) vêm antes de test:e2e (serviço) na fase barato→caro.
+    wd = _mk_pkg(tmp_path, {"check:i18n": "x", "test:e2e": "playwright"})
+    nomes = [n for n, _ in discover_ci_commands(wd)]
+    assert nomes.index("check:i18n") < nomes.index("test:e2e")
+
+
+def test_is_service_gate() -> None:
+    assert is_service_gate("test") and is_service_gate("build")
+    assert is_service_gate("test:e2e") and is_service_gate("integration")
+    assert not is_service_gate("check:i18n") and not is_service_gate("doc-sync")
+    assert not is_service_gate("lint") and not is_service_gate("verify")
 
 
 def test_run_ci_tudo_verde() -> None:

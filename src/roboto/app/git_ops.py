@@ -7,6 +7,8 @@ from __future__ import annotations
 
 import asyncio
 import os
+import re
+from collections.abc import Awaitable, Callable, Mapping
 
 # teto por comando git (anti-pendura): um `git` que trava (lock, credencial, rede, merge pela
 # metade) deixava o conflict/correct preso PRA SEMPRE — o `communicate()` não tinha timeout, então
@@ -20,6 +22,25 @@ _MSG_STRIP_FILTER = (
     "grep -viE '^[[:space:]]*co-authored-by:.*(claude|noreply@anthropic\\.com)"
     "|generated with .*claude|🤖 generated with' || true"
 )
+
+
+# git recusa dar checkout de uma branch que JÁ está em uso por OUTRO worktree (uma branch só pode
+# estar "checked out" em um worktree por vez). A mensagem traz o PATH do worktree que a prende:
+#   fatal: 'roboto/run-44' is already used by worktree at '/work/.worktrees/owner/repo/run-44'
+# É o choque do #455: o `impl` (run #44) abre o PR na branch `roboto/run-44` e, preso em VERIFYING
+# (aguardando o merge humano), SEGURA o worktree/branch; o `correct`/`conflict` do mesmo PR tenta
+# dar checkout dessa branch no clone principal e colide. O holder já está PUSHADO (o PR existe) →
+# é SEGURO removê-lo p/ liberar a branch (ver `_free_branch_holder`).
+_BRANCH_USED_BY_WORKTREE = re.compile(
+    r"is already (?:checked out|used by worktree) at '([^']+)'"
+)
+
+
+def worktree_holder_path(git_stderr: str) -> str | None:
+    """Extrai o PATH do worktree que prende a branch, da mensagem do git ('already used by
+    worktree at '<path>''). ``None`` = a falha NÃO é essa (não mexer). Puro/testável."""
+    match = _BRANCH_USED_BY_WORKTREE.search(git_stderr)
+    return match.group(1) if match else None
 
 
 class GitError(RuntimeError):
@@ -66,6 +87,14 @@ class SubprocessGit:
         rc, out, _err = await self._exec(*args)
         return out.decode(errors="replace") if rc == 0 else ""
 
+    async def default_branch(self) -> str:
+        """Default branch do repo-ALVO, lida do PRÓPRIO clone (agnóstico de forge, sem token). O
+        `git clone` aponta `refs/remotes/origin/HEAD` p/ a default do remoto → `origin/develop`
+        vira `develop`. Multi-repo: cada /work/<repo> tem o seu; monorepo: um só. "" se indefinido
+        (o resolver cai no fallback)."""
+        out = await self._git_out("symbolic-ref", "--short", "refs/remotes/origin/HEAD")
+        return out.rpartition("/")[2].strip()
+
     async def prepare_branch(self, name: str) -> None:
         # checked: se o checkout falhar, commit/push iriam pra branch errada em silêncio
         await self._git_checked("checkout", "-B", name)
@@ -94,7 +123,35 @@ class SubprocessGit:
         # limpeza não pode mascarar a falha do checkout em si (esse segue checked).
         await self._git("reset", "--hard", "HEAD")  # descarta tracked local do run anterior
         await self._git("clean", "-fd")  # remove untracked (o lixo que bloqueia o checkout)
-        await self._git_checked("checkout", "-B", name, f"origin/{name}")
+        await self._checkout_branch_freeing_worktree(name)
+
+    async def _checkout_branch_freeing_worktree(self, name: str) -> None:
+        """`checkout -B name origin/name`, LIBERANDO a branch se outro worktree a prender (#455).
+
+        Se a branch `name` já está em uso por OUTRO worktree (o `impl` em VERIFYING que abriu o PR
+        segura `roboto/run-<N>` + seu worktree), o git recusa o checkout com 'already used by
+        worktree at <path>'. O holder está PUSHADO (o PR existe na branch) → é SEGURO removê-lo:
+        `git worktree remove --force <path>` + prune liberam a branch, e refazemos o checkout UMA
+        vez. Se nem assim passar, propaga o GitError (não mascara). Token já redigido pelo caller do
+        subprocess (a URL não aparece aqui)."""
+        rc, out, err = await self._exec("checkout", "-B", name, f"origin/{name}")
+        if rc == 0:
+            return
+        saida = (err.decode(errors="replace") + out.decode(errors="replace")).strip()
+        holder = worktree_holder_path(saida)
+        if holder is None:  # falha é OUTRA coisa (não "branch presa") → não mexe no worktree
+            raise GitError(f"git checkout falhou (code {rc}): {saida[:400]}")
+        # libera o holder PUSHADO (--force cobre worktree desregistrado/sujo-de-build; o código do
+        # impl já está no origin) e refaz o checkout UMA vez — determinístico, sem loop.
+        await self._git("worktree", "remove", "--force", holder)
+        await self._git("worktree", "prune")
+        rc2, out2, err2 = await self._exec("checkout", "-B", name, f"origin/{name}")
+        if rc2 != 0:
+            saida2 = (err2.decode(errors="replace") + out2.decode(errors="replace")).strip()
+            raise GitError(
+                f"git checkout falhou (code {rc2}) mesmo após liberar o worktree "
+                f"{holder!r}: {saida2[:400]}"
+            )
 
     async def merge_base_into_head(self, base: str) -> list[str]:
         """Faz `git merge origin/{base}` na branch ATUAL (resolver fila/conflito, #376). Devolve os
@@ -208,3 +265,28 @@ class SubprocessGit:
             "revert", "--no-edit", f"origin/{base}..origin/{source_branch}",
         )
         return code == 0
+
+
+# resolução da BASE do PR por-repo (discovery-first): override explícito tem prioridade; sem ele, a
+# base é DESCOBERTA da default branch do repo-alvo — nunca mais um palpite cravado "main" que viola
+# o GitFlow de um repo cuja default é `develop`. Multi-repo nativo (cada repo o seu); monorepo = um.
+async def resolve_base(
+    repo: str,
+    repo_bases: Mapping[str, str] | None,
+    global_base: str,
+    discover: Callable[[], Awaitable[str]],
+) -> str:
+    """Base efetiva do PR para ``repo``: override por-repo (``repo_bases``) > override global
+    (``global_base``, ex.: env) > DEFAULT BRANCH descoberta do repo-alvo (``discover``) > "main".
+
+    ``global_base``/``repo_bases`` vazios = "descubra" (não é mais default cego). ``discover`` lê do
+    próprio clone (``SubprocessGit.default_branch``) — agnóstico de forge e de estrutura. Puro/
+    testável: a descoberta é injetada."""
+    explicit = (repo_bases or {}).get(repo) or (global_base or "")
+    if explicit:
+        return explicit
+    try:
+        found = (await discover()).strip()
+    except Exception:  # noqa: BLE001 — descoberta é best-effort; cai no fallback seguro
+        found = ""
+    return found or "main"

@@ -11,6 +11,7 @@ export interface Execution {
   created_at: string
   updated_at: string
   live?: boolean // sessão interativa viva (co-piloto/resolução) — mostra "ao vivo" em vez de "queued"
+  parent_issue?: string | null // review/correct: issue-mãe do PR (agrupa sob ela no mapa) (#455)
 }
 
 export interface Session {
@@ -65,7 +66,8 @@ export interface ExecutionDetail {
   tool_usage: ToolUsage
   risk: Risk
   live: boolean
-  secret_blocked?: boolean // run falhou barrado pelo secret-scan → oferece override humano
+  secret_blocked?: boolean // run falhou barrado pelo secret-scan → oferece liberação humana
+  secret_paths?: string[] // arquivos barrados (um caminho não é segredo) p/ o balão da timeline (#455)
 }
 
 export interface Budget {
@@ -97,6 +99,47 @@ export interface Overview {
   budget: Budget
 }
 
+// Monitor de AMBIENTE (#467): saúde da máquina num golpe — disco/CPU/memória + uso do docker. Cada
+// bloco pode vir null (o backend degrada quando o leitor falha; disco também, embora raro). O cockpit
+// mostra o que tem e sinaliza "sem dado" no resto. Tamanhos em GB; percentuais 0..100.
+export interface DiskMetrics {
+  total_gb: number
+  used_gb: number
+  free_gb: number
+  percent: number
+}
+export interface CpuMetrics {
+  percent: number | null
+  cores: number | null
+  load1: number | null
+}
+export interface MemoryMetrics {
+  total_gb: number | null
+  used_gb: number | null
+  percent: number | null
+}
+export interface DockerMetrics {
+  images_gb: number | null
+  build_cache_gb: number | null
+  volumes_gb: number | null
+  reclaimable_gb: number | null
+}
+// Última limpeza do agente de higiene (#472): quando o disco apertou (≥ limiar), o fleet rodou o
+// GC do docker + reaper de worktrees. null = nunca rodou. `at` = ISO 8601; `freed_gb` = GB
+// liberados; `summary` = resumo curto p/ o Monitor mostrar ("🧹 Última limpeza…").
+export interface LastGc {
+  at: string
+  freed_gb: number
+  summary: string
+}
+export interface EnvMetrics {
+  disk: DiskMetrics | null
+  cpu: CpuMetrics
+  memory: MemoryMetrics
+  docker: DockerMetrics
+  last_gc: LastGc | null
+}
+
 export interface PrDiff {
   number: number | null
   url: string | null
@@ -126,6 +169,24 @@ export interface IssueDetail {
   title: string
   body: string
   dor: Dor
+}
+
+// Balcão guiado de DoR (#455): veredito determinístico de prontidão da issue (GET /issues/{n}/
+// readiness). `blockers` = o MESMO gate por label que barra o implementar (ex.: status:blocked);
+// `has_pending_proposal`/`pending_execution_id` = há um refino COMPLETO aguardando o OK humano (D30).
+export interface ReadinessBlocker {
+  label: string
+  detail?: string
+}
+
+export interface Readiness {
+  ready: boolean
+  missing: string[]
+  blockers: ReadinessBlocker[]
+  has_pending_proposal: boolean
+  pending_execution_id?: number | null
+  epic_hint?: boolean // parece épico (várias entregas) — sugere destrinchar em vez de 1 issue (#455)
+  auto_applied?: boolean // o DoR foi aplicado AUTOMATICAMENTE pelo sistema (autonomia free) (#455)
 }
 
 export interface RefineStep {
@@ -174,6 +235,11 @@ export interface ProviderAccountPublic {
 }
 
 // switcher de modelo por etapa (trilha I): troca sem restart
+export interface EngineAccountOption {
+  id: string // prefixo do modelo (<id>,<modelo>)
+  label: string
+  kind: string
+}
 export interface StageModel {
   key: string
   label: string
@@ -182,6 +248,11 @@ export interface StageModel {
   effective: string // modelo que vale hoje
   live: boolean // aplica sem restart? (JEV = false)
   scope: 'gateway' | 'engine' // plano que consome a etapa (assinatura só vale em 'engine')
+  // etapas de MOTOR (#455): contas de motor p/ o dropdown + o roteamento VISÍVEL do valor atual
+  // (ex.: "max (assinatura Claude) · sonnet" ou "OpenRouter (gateway)"). Ausente = etapa de gateway.
+  is_engine?: boolean
+  engine_accounts?: EngineAccountOption[]
+  routing?: string
 }
 
 // Mapa de issues (árvore/DAG): cruza as NOSSAS deps (épico/depende-de) com as NATIVAS do GitHub.
@@ -222,12 +293,24 @@ export interface Health {
   mode: 'setup' | 'running'
   engine?: string // ROBOTO_ENGINE; '' = sem motor → runs ficam na fila (#277)
   autonomy?: string // régua de autonomia atual (careful/normal/free)
+  wip_limit?: number // paralelismo (J): 0 = sem limite; 1 = sequencial; N = máx N concorrentes
 }
 
 export interface SetupStatus {
   configured: boolean
   missing: string[]
   present: string[]
+}
+
+// Allowlist do secret-scan (H, #455): entrada PÚBLICA (value OU path glob) marcada como segura pelo
+// humano. O backend NUNCA devolve o segredo inteiro — só `value_redacted` (+ `has_value` p/ a UI
+// saber que há um valor ainda que redigido). Um `path` glob libera NAQUELE arquivo; um valor, exato.
+export interface SecretAllowlistEntry {
+  id: string
+  value_redacted: string
+  has_value: boolean
+  path: string
+  note: string
 }
 
 export interface FeedEvent {

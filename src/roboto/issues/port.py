@@ -149,10 +149,34 @@ class Issue:
     labels: list[str] = field(default_factory=list)
     assignees: list[str] = field(default_factory=list)
     url: str = ""
+    author: str = ""  # login de quem abriu (p/ pular issue de BOT); "" = desconhecido/outro forge
 
     @property
     def provider(self) -> str:
         return self.id.provider
+
+
+def is_bot_login(login: str) -> bool:
+    """`True` se o login é de um BOT de automação (renovate/dependabot/github-actions, sufixo
+    ``[bot]`` ou forma ``app/<nome>``). Regra ÚNICA e determinística, igual à de pular PR de bot no
+    poller. Vazio → False (não dá p/ afirmar bot sem o autor)."""
+    low = (login or "").strip().lower()
+    if not low:
+        return False
+    return (
+        low.endswith("[bot]")
+        or low.startswith("app/")
+        or "renovate" in low
+        or "dependabot" in low
+        or "github-actions" in low
+    )
+
+
+def is_bot_issue(issue: Issue) -> bool:
+    """A issue foi aberta por um BOT (ex.: o "Dependency Dashboard" do Renovate)? A frota NÃO deve
+    refinar/implementar essas — não são tarefa (gasta token, abre PR à toa). Espelha o
+    `is_bot_author` que já pula PR de bot no poller. (#455)"""
+    return is_bot_login(issue.author)
 
 
 @dataclass(frozen=True)

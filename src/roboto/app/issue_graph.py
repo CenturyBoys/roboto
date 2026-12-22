@@ -42,6 +42,14 @@ def _epic_node(title: str, labels: Sequence[str], is_parent: bool) -> bool:
     return bool(_EPIC_TITLE.search(title or ""))
 
 
+def is_done_issue(labels: Sequence[str]) -> bool:
+    """A issue está FINALIZADA pela frota (label `status:done`)? O mapa esconde essas — issue
+    finalizada SAI do mapa, igual a uma fechada. Cobre o caso do Dependency Dashboard (o bot do
+    Renovate mantém a issue OPEN pra sempre) e qualquer issue que a frota concluiu mas o GitHub não
+    auto-fechou. (#455)"""
+    return any((lab or "").strip().lower() == "status:done" for lab in labels)
+
+
 @dataclass(frozen=True)
 class RawIssue:
     """Issue aberta crua, como vem do GitHub (precisa do CORPO p/ parsear as nossas deps)."""
@@ -122,7 +130,7 @@ def build_graph(
 
     for i in issues:
         for epic in epic_parents(i.body):  # "Parte do épico #N": N (pai) → esta (filha)
-            add(epic, i.number, "epic-child")
+            add(epic, i.number, "epic-child")  # épico pode estar off-page: a aresta ainda informa
         for blocker in blocked_by(i.body):  # "Depende de #N": esta (filha) → N (bloqueadora)
             # só é bloqueio se a dep está ABERTA (está em `known` = issues abertas). Dep FECHADA já
             # foi resolvida → não vira aresta/⛔ (o #286 fechado seguia travando a #287 no mapa).
@@ -159,3 +167,34 @@ def _has_cycle(edges: Sequence[IssueEdge]) -> bool:
         return False
 
     return any(color.get(node, WHITE) == WHITE and visit(node) for node in list(adjacency))
+
+
+def find_cycle(adjacency: dict[int, list[int]]) -> list[int]:
+    """Localiza UM ciclo no grafo dirigido e devolve seus nós na ordem (fechando no 1º), ou []
+    se não há ciclo. DFS com 3 cores + pilha: ao achar uma aresta de retorno (nó GRAY na pilha),
+    recorta a pilha do nó repetido até o topo. Pura/testável — o graph-doctor usa pra NOMEAR o ciclo
+    (e escalar), não só saber que existe. (#478)"""
+    WHITE, GRAY, BLACK = 0, 1, 2
+    color: dict[int, int] = {}
+    stack: list[int] = []
+    found: list[int] = []
+
+    def visit(node: int) -> bool:
+        color[node] = GRAY
+        stack.append(node)
+        for nxt in adjacency.get(node, ()):
+            c = color.get(nxt, WHITE)
+            if c == GRAY:  # aresta de retorno → ciclo: recorta a pilha do nó repetido
+                i = stack.index(nxt)
+                found.extend([*stack[i:], nxt])
+                return True
+            if c == WHITE and visit(nxt):
+                return True
+        color[node] = BLACK
+        stack.pop()
+        return False
+
+    for n in list(adjacency):
+        if color.get(n, WHITE) == WHITE and visit(n):
+            return found
+    return []

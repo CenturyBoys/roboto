@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import httpx
 
-from roboto.github.app import GithubAppClient
+from roboto.github.app import GithubAppClient, salient_ci_error
 from roboto.result import Err, Ok
 
 
@@ -70,10 +70,13 @@ async def test_get_pr_diff_returns_text() -> None:
         await client.aclose()
 
 
-async def test_get_issue_returns_title_body() -> None:
+async def test_get_issue_returns_title_body_author() -> None:
     def handler(request: httpx.Request) -> httpx.Response:
         assert request.url.path.endswith("/repos/acme/app/issues/7")
-        return httpx.Response(200, json={"title": "feat: x", "body": "corpo da issue"})
+        return httpx.Response(
+            200,
+            json={"title": "feat: x", "body": "corpo da issue", "user": {"login": "alice"}},
+        )
 
     client = httpx.AsyncClient(transport=httpx.MockTransport(handler))
     try:
@@ -82,7 +85,7 @@ async def test_get_issue_returns_title_body() -> None:
         )
         result = await gh.get_issue("acme/app", 7)
         assert isinstance(result, Ok)
-        assert result.value == ("feat: x", "corpo da issue")
+        assert result.value == ("feat: x", "corpo da issue", "alice")  # inclui o autor (#455)
     finally:
         await client.aclose()
 
@@ -147,5 +150,78 @@ async def test_create_issue_http_error_is_err() -> None:
         result = await gh.create_issue("acme/app", "t", "b")
         assert isinstance(result, Err)
         assert result.error.kind == "github"
+    finally:
+        await client.aclose()
+
+
+def test_salient_ci_error_pega_o_erro_no_meio_nao_o_teardown() -> None:
+    # #652: o erro real (P3018) fica no MEIO do log; os post-steps (parar serviços) floodam o FIM.
+    # salient_ci_error ancora no `##[error]` e devolve a janela do erro — não o lixo de teardown.
+    erro = (
+        "2026-12-17T16:18:43.30Z Applying migration `20261219120000_coupon_reissue`\n"
+        "2026-12-17T16:18:43.57Z Error: P3018\n"
+        "2026-12-17T16:18:43.57Z ERROR: functions in index predicate must be marked IMMUTABLE\n"
+        "2026-12-17T16:18:43.64Z ##[error]Process completed with exit code 1."
+    )
+    teardown = "\n".join(
+        f"2026-12-17T16:18:4{i}.00Z postgres LOG: shutting down; exited with exit code 1"
+        for i in range(60)  # 60 linhas de teardown DEPOIS do erro (como no run real)
+    )
+    out = salient_ci_error(erro + "\n" + teardown)
+    assert "functions in index predicate must be marked IMMUTABLE" in out  # pegou o erro
+    assert "20261219120000_coupon_reissue" in out  # e o nome da migração (p/ a triagem)
+    # o FLOOD de teardown (60 linhas) NÃO entrou — no máx a janelinha `depois` do ##[error]
+    assert out.count("shutting down") <= 6
+    assert "2026-12-17T16:18:43.57Z E" not in out  # timestamp ISO removido das linhas
+
+
+def test_salient_ci_error_sem_marcador_cai_no_fim() -> None:
+    # sem `##[error]` nem sinal fraco reconhecível → devolve o fim (melhor que nada).
+    log = "\n".join(f"2026-12-17T16:18:4{i%10}.0Z linha {i}" for i in range(10))
+    out = salient_ci_error(log, antes=3)
+    assert "linha 9" in out and "linha 0" not in out
+
+
+async def test_check_failures_sem_checks_read_puxa_o_log_do_job(
+) -> None:
+    # #455: sem `Checks:read` (403), a correção ficava CEGA — só via "✖ CI: failure", nunca o erro
+    # real. Agora o fallback de Actions BAIXA o log do job que falhou e entrega o erro (ex.: P3018).
+    sha = "aebf7219"
+    log_do_job = (
+        "2026-12-17T16:18:43.30Z Applying migration `20261219120000_coupon_reissue`\n"
+        "2026-12-17T16:18:43.57Z Error: P3018\n"
+        "2026-12-17T16:18:43.57Z ERROR: functions in index predicate must be marked IMMUTABLE\n"
+    )
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        p = request.url.path
+        if p.endswith("/repos/acme/app/pulls/652"):
+            return httpx.Response(200, json={"head": {"sha": sha}})
+        if p.endswith(f"/commits/{sha}/check-runs"):
+            return httpx.Response(403, json={"message": "Resource not accessible"})
+        if p.endswith("/actions/runs"):
+            return httpx.Response(200, json={"workflow_runs": [
+                {"id": 99, "name": "CI", "conclusion": "failure",
+                 "html_url": "https://github.com/acme/app/actions/runs/99"},
+            ]})
+        if p.endswith("/actions/runs/99/jobs"):
+            return httpx.Response(200, json={"jobs": [
+                {"id": 7, "name": "verify", "conclusion": "failure",
+                 "steps": [{"name": "DB migrate", "conclusion": "failure"}]},
+            ]})
+        if p.endswith("/actions/jobs/7/logs"):
+            return httpx.Response(200, text=log_do_job)
+        return httpx.Response(404, json={"message": "unexpected " + p})
+
+    client = httpx.AsyncClient(transport=httpx.MockTransport(handler))
+    try:
+        gh = GithubAppClient(
+            app_id="1", private_key="", installation_id="1", client=client, token="tok"
+        )
+        res = await gh.check_failures("acme/app", 652)
+        assert isinstance(res, Ok)
+        assert "✖ CI: failure" in res.value  # ainda traz o resumo do workflow
+        assert "DB migrate" in res.value  # e o passo que falhou
+        assert "functions in index predicate must be marked IMMUTABLE" in res.value  # o ERRO real
     finally:
         await client.aclose()

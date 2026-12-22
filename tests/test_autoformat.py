@@ -5,7 +5,13 @@ from __future__ import annotations
 import json
 from pathlib import Path
 
-from roboto.app.autoformat import autoformat, prettier_targets, uses_prettier
+from roboto.app.autoformat import (
+    autoformat,
+    discover_formatter,
+    prettier_targets,
+    uses_biome,
+    uses_prettier,
+)
 
 
 def test_prettier_targets_filtra_por_extensao() -> None:
@@ -37,6 +43,31 @@ def test_uses_prettier_false_sem_sinais(tmp_path: Path) -> None:
     (tmp_path / "package.json").write_text(json.dumps({"name": "x"}), encoding="utf-8")
     assert uses_prettier(str(tmp_path)) is False
     assert uses_prettier(str(tmp_path / "nao-existe")) is False
+
+
+def test_uses_biome_por_config(tmp_path: Path) -> None:
+    (tmp_path / "biome.json").write_text("{}")
+    assert uses_biome(str(tmp_path)) is True
+
+
+def test_uses_biome_por_dependency(tmp_path: Path) -> None:
+    (tmp_path / "package.json").write_text(json.dumps({"devDependencies": {"@biomejs/biome": "1"}}))
+    assert uses_biome(str(tmp_path)) is True
+
+
+def test_discover_formatter_prettier_vence_biome(tmp_path: Path) -> None:
+    (tmp_path / ".prettierrc").write_text("{}")
+    (tmp_path / "biome.json").write_text("{}")
+    assert discover_formatter(str(tmp_path)) == "prettier"  # precedência prettier
+
+
+def test_discover_formatter_biome_quando_so_ele(tmp_path: Path) -> None:
+    (tmp_path / "biome.json").write_text("{}")
+    assert discover_formatter(str(tmp_path)) == "biome"
+
+
+def test_discover_formatter_nenhum(tmp_path: Path) -> None:
+    assert discover_formatter(str(tmp_path)) == ""
 
 
 async def test_autoformat_noop_sem_prettier(tmp_path: Path) -> None:

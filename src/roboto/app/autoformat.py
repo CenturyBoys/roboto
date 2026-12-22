@@ -13,6 +13,7 @@ import asyncio
 import json
 import os
 from pathlib import Path
+from typing import Any
 
 # extensões que o prettier formata (p/ não chamar o prettier em binário/imagem/etc.)
 _PRETTIER_EXT = {
@@ -25,22 +26,50 @@ _PRETTIER_CFG = (
 )
 
 
+# biome (alternativa dominante ao prettier): config próprio e um único binário formata JS/TS/JSON.
+_BIOME_CFG = ("biome.json", "biome.jsonc")
+
+
+def _pkg_data(root: Path) -> dict[str, Any]:
+    try:
+        data = json.loads((root / "package.json").read_text(encoding="utf-8"))
+        return data if isinstance(data, dict) else {}
+    except (ValueError, OSError):
+        return {}
+
+
 def uses_prettier(workdir: str) -> bool:
     """O repo usa prettier? (arquivo de config OU dependência/script no package.json)."""
     root = Path(workdir)
     if any((root / f).exists() for f in _PRETTIER_CFG):
         return True
-    pkg = root / "package.json"
-    if not pkg.exists():
-        return False
-    try:
-        data = json.loads(pkg.read_text(encoding="utf-8"))
-    except (ValueError, OSError):
+    data = _pkg_data(root)
+    if not data:
         return False
     deps = {**data.get("devDependencies", {}), **data.get("dependencies", {})}
     if "prettier" in deps:
         return True
     return "prettier" in json.dumps(data.get("scripts", {}))
+
+
+def uses_biome(workdir: str) -> bool:
+    """O repo usa biome? (biome.json OU @biomejs/biome nas deps)."""
+    root = Path(workdir)
+    if any((root / f).exists() for f in _BIOME_CFG):
+        return True
+    data = _pkg_data(root)
+    deps = {**data.get("devDependencies", {}), **data.get("dependencies", {})}
+    return any("biome" in d for d in deps)
+
+
+def discover_formatter(workdir: str) -> str:
+    """Formatador DECLARADO pelo repo-alvo: "prettier" | "biome" | "" (nenhum). Prettier tem
+    precedência quando ambos aparecem (config `--check` costuma ser o dele). Determinístico."""
+    if uses_prettier(workdir):
+        return "prettier"
+    if uses_biome(workdir):
+        return "biome"
+    return ""
 
 
 def prettier_targets(changed: list[str]) -> list[str]:
@@ -94,22 +123,33 @@ async def _changed_files(workdir: str) -> list[str]:
     return files
 
 
+# comando de format por formatador (args ANTES dos arquivos). Rodado via `pnpm exec <bin> …` no cwd
+# do workspace (resolve binário + config locais, = o que o pre-commit `--check` usa).
+_FMT_CMD = {
+    "prettier": ("prettier", "--write", "--ignore-unknown"),
+    "biome": ("biome", "format", "--write"),
+}
+
+
 async def autoformat(workdir: str) -> list[str]:
-    """Formata (prettier --write) os arquivos alterados do repo. Devolve os que mandou formatar.
-    Best-effort: repo sem prettier / sem alvos / comando falho → ``[]`` (nunca levanta)."""
-    if not uses_prettier(workdir):
+    """Formata os arquivos alterados com o formatador DECLARADO pelo repo (prettier OU biome).
+    Devolve os que mandou formatar. Best-effort: repo sem formatador / sem alvos / comando falho →
+    ``[]`` (nunca levanta). Antes era prettier-only — repo com biome caía no motor/hook."""
+    fmt = discover_formatter(workdir)
+    if not fmt:
         return []
     try:
-        targets = prettier_targets(await _changed_files(workdir))
+        targets = prettier_targets(await _changed_files(workdir))  # mesmas extensões JS/TS/JSON/md
         if not targets:
             return []
-        # monorepo (#228): roda o prettier POR workspace, no cwd dele — resolve o binário + a config
+        # monorepo (#228): roda o formatador POR workspace, no cwd dele — resolve binário + config
         # locais (a mesma do pre-commit `--check`). Da raiz não casava → o hook barrava o commit.
+        base_cmd = _FMT_CMD[fmt]
         done: list[str] = []
         for ws, files in prettier_groups(workdir, targets).items():
             cwd = str(Path(workdir) / ws) if ws else workdir
             proc = await asyncio.create_subprocess_exec(
-                "pnpm", "exec", "prettier", "--write", "--ignore-unknown", *files,
+                "pnpm", "exec", *base_cmd, *files,
                 cwd=cwd, stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.PIPE,
             )
             await proc.communicate()

@@ -30,6 +30,12 @@ async def process_next(
         return Ok[Run | None](None)
     outcome = await runner.dispatch(run)
     if isinstance(outcome, Err):
+        # falha NUNCA silenciosa (#455): antes o run virava FAILED sem nenhum motivo no feed e o
+        # operador só descobria cavando no banco. Grava o motivo ANTES de virar o estado.
+        await store.append_session_event(
+            run.tenant, run.id, "message", now,
+            text=f"⚠️ execução falhou: {outcome.error.message or outcome.error.kind}",
+        )
         await store.set_state(run.id, RunState.FAILED, now)
         return Err(outcome.error)
     return Ok[Run | None](run)

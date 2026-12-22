@@ -51,7 +51,9 @@ class _FakeEpicGithub:
 
     async def get_issue(self, id: IssueId) -> Result[Issue, Error]:
         title, body = self._bodies[id.number]
-        return Ok(Issue(id=id, title=title, body=body))
+        # labels vêm da linha de `issues` (p/ o gate opt-in por label, #484) — [] se não listada.
+        labels = next((lb for (n, _t, _b, lb, _st) in self._issues if n == id.number), [])
+        return Ok(Issue(id=id, title=title, body=body, labels=labels))
 
     async def get_comments(self, id: IssueId) -> Result[list[str], Error]:
         return Ok(self._comments.get(id.number, []))
@@ -219,6 +221,28 @@ async def _seed_failed_impl(store: InMemoryStore, n: int) -> None:
     await store.set_state(run.id, RunState.FAILED, _T0)
 
 
+async def _seed_done_impl(store: InMemoryStore) -> None:
+    ev = GithubEvent(
+        tenant="acme", repo="acme/app", issue_id="287", agent="impl",
+        idempotency_key="impl:acme/app:287:done",
+    )
+    run, _ = await store.insert_run_if_absent(ev, _T0)
+    await store.set_state(run.id, RunState.DONE, _T0)
+
+
+async def test_driver_nao_redispacha_issue_com_impl_done() -> None:
+    # #455: um impl que CONCLUIU (DONE: PR aberto/mergeado OU no-op "já feito/revalidado") marca a
+    # issue como resolvida p/ o driver → NÃO re-despacha. Era o loop #86→#90→#95 na revalidação.
+    store = InMemoryStore()
+    await _seed_done_impl(store)
+    await process_driver_tick(
+        store, _backoff_github(), tenant="acme", repos=["acme/app"],
+        now=lambda: _T0, autonomy="free",
+    )
+    impl = await _impl_runs_287(store)
+    assert len(impl) == 1 and impl[0].state is RunState.DONE  # nada NOVO despachado
+
+
 def _backoff_github() -> _FakeEpicGithub:
     issues = [
         (73, "Épico: Matchmaking", "", [], "open"),
@@ -281,6 +305,31 @@ def test_plan_epic_adota_filha_do_indice_sem_marcador() -> None:
     assert plan.total == 1 and plan.ready == [10]
 
 
+def test_plan_epic_dep_status_done_nao_bloqueia() -> None:
+    # #455: a dep #11 está `status:done` (feita por no-op) mas o GitHub não a FECHOU → segue aberta.
+    # ANTES isso bloqueava o #10 pra sempre (travava o épico, caso #663←#659-662). Agora: dep done =
+    # resolvida → #10 fica PRONTA; e a própria #11 (done) sai do plano (não é mais tarefa).
+    opens = [
+        _issue(10, "Parte do épico #7.\nDepende de #11", ["status:to-do"]),
+        _issue(11, "Parte do épico #7.", ["status:done"]),  # feita, mas ainda aberta
+    ]
+    plan = plan_epic(7, opens)
+    assert plan.ready == [10]          # dep done não bloqueia → #10 pronta
+    assert 11 not in plan.ready and 11 not in plan.waiting  # a done saiu do plano
+    assert plan.total == 1             # só o #10 conta como filha a fazer
+
+
+def test_plan_epic_dep_aberta_nao_feita_ainda_bloqueia() -> None:
+    # controle: dep aberta e NÃO feita (status:to-do) continua bloqueando (não afrouxamos demais).
+    opens = [
+        _issue(10, "Parte do épico #7.\nDepende de #11", ["status:to-do"]),
+        _issue(11, "Parte do épico #7.", ["status:to-do"]),
+    ]
+    plan = plan_epic(7, opens)
+    assert plan.waiting == [10] or 10 in plan.waiting  # #10 espera a #11 (aberta, não feita)
+    assert 10 not in plan.ready
+
+
 def test_plan_epic_folha_com_checkbox_nao_vira_filha_epico() -> None:
     # filha-épico é sinal ESTRUTURAL (título/label), não prosa+checkbox: folha citando o épico
     # prosa + muitos checkboxes NÃO vai p/ subdivisão (bug #526) — tem de ser implementada.
@@ -308,3 +357,54 @@ async def test_driver_adota_filha_orfa_pelo_indice_e_despacha_impl() -> None:
     )
     runs = [r for r in await store.list_runs("acme", 10) if r.issue_id == "526"]
     assert len(runs) == 1 and runs[0].agent == "impl"  # adotada pelo índice → implementada
+
+
+# --- #484: gate opt-in por label (uma 2ª instância só toca issues da SUA label) ---
+
+# DoR completo E ancorada no épico #90 (senão o driver não a reconhece como filha).
+_GATE_READY_BODY = (
+    "Parte do épico #90\n"
+    "## Contexto\nqualquer\n## Escopo\nqualquer\n"
+    "## Critérios de aceite\n- [ ] faz X\n## DoD\n- testes verdes\n"
+)
+_GATE_FIXTURE_BODIES = {90: ("Épico: trilha X", ""), 91: ("Filha pronta", _GATE_READY_BODY)}
+
+
+def _gate_github(child_labels: list[str]) -> _FakeEpicGithub:
+    issues = [
+        (90, "Épico: trilha X", "", ["epic"], "open"),
+        (91, "Filha pronta", _GATE_READY_BODY, child_labels, "open"),
+    ]
+    return _FakeEpicGithub(issues, _GATE_FIXTURE_BODIES)  # type: ignore[arg-type]
+
+
+async def test_driver_gate_despacha_filha_com_a_label() -> None:
+    # trigger_label setado + filha CARREGA a label → despacha normalmente (impl, DoR completo).
+    store = InMemoryStore()
+    await process_driver_tick(
+        store, _gate_github(["dogfood"]), tenant="acme", repos=["acme/app"], now=lambda: _T0,
+        autonomy="free", trigger_label="dogfood",
+    )
+    runs = [r for r in await store.list_runs("acme", 10) if r.issue_id == "91"]
+    assert len(runs) == 1 and runs[0].agent == "impl"
+
+
+async def test_driver_gate_ignora_filha_sem_a_label() -> None:
+    # trigger_label setado + filha NÃO carrega a label → NÃO despacha (bug do dogfood #484).
+    store = InMemoryStore()
+    await process_driver_tick(
+        store, _gate_github(["status:to-do"]), tenant="acme", repos=["acme/app"], now=lambda: _T0,
+        autonomy="free", trigger_label="dogfood",
+    )
+    assert [r for r in await store.list_runs("acme", 10) if r.issue_id == "91"] == []
+
+
+async def test_driver_gate_vazio_reage_a_tudo() -> None:
+    # trigger_label vazio (default) = compat: despacha mesmo sem label nenhuma (arenavalendo).
+    store = InMemoryStore()
+    await process_driver_tick(
+        store, _gate_github([]), tenant="acme", repos=["acme/app"], now=lambda: _T0,
+        autonomy="free",
+    )
+    runs = [r for r in await store.list_runs("acme", 10) if r.issue_id == "91"]
+    assert len(runs) == 1 and runs[0].agent == "impl"

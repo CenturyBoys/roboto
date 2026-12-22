@@ -68,14 +68,13 @@ export function ViewRouter({
       />
     )
   if (view === 'interactions') return <Interactions />
-  // Configuração = abas Monitor · Custos · Contas e modelos. As views antigas (monitor/costs/
-  // accounts/models) são deep-links que abrem a Configuração na aba certa.
+  // Configuração = abas Monitor · Comportamento do agente · Contas & Modelos (#468). As views antigas
+  // (monitor/costs/accounts/models) são deep-links que abrem a Configuração na aba certa — 'costs'
+  // caiu dentro do Monitor (custos é monitoramento), então aponta p/ 'monitor'.
   if (view === 'settings' || view === 'monitor' || view === 'costs' || view === 'accounts' || view === 'models')
     return (
       <SettingsPanel
-        initialTab={
-          view === 'costs' ? 'costs' : view === 'accounts' || view === 'models' ? 'accounts' : 'monitor'
-        }
+        initialTab={view === 'accounts' || view === 'models' ? 'accounts' : 'monitor'}
       />
     )
   return null

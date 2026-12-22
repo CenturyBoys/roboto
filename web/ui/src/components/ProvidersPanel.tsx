@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from 'react'
 import {
+  ApiError,
   deleteAccount,
   getEngine,
   getModelCatalog,
@@ -16,6 +17,7 @@ import type { ProviderAccountPublic, StageModel } from '@/types'
 import { Button } from './ui/button'
 import { Card, CardTitle } from './ui/card'
 import { Icon } from './ui/icon'
+import { LinkActions } from './ui/link-actions'
 import { useToast } from './ui/toast'
 import {
   DropdownMenu,
@@ -136,10 +138,16 @@ const MODEL_SUGGESTIONS: Record<string, string[]> = {
   ],
 }
 
-// avatar com tint da marca + logo oficial (Simple Icons). Fallback: monograma.
+// avatar com tint da marca + logo oficial servido por CDN (não self-hosted; offline/PWA cai no
+// monograma via onError). Anthropic/OpenRouter vêm coloridos da simpleicons CDN. A OpenAI NÃO está
+// nessa CDN (removida por marca) → usamos o SVG da simple-icons via jsdelivr (preto) com `invert`
+// p/ virar branco sobre o tint. Fallback final (imagem quebrada): monograma na cor da marca.
+const OPENAI_LOGO = 'https://cdn.jsdelivr.net/npm/simple-icons@14/icons/openai.svg'
 function BrandAvatar({ slug, size = 32, logo = 18 }: { slug: string; size?: number; logo?: number }) {
   const p = providerBySlug(slug)
   const [failed, setFailed] = useState(false)
+  const isOpenAI = p.slug === 'openai'
+  const src = isOpenAI ? OPENAI_LOGO : `https://cdn.simpleicons.org/${p.slug}/${p.color}`
   return (
     <span
       style={{ backgroundColor: `#${p.color}1F`, boxShadow: `inset 0 0 0 1px #${p.color}40`, width: size, height: size }}
@@ -148,7 +156,14 @@ function BrandAvatar({ slug, size = 32, logo = 18 }: { slug: string; size?: numb
       {failed ? (
         <span style={{ color: `#${p.color}` }} className="font-semibold">{p.name[0]}</span>
       ) : (
-        <img src={`https://cdn.simpleicons.org/${p.slug}/${p.color}`} alt={p.name} width={logo} height={logo} onError={() => setFailed(true)} />
+        <img
+          src={src}
+          alt={p.name}
+          width={logo}
+          height={logo}
+          onError={() => setFailed(true)}
+          style={isOpenAI ? { filter: 'invert(1)' } : undefined}
+        />
       )}
     </span>
   )
@@ -349,6 +364,23 @@ export function ProvidersPanel() {
     return ''
   }
 
+  // roteamento VISÍVEL de uma etapa de MOTOR a partir do rascunho ATUAL (#455): mostra p/ ONDE o
+  // valor vai (assinatura/API direta × gateway), espelhando resolve_engine_auth do backend. Mantém
+  // o operador ciente de que "max," ou um prefixo inválido cai no gateway, não na assinatura.
+  function routingPreview(stage: StageModel): string {
+    const value = (draft[stage.key] ?? '').trim() || stage.default
+    if (!value) return 'default do motor (gateway)'
+    const prefix = prefixOf(value)
+    if (!prefix) return 'OpenRouter (gateway)'
+    const model = modelPartOf(value)
+    const acc = accounts?.find((a) => a.id === prefix)
+    // sem conta OU sem modelo após a vírgula OU conta que não bypassa o ccr → cai no gateway
+    if (!acc || !model) return 'OpenRouter (gateway)'
+    if (acc.kind === 'anthropic_subscription') return `${acc.label || acc.id} (assinatura Claude) · ${model}`
+    if (acc.kind === 'anthropic_api') return `${acc.label || acc.id} (API direta) · ${model}`
+    return 'OpenRouter (gateway)' // openrouter/openai_api = rota do ccr → gateway
+  }
+
   // ─── mutações de conta (salvam só o patch; segredo/omitidos preservados pelo backend) ───
   async function patchAccount(a: ProviderAccountPublic, patch: Record<string, string>) {
     if (a.id === DEFAULT_ACCOUNT_ID) return // default não é editável aqui
@@ -431,7 +463,8 @@ export function ProvidersPanel() {
     try {
       const res = await oauthStart()
       setLogin(res)
-      window.open(res.url, '_blank', 'noopener')
+      // NÃO abre sozinho: o auto-open ia pro navegador default (ex.: Firefox). O painel mostra
+      // "Copiar link" + "Abrir link" (LinkActions) p/ o usuário abrir onde quiser (ex.: Chrome).
     } catch (e) {
       toast(e instanceof Error ? e.message : 'Erro ao iniciar o login.', 'error')
     } finally {
@@ -451,8 +484,12 @@ export function ProvidersPanel() {
       toast('Assinatura conectada e salva ⚡', 'success')
     } catch (e) {
       toast(e instanceof Error ? e.message : 'Código inválido — tente de novo.', 'error')
-      setLogin(null)
-      setCode('')
+      // 429 (rate-limit da Anthropic) é transitório e NÃO consumiu o código: MANTÉM a sessão/código
+      // p/ reenviar após o cooldown, sem gerar link de novo. Só descarta em erro definitivo.
+      if (!(e instanceof ApiError && e.status === 429)) {
+        setLogin(null)
+        setCode('')
+      }
     } finally {
       setBusy(false)
     }
@@ -556,8 +593,10 @@ export function ProvidersPanel() {
       toast(pendingRestart ? 'Aplicado — etapas de restart valem no próximo boot.' : 'Modelos aplicados ao vivo ⚡', 'success')
       // o motor segue o provedor: deriva o CLI das etapas 'engine' que passaram a usar assinatura
       await deriveEngineFromSubscriptions(res.stages)
-    } catch {
-      toast('Erro ao aplicar os modelos.', 'error')
+    } catch (e) {
+      // surface o MOTIVO real do backend (ex.: "max,": "informe o modelo depois da vírgula" ou
+      // conta inexistente) — senão o operador configura errado e não sabe por quê (#455).
+      toast(e instanceof Error && e.message ? e.message : 'Erro ao aplicar os modelos.', 'error')
     } finally {
       setBusy(false)
     }
@@ -818,6 +857,14 @@ export function ProvidersPanel() {
                                 />
                               </div>
                               {warn && <div className="mt-1 text-xs text-warning">⚠ {warn}</div>}
+                              {/* roteamento VISÍVEL (#455): onde o motor REALMENTE vai (assinatura
+                                  × gateway) — o operador vê o destino e não configura errado mudo. */}
+                              {s.scope === 'engine' && (
+                                <div className="mt-1 text-[11px]">
+                                  <span className="text-muted">→ roteia para: </span>
+                                  <span className="font-medium text-accent">{routingPreview(s)}</span>
+                                </div>
+                              )}
                               <div className="mt-1 text-[11px] text-muted">
                                 efetivo: <span className="font-mono text-foreground">{(draft[s.key] ?? '') || s.default || '(default do motor)'}</span>
                               </div>
@@ -1145,9 +1192,8 @@ function AccountFormView(props: {
               </button>
             ) : (
               <div className="space-y-2">
-                <a href={props.login.url} target="_blank" rel="noreferrer" className="block break-all text-xs text-accent hover:underline">
-                  1) Abrir e autorizar na Claude ↗ (se não abriu sozinho)
-                </a>
+                <p className="text-xs text-muted">1) Abra o link e autorize na Claude (copie p/ abrir no navegador que quiser):</p>
+                <LinkActions url={props.login.url} />
                 <input
                   value={props.code}
                   onChange={(e) => props.setCode(e.target.value)}

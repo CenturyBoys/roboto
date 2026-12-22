@@ -1,0 +1,78 @@
+# 2ª instância ISOLADA da frota — DOGFOOD sobre CenturyBoys/roboto.
+# Não toca o arenavalendo (container, DB, volumes e seat da assinatura são OUTROS). Reusa a imagem
+# já buildada (continuous_development-app:latest). Motor roteado pelo OpenRouter (deepseek via ccr),
+# NÃO pela assinatura — assim o seat `bot_claude` do arenavalendo nunca é compartilhado/corrompido.
+# Gate por label `dogfood`: a frota toca SÓ issues com essa label (senão varreria todas do roboto).
+# Suba com:  docker compose -p roboto-dogfood -f docker-compose.dogfood.yml up -d
+# Cockpit:   http://localhost:8090
+name: roboto-dogfood
+
+services:
+  db-dogfood:
+    image: postgres:16
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: roboto
+      POSTGRES_PASSWORD: dev-only-change-me
+      POSTGRES_DB: roboto
+    volumes:
+      - ./migrations:/docker-entrypoint-initdb.d:ro   # 0001_init no 1º boot; o daemon aplica o resto
+      - dogfood_pgdata:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U roboto"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+
+  app-dogfood:
+    image: continuous_development-app:latest   # REUSA a imagem do projeto principal (já buildada)
+    command: ["python", "-m", "roboto"]
+    depends_on:
+      db-dogfood:
+        condition: service_healthy
+    env_file:
+      - path: .env          # só as CREDENCIAIS (OPENROUTER_API_KEY, GITHUB_API_TOKEN)
+        required: false
+    environment:
+      DATABASE_URL: postgresql://roboto:dev-only-change-me@db-dogfood:5432/roboto
+      CONSOLE_TOKEN: ${DOGFOOD_CONSOLE_TOKEN:-dogfood-console-token}
+      # repo-ALVO do dogfood = o próprio roboto. Gate por label: toca SÓ issues `dogfood`.
+      ROBOTO_DEFAULT_REPO: CenturyBoys/roboto
+      ROBOTO_TRIGGER_LABEL: dogfood
+      ROBOTO_TENANT: nextia
+      ROBOTO_FORGE: github
+      ROBOTO_GIT_TRANSPORT: https
+      # MOTOR isolado via OpenRouter (ccr) — NÃO a assinatura (evita conflito com o arenavalendo).
+      ROBOTO_ENGINE: claude_code
+      ROBOTO_ENGINE_MODEL: deepseek/deepseek-chat
+      ROBOTO_STRONG_MODEL: deepseek/deepseek-chat
+      REFINE_MODEL: deepseek/deepseek-chat
+      JUDGE_MODEL: deepseek/deepseek-chat
+      FRONTIER_MODEL: deepseek/deepseek-chat
+      ROBOTO_WIP_LIMIT: "1"
+      # seat do motor: volume PRÓPRIO (não compartilha o bot_claude do arenavalendo).
+      ROBOTO_CLAUDE_CREDENTIALS_FILE: /home/roboto/.claude/.credentials.json
+      ROBOTO_CLAUDE_TOKEN_CACHE: /home/roboto/.claude/.credentials.json
+    volumes:
+      - dogfood_work:/work                 # /work PRÓPRIO (isolado do arenavalendo)
+      - dogfood_bot_claude:/home/roboto/.claude
+      - dogfood_conv:/home/roboto/.claude/projects
+      - /var/run/docker.sock:/var/run/docker.sock   # serviços efêmeros do CI local
+    group_add:
+      - "${DOCKER_GID:-117}"
+    ports:
+      - "${DOGFOOD_COCKPIT_PORT:-8090}:8080"   # http://localhost:8090
+    restart: unless-stopped
+    healthcheck:
+      test: ["CMD", "python", "-c",
+             "import urllib.request,sys; sys.exit(0 if urllib.request.urlopen('http://localhost:8080/healthz').status==200 else 1)"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+      start_period: 20s
+
+volumes:
+  dogfood_pgdata:
+  dogfood_work:
+  dogfood_bot_claude:
+  dogfood_conv:

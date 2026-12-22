@@ -11,7 +11,7 @@ pro humano (infra/flaky ou baixa confiança). O modelo PROPÕE o veredito; o có
 from __future__ import annotations
 
 import re
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 
 from roboto.llm.port import ChatMessage, ModelGateway, Tier
 
@@ -89,6 +89,50 @@ def _parse_triage(text: str) -> CiTriage:
     )
 
 
+# sinais INEQUÍVOCOS de vuln de dependência no log do CI (pnpm/npm audit, CVE, GHSA). #475
+_DEP_SEC_SINAIS = ("pnpm audit", "npm audit", "ghsa-", "cve-", "vulnerable versions", "audit-level")
+# manifestos de dependência: se o PR TOCOU um deles, a vuln pode ser DELE (nosso) → sem override.
+_DEP_MANIFESTS = ("package.json", "pnpm-lock.yaml", "package-lock.json", "yarn.lock")
+
+
+def _deterministic_category(ci_log: str, changed_files: list[str]) -> str | None:
+    """Override DETERMINÍSTICO sobre a proposta do modelo (o código DECIDE, #475): sinal claro de
+    `pnpm audit`/CVE/GHSA + o PR NÃO tocou manifesto de dep ⇒ `dependencia_seguranca` com certeza —
+    mata o erro do modelo que chamou isso de `infra_flaky` e escalou-e-abandonou (caso #646). Sem
+    sinal claro (ou o PR mexeu em deps) → None (confia no modelo)."""
+    low = ci_log.lower()
+    toca_deps = any(f.rsplit("/", 1)[-1] in _DEP_MANIFESTS for f in changed_files)
+    if not toca_deps and any(s in low for s in _DEP_SEC_SINAIS):
+        return CAT_SEGURANCA
+    return None
+
+
+# segmentos de caminho GENÉRICOS (não distinguem um arquivo específico) — não servem de prova de que
+# o log cita um arquivo NOSSO. Casar por eles daria falso-positivo em quase todo PR.
+_SEG_GENERICOS = frozenset({
+    "src", "lib", "app", "apps", "packages", "prisma", "migrations", "test", "tests", "dist",
+    "node_modules", "public", "build", "main", "index.ts", "index.js", "migration.sql",
+    "schema.sql",
+})
+
+
+def _ci_refs_changed_file(ci_log: str, changed_files: list[str]) -> bool:
+    """O log da CI CITA um arquivo (ou segmento DISTINTIVO dele) que o PR mudou? Então a falha é
+    NOSSA — mesmo que o modelo tenha chutado `infra_flaky` por ver "database/migrate/postgres" (caso
+    #652: migração nova com SQL inválido). Conservador: exige o caminho COMPLETO ou um segmento
+    específico (≥12 chars, não genérico) — senão `src`/`index.ts` casariam com tudo."""
+    low = ci_log.lower()
+    for f in changed_files:
+        fl = f.lower()
+        if len(fl) >= 8 and fl in low:  # caminho completo citado no log → forte
+            return True
+        for seg in fl.replace("\\", "/").split("/"):
+            s = seg.strip()
+            if len(s) >= 12 and s not in _SEG_GENERICOS and s in low:
+                return True
+    return False
+
+
 def acao_ci(t: CiTriage) -> str:
     """POLÍTICA pura: do veredito do agente → a ação. Conservador: baixa confiança NÃO conserta
     cego nem abre issue à toa (escala); infra/flaky escala; só nosso vai pra correção no PR."""
@@ -126,7 +170,17 @@ async def triar_ci(
     from roboto.result import Ok
 
     if isinstance(result, Ok):
-        return _parse_triage(result.value.text)
+        t = _parse_triage(result.value.text)
+        # override determinístico (#475): sinal inequívoco de dep-vuln manda sobre a proposta do
+        # modelo. Confiança ALTA (temos certeza) p/ a política ABRIR A ISSUE de fix, não escalar.
+        det = _deterministic_category(ci_log, changed_files)
+        if det is not None:
+            t = replace(t, categoria=det, nosso=False, confianca="alta")
+        elif acao_ci(t) != ACAO_CORRIGIR and _ci_refs_changed_file(ci_log, changed_files):
+            # o log cita um arquivo que o PR mudou → é NOSSO, mesmo que o modelo tenha dito
+            # infra/alheio/baixa-confiança. Resgata o caso #652 (migração nova com P3018). (#455)
+            t = replace(t, categoria=CAT_NOSSO, nosso=True, confianca="alta")
+        return t
     return CiTriage(CAT_INFRA, False, "baixa", "", "triagem indisponível", "")
 
 

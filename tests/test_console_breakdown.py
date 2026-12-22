@@ -55,6 +55,25 @@ def _console(store: InMemoryStore, **kw: object) -> httpx.AsyncClient:
     return httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://console")
 
 
+async def test_implement_recusa_epico_por_label() -> None:
+    # #455: implementar uma issue com label `epic` é barrado (épico se DESTRINCHA, não se implementa
+    # direto). Era o buraco do run #75 no #632 (motor abriu, viu "é épico", não editou → FAILED).
+    store = InMemoryStore()
+    ready = "## Contexto\nx\n## Escopo\ny\n## Critérios de aceite\n- [ ] z\n## DoD\n- [ ] ci"
+
+    class _EpicIssues(_Issues):
+        async def get_issue_labels(self, id: IssueId) -> Result[list[str], Error]:
+            return Ok(["epic", "status:in-progress"])
+
+    issues = _EpicIssues(ready)
+    async with _console(store, issues=issues, default_repo="acme/app") as c:
+        r = await c.post("/issues/632/implement", headers=_AUTH)
+    assert r.status_code == 409
+    assert r.json().get("epic") is True
+    # nada foi enfileirado (o épico não virou run de impl)
+    assert [x for x in await store.list_runs("acme", 10) if x.agent == "impl"] == []
+
+
 async def test_propose_returns_items_without_creating() -> None:
     store = InMemoryStore()
     issues = _Issues(_EPIC_BODY)
@@ -164,3 +183,19 @@ async def test_breakdown_requires_auth() -> None:
     async with _console(store, issues=issues, default_repo="acme/app", gateway=_Gw("x")) as c:
         assert (await c.post("/issues/66/breakdown", json={})).status_code == 401
         assert (await c.post("/issues/66/breakdown/apply", json={})).status_code == 401
+
+
+async def test_dispatch_recusa_repo_fora_de_config() -> None:
+    # #483: despachar em repo FORA de config.repos (rastreados) era inseguro — o run virava órfão,
+    # era deletado e derrubava o processo (FK no session_event). O guard recusa com 409.
+    store = InMemoryStore()
+    issues = _Issues("## Contexto\nx\n## Critérios de aceite\n- [ ] z")
+    async with _console(store, issues=issues, default_repo="acme/app", repos=["acme/app"]) as c:
+        # repo rastreado passa o guard (segue pro fluxo normal, não 409-de-repo)
+        ok = await c.post("/issues/5/implement?repo=acme/app", headers=_AUTH)
+        assert "não está em config.repos" not in ok.text
+        # repo NÃO rastreado → 409 do guard
+        bad = await c.post("/issues/5/implement?repo=CenturyBoys/roboto", headers=_AUTH)
+    assert bad.status_code == 409 and "não está em config.repos" in bad.text
+    # nada enfileirado pro repo não-rastreado
+    assert [x for x in await store.list_runs("acme", 10) if x.repo == "CenturyBoys/roboto"] == []

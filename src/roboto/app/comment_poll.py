@@ -12,7 +12,7 @@ from collections.abc import Callable
 from dataclasses import dataclass
 from datetime import datetime
 
-from roboto.issues.port import IssueProvider
+from roboto.issues.port import IssueId, IssueProvider
 from roboto.orchestrator.model import GithubEvent
 from roboto.orchestrator.store import Store
 from roboto.result import Ok
@@ -62,9 +62,14 @@ async def process_comment_poll_tick(
     tenant: str,
     repos: list[str],
     now: Callable[[], datetime],
+    trigger_label: str = "",
 ) -> None:
     """Laço do gatilho por comentário (#166): por repo, lê os comentários novos e dispara os
-    `@potter <comando>` como runs. Cursor por repo via channel_offset (não reprocessa)."""
+    `@potter <comando>` como runs. Cursor por repo via channel_offset (não reprocessa).
+
+    GATE OPT-IN POR LABEL (#484): com `trigger_label` setado (ex.: instância dogfood), só obedece o
+    `@potter` em issues que CARREGAM a label. Sem isto, uma 2ª instância apontada no MESMO repo
+    reagiria a comandos destinados à instância primária. Vazio = reage a tudo (compat)."""
     moment = now()
     for repo in repos:
         cursor = await store.get_channel_offset(tenant, f"ghc:{repo}") or 0
@@ -73,6 +78,12 @@ async def process_comment_poll_tick(
             continue
         cmds, new_cursor = decide_comment_commands(res.value, cursor)
         for c in cmds:
+            if trigger_label:
+                got = await github.get_issue(IssueId.github(repo, c.issue_number))
+                if isinstance(got, Ok):
+                    labels = {str(x).lower() for x in got.value.labels}
+                    if trigger_label.lower() not in labels:
+                        continue  # comando numa issue sem a label-gatilho → ignora (gated)
             ev = GithubEvent(
                 tenant=tenant,
                 repo=repo,

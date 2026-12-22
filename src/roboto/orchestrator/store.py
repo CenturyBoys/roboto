@@ -6,6 +6,7 @@ mesma ``Store`` depois — a troca é por interface (determinismo primeiro).
 
 from __future__ import annotations
 
+from collections.abc import Sequence
 from dataclasses import replace
 from datetime import datetime, timedelta
 from typing import Any, Protocol
@@ -30,8 +31,12 @@ from roboto.orchestrator.model import (
 )
 from roboto.orchestrator.secretbox import ConfigCipher
 
-# estados em que uma issue está "sendo trabalhada" — base do concurrency-lock por entidade (#165).
-_ACTIVE_STATES = frozenset({RunState.RUNNING, RunState.WAITING, RunState.VERIFYING})
+# lock por-issue (#165): não rodar 2 runs da MESMA issue — running OU verifying (PR aberto) segura;
+# WAITING não (estacionado, o driver re-despacha → senão deadlock, #455).
+_ACTIVE_STATES = frozenset({RunState.RUNNING, RunState.VERIFYING})
+# WIP (cap de compute, = UI "quantos rodam em paralelo"): SÓ running. VERIFYING (PR aguardando CI/
+# merge) e WAITING (estacionado) não usam motor; contá-los travava a frota com PRs presos (#455).
+_WIP_STATES = frozenset({RunState.RUNNING})
 
 
 def interaction_qa_events(prompt: str, answer: str) -> list[tuple[str, str, str]]:
@@ -189,6 +194,13 @@ class Store(Protocol):
     # nº de runs de um agente p/ um alvo (repo+issue_id) — bound de auto-correção por PR (#233)
     async def count_runs(self, tenant: str, repo: str, issue_id: str, agent: str) -> int: ...
 
+    # tentativas REAIS de correção por PR: igual a count_runs("correct"), mas DESCONTA os runs que
+    # NÃO foram tentativa de verdade — morreram em infra (worktree/disco) ou só bateram o próprio
+    # cap e escalaram. Não são teimosia, não gastam o cap (#455). = FAILED batendo `infra_markers`.
+    async def count_correct_attempts(
+        self, tenant: str, repo: str, issue_id: str, *, infra_markers: Sequence[str]
+    ) -> int: ...
+
     async def get_app_config(self) -> dict[str, str]: ...
 
     async def set_app_config(self, values: dict[str, str], now: datetime) -> None: ...
@@ -238,6 +250,11 @@ class Store(Protocol):
     ) -> None: ...
 
     async def get_execution_pr(self, execution_id: int) -> ExecutionPr | None: ...
+
+    async def execution_prs(self, execution_ids: list[int]) -> dict[int, ExecutionPr]:
+        """PRs de VÁRIOS runs numa tacada (map execution_id→PR). Bulk p/ não fazer N queries na
+        listagem de execuções (resolve PR→issue-mãe dos runs review/correct). #455"""
+        ...
 
     async def get_breakdown_draft(
         self, tenant: str, repo: str, issue_id: str
@@ -328,7 +345,7 @@ class InMemoryStore:
         if wip_limit > 0:
             active = sum(
                 1 for r in self._runs.values()
-                if r.tenant == tenant and r.state in _ACTIVE_STATES
+                if r.tenant == tenant and r.state in _WIP_STATES
             )
             if active >= wip_limit:
                 return None
@@ -582,6 +599,9 @@ class InMemoryStore:
     async def get_execution_pr(self, execution_id: int) -> ExecutionPr | None:
         return self._execution_prs.get(execution_id)
 
+    async def execution_prs(self, execution_ids: list[int]) -> dict[int, ExecutionPr]:
+        return {i: pr for i in execution_ids if (pr := self._execution_prs.get(i)) is not None}
+
     async def get_breakdown_draft(self, tenant: str, repo: str, issue_id: str) -> str | None:
         return self._breakdown_drafts.get((tenant, repo, issue_id))
 
@@ -732,6 +752,33 @@ class InMemoryStore:
             and r.issue_id == issue_id
             and r.agent == agent
         )
+
+    async def count_correct_attempts(
+        self, tenant: str, repo: str, issue_id: str, *, infra_markers: Sequence[str]
+    ) -> int:
+        # cap = streak FINAL de falhas NÃO-infra com a MESMA assinatura de erro (#652): erro NOVO a
+        # cada tentativa = progresso → reseta. Infra pulada (não conta nem quebra).
+        from roboto.app.infra_signals import cap_streak
+
+        corrects = sorted(
+            (
+                r
+                for r in self._runs.values()
+                if r.tenant == tenant
+                and r.repo == repo
+                and r.issue_id == issue_id
+                and r.agent == "correct"
+            ),
+            key=lambda r: r.id,
+        )
+        runs = [
+            (
+                r.state.value,
+                " ".join(e.text for e in self._session_events if e.execution_id == r.id),
+            )
+            for r in corrects
+        ]
+        return cap_streak(runs, tuple(infra_markers))
 
     async def get_app_config(self) -> dict[str, str]:
         # chokepoint da cifra (RNF3): com cipher, decifra os valores-segredo (claro p/ o chamador);

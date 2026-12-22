@@ -17,7 +17,7 @@ from collections.abc import Awaitable, Callable
 from dataclasses import dataclass, field
 
 from roboto.app.deps import blocked_by, blocking_labels
-from roboto.app.issue_graph import epic_parents
+from roboto.app.issue_graph import epic_parents, is_done_issue
 
 # issue aberta crua: (número, título, corpo, labels, estado) — casa list_open_issues_full.
 OpenIssue = tuple[int, str, str, list[str], str]
@@ -76,14 +76,19 @@ def plan_epic(
     nunca era implementada, embora o epic-closing (que lê o índice) a contasse e segurasse o épico
     aberto pra sempre. Agora as duas rotinas enxergam o MESMO conjunto de filhas."""
     open_numbers = {n for n, *_ in open_issues}
+    # issues `status:done` (feitas) que o GitHub ainda não FECHOU: contam como RESOLVIDAS. Sem isto,
+    # uma filha concluída por no-op ("já revalidado/feito") seguia aberta e BLOQUEAVA os dependentes
+    # pra sempre — travando o épico inteiro (#663 esperava #659-662, todas status:done+open). (#455)
+    done_numbers = {n for (n, _t, _b, labels, _s) in open_issues if is_done_issue(labels)}
+    unresolved = open_numbers - done_numbers  # dep bloqueia só se aberta E NÃO feita
     children = [
         EpicChild(n, blocked_by(body), bool(blocking_labels(labels)), _child_is_epic(title, labels))
         for (n, title, body, labels, _state) in open_issues
-        if epic in epic_parents(body) or n in index_children
+        if (epic in epic_parents(body) or n in index_children) and n not in done_numbers
     ]
     subdividir = [c.number for c in children if c.is_epic]  # filha-épico → subdividir, não codar
     nao_epico = [c for c in children if not c.is_epic]
-    ready = ready_issues(nao_epico, open_numbers)
+    ready = ready_issues(nao_epico, unresolved)  # dep `status:done` não bloqueia (feita)
     ready_set = set(ready)
     waiting = [c.number for c in nao_epico if c.number not in ready_set]
     return EpicPlan(

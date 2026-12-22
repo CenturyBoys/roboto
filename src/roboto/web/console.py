@@ -27,11 +27,10 @@ from roboto.agents.breakdown import (
     Breakdown,
     SubIssueSkeleton,
     breakdown_verdict,
-    fold_research_pairs,
     is_decomposable,
     is_epic,
-    normalize_dependencies,
     review_breakdown,
+    run_breakdown_pipeline,
     strip_ceremony,
 )
 from roboto.agents.refiner import IssueDraft, breakdown_converse, converse
@@ -47,23 +46,30 @@ from roboto.app.budget import assess as assess_budget
 from roboto.app.claude_login import ClaudeLogin
 from roboto.app.comment_poll import BOT_MARKER
 from roboto.app.deps import blocking_labels
+from roboto.app.env_metrics import collect as collect_env_metrics
 from roboto.app.epic_driver import drive_epic, plan_epic
 from roboto.app.issue_tree_cache import compute_tree_payload, tree_cache
 from roboto.app.jev_guard import assess as assess_risk
 from roboto.app.jev_guard import files_from_diff
 from roboto.app.live_accounts import LiveAccounts
 from roboto.app.live_models import LiveModels
+from roboto.app.live_secret_allowlist import LiveSecretAllowlist
 from roboto.app.loops import ISSUE_BODY_END, ISSUE_BODY_START
 from roboto.app.model_catalog import HttpGetter, fetch_models
 from roboto.app.policy import Autonomy
+from roboto.app.secret_scan import paths_from_block_text
 from roboto.app.session_hub import SessionHub
 from roboto.app.task_class import TaskType, classificar_task, is_single_deliverable
 from roboto.app.tmux_copilot import session_name
 from roboto.app.tool_usage import ToolUsage, summarize
+from roboto.app.vscode_control import start as vscode_start
+from roboto.app.vscode_control import status as vscode_status
+from roboto.app.vscode_control import stop as vscode_stop
 from roboto.config import IssueProvidersConfig
+from roboto.issues.forge_urls import pr_url
 from roboto.issues.jira_provider import DEFAULT_STATUS_MAP as JIRA_DEFAULT_STATUS_MAP
 from roboto.issues.monday_provider import DEFAULT_STATUS_MAP as MONDAY_DEFAULT_STATUS_MAP
-from roboto.issues.port import Forge, IssueId, PrId, StatusCanonico
+from roboto.issues.port import Forge, IssueId, PrId, StatusCanonico, is_bot_issue
 from roboto.issues.trello_provider import DEFAULT_STATUS_MAP as TRELLO_DEFAULT_STATUS_MAP
 from roboto.llm.decide import Decider
 from roboto.llm.port import ModelGateway
@@ -80,6 +86,41 @@ from roboto.orchestrator.model import (
 from roboto.orchestrator.store import Store
 from roboto.result import Err, Ok
 from roboto.web.viewer import VIEWER_HTML
+
+
+def normalize_repo(origin: str) -> str:
+    """Canoniza uma ORIGIN de repo em ``owner/repo`` (ou grupo aninhado do GitLab). HOST-AGNÓSTICO.
+
+    Aceita (e normaliza para o caminho DEPOIS do host, sem ``.git`` nem barras sobrando):
+      - ``https://github.com/owner/repo`` / ``…repo.git`` (qualquer host) → ``owner/repo``
+      - ``git@github.com:owner/repo.git`` (forma SSH) → ``owner/repo``
+      - ``owner/repo`` (já canônico; trim + tira ``.git``/barras) → ``owner/repo``
+      - grupos aninhados do GitLab (``group/sub/project``) são válidos (2+ segmentos).
+    Inválido (vazio, sem ``/``, menos de 2 segmentos) → ``ValueError`` nomeando a origin."""
+    raw = (origin or "").strip()
+
+    def _invalid() -> ValueError:
+        return ValueError(f"origin inválido: {raw!r} — use owner/repo ou a URL do repo")
+
+    if not raw:
+        raise _invalid()
+    path = raw
+    # URL com esquema (https://host/..., ssh://host/...): fica com o que vem depois do host.
+    if "://" in path:
+        after_scheme = path.split("://", 1)[1]
+        path = after_scheme.split("/", 1)[1] if "/" in after_scheme else ""
+    elif path.startswith("git@") or (":" in path and "/" not in path.split(":", 1)[0]):
+        # forma SSH scp-like: git@host:owner/repo(.git) → o caminho é o que vem depois do ":".
+        path = path.split(":", 1)[1] if ":" in path else path
+    # normaliza bordas: barras sobrando e sufixo .git.
+    path = path.strip().strip("/")
+    if path.endswith(".git"):
+        path = path[: -len(".git")]
+    path = path.strip("/")
+    segments = [s for s in path.split("/") if s]
+    if len(segments) < 2:
+        raise _invalid()
+    return "/".join(segments)
 
 
 def _extract_proposal(msgs: list[str]) -> str:
@@ -102,10 +143,16 @@ def _extract_proposal(msgs: list[str]) -> str:
                 return cleaned
     # descarta mensagens de ERRO (ex.: "selected model ... may not exist"): um refino que falhou não
     # pode virar "proposta" no textarea do aplicar — melhor devolver vazio do que o texto do erro.
-    usable = [m for m in msgs if not _looks_like_error(m)]
+    usable = [m for m in msgs if not _looks_like_error(m) and not _looks_like_status(m)]
     markers = ("Critérios de aceite", "## Contexto", "Definition of Done", "Escopo", "DoD")
     looks_like = [m for m in usable if any(k in m for k in markers)]
-    return looks_like[-1] if looks_like else (max(usable, key=len) if usable else "")
+    if looks_like:
+        return looks_like[-1]
+    # catch-all (refino via chat SEM marcadores) só se for SUBSTANCIAL: uma issue refinada é longa;
+    # status/placeholder ("motor iniciado…", "Proposta emitida sem marcadores") são curtos e NÃO
+    # podem virar "Aplicar na issue" — um refino que falhou não tem proposta. #455
+    longest = max(usable, key=len) if usable else ""
+    return longest if len(longest) >= 200 else ""
 
 
 def _looks_like_error(text: str) -> bool:
@@ -117,6 +164,21 @@ def _looks_like_error(text: str) -> bool:
             "selected model",
             "api error",
             "error from provider",
+        )
+    )
+
+
+def _looks_like_status(text: str) -> bool:
+    # STATUS/placeholder do harness (não é proposta de issue): não pode virar "Aplicar na issue".
+    # Um refino que só emitiu status (motor não produziu corpo) NÃO tem o que aplicar. #455
+    low = text.lower()
+    return any(
+        s in low
+        for s in (
+            "motor iniciado",
+            "aguardando atividade",
+            "proposta emitida",
+            "sem marcadores",
         )
     )
 
@@ -279,6 +341,15 @@ def shell_routes() -> list[BaseRoute]:
 _APPROVE_WORDS = {"aprovar", "approve", "allow", "sim", "yes", "ok"}
 
 
+def _schedule_self_exit() -> None:
+    """Agenda o encerramento do processo após a resposta HTTP. No Docker (restart: unless-stopped)
+    o daemon volta no boot já lendo o ROBOTO_ENGINE/app_config salvo. os._exit é ABRUPTO de
+    propósito (reinício): runs em voo viram zumbis e o stall-watchdog os re-enfileira."""
+    import asyncio
+
+    asyncio.get_event_loop().call_later(0.5, os._exit, 0)
+
+
 def console_routes(
     store: Store,
     *,
@@ -295,18 +366,44 @@ def console_routes(
     wip_limit: int = 0,  # cap de runs ativos / backpressure (trilha J); 0 = sem limite
     live_models: LiveModels | None = None,  # switcher de modelo por etapa (hot-reload, trilha I)
     live_accounts: LiveAccounts | None = None,  # contas de provedor (multi-provedor, trilha O)
+    # allowlist do secret-scan (H, #455): valores/arquivos PÚBLICOS que o scan deve ignorar (editáv.
+    # pelo humano no cockpit). None = indisponível (cockpit-only sem motor) → rotas respondem 409.
+    live_secret_allowlist: LiveSecretAllowlist | None = None,
     engine: str = "",  # ROBOTO_ENGINE: ""=sem motor → runs ficam na fila (aviso no cockpit, #277)
     issue_provider: str = "github",  # ROBOTO_ISSUE_PROVIDER: origem das issues (trilha P)
     # origens SELECIONÁVEIS (credencial presente): github/native sempre; SaaS só com cred (P)
     issue_providers_configured: Sequence[str] = ("github", "native"),
+    forge: str = "github",  # ROBOTO_FORGE: code forge dos PR/CI/git (trilha Q) — github|gitlab
+    forge_host: str = "",  # ROBOTO_FORGE_HOST: host self-hosted/Enterprise (Q2); "" = default forge
+    # forges SELECIONÁVEIS (credencial presente): github sempre; gitlab só com token (Q5)
+    forges_configured: Sequence[str] = ("github",),
+    # repos do fleet (card "Repositórios do fleet", #455): valores BOOTADOS p/ o cálculo de
+    # pending_restart (salvo no app_config ≠ o que subiu). `github_token_set` = há token do forge
+    # configurado (a UI mostra "✓ definido" sem o segredo). PART 1 = HTTPS/token; SSH é depois.
+    repos: Sequence[str] = (),
+    github_token_set: bool = False,
+    # transporte git com que o daemon BOOTOU (#455 PART 2): https (default) | ssh (deploy key). Base
+    # do cálculo de pending_restart do transporte (salvo ≠ o que subiu no boot).
+    git_transport: str = "https",
     # config de issue-backends com que o daemon BOOTOU (RF3): base do de→para que o cockpit edita e
     # do cálculo de `pending_restart` (salvo ≠ o que subiu no boot). None = sem SaaS configurado.
     issue_backends: IssueProvidersConfig | None = None,
     # getter HTTP do catálogo de modelos (injetável p/ teste); None = httpx real (lazy no boot).
     model_catalog_get: HttpGetter | None = None,
+    # reinício do daemon (botão "Reiniciar para aplicar", #455): INJETÁVEL p/ teste (o default mata
+    # o processo). None → self-exit agendado; no Docker (restart: unless-stopped) o daemon volta.
+    restart_daemon: Callable[[], None] | None = None,
 ) -> list[BaseRoute]:
     def _unauthorized(request: Request) -> bool:
         return not token or request.headers.get("authorization") != f"Bearer {token}"
+
+    # repos que o daemon RASTREIA (config.repos ∪ default). Despachar em repo FORA daqui era
+    # inseguro: os laços/reconcile só tratam os rastreados → o run virava órfão e era deletado,
+    # derrubando o processo ao gravar session_event (FK). O guard recusa cedo (#483).
+    _allowed_repos = {r for r in (*repos, default_repo) if r}
+
+    def _repo_not_tracked(repo: str) -> bool:
+        return bool(_allowed_repos) and repo not in _allowed_repos
 
     async def _owned_run(request: Request) -> Run | None:
         run = await store.get_run(int(request.path_params["run_id"]))
@@ -318,6 +415,7 @@ def console_routes(
         return JSONResponse({
             "ok": True, "mode": "running", "engine": engine,
             "autonomy": os.environ.get("ROBOTO_AUTONOMY", "free"),
+            "wip_limit": _wip_now(),  # paralelismo (J): 0 = sem limite; 1 = sequencial; N = máx N
         })
 
     async def autonomy_set(request: Request) -> JSONResponse:
@@ -333,6 +431,34 @@ def console_routes(
         os.environ["ROBOTO_AUTONOMY"] = level
         await store.set_app_config({"ROBOTO_AUTONOMY": level}, datetime.now(UTC))
         return JSONResponse({"autonomy": level})
+
+    def _wip_now() -> int:
+        # paralelismo (WIP, trilha J): quantos runs rodam EM PARALELO. 0 = sem limite; 1 =
+        # sequencial (um por vez); N = no máx N concorrentes. Robusto a env sujo (não-dígito → 0).
+        raw = os.environ.get("ROBOTO_WIP_LIMIT", "0")
+        return int(raw) if raw.isdigit() else 0
+
+    async def wip_get(request: Request) -> JSONResponse:
+        if _unauthorized(request):
+            return JSONResponse({"error": "unauthorized"}, status_code=401)
+        return JSONResponse({"wip_limit": _wip_now()})
+
+    async def wip_set(request: Request) -> JSONResponse:
+        # Persiste no app_config + aplica no os.environ (fonte única, como a autonomia). O laço LIVE
+        # relê `ROBOTO_WIP_LIMIT` do env POR-TICK (runtime._wip_now) → vale NA HORA, sem restart.
+        if _unauthorized(request):
+            return JSONResponse({"error": "unauthorized"}, status_code=401)
+        payload = await request.json()
+        raw = payload.get("wip_limit") if isinstance(payload, dict) else None
+        try:
+            n = int(raw)  # type: ignore[arg-type]
+        except (TypeError, ValueError):
+            return JSONResponse({"error": f"wip_limit inválido: {raw!r}"}, status_code=400)
+        if n < 0:
+            return JSONResponse({"error": f"wip_limit inválido: {n} (>= 0)"}, status_code=400)
+        os.environ["ROBOTO_WIP_LIMIT"] = str(n)
+        await store.set_app_config({"ROBOTO_WIP_LIMIT": str(n)}, datetime.now(UTC))
+        return JSONResponse({"wip_limit": n})
 
     # flags booleanas do fleet, ao vivo (env → chave de app_config). close_minors = polir menores;
     # auto_merge = mergear PR aprovado+CI verde (inverte D7; default off).
@@ -395,6 +521,15 @@ def console_routes(
         await store.set_app_config({"ROBOTO_ENGINE": value}, datetime.now(UTC))
         return JSONResponse(_engine_state())
 
+    async def restart(request: Request) -> JSONResponse:
+        # Reinicia o daemon p/ aplicar config que exige restart (motor/forge/origem/de→para): o
+        # processo encerra e o Docker (restart: unless-stopped) o traz de volta lendo o app_config
+        # salvo. `restart_daemon` é injetável p/ teste; o default agenda o self-exit.
+        if _unauthorized(request):
+            return JSONResponse({"error": "unauthorized"}, status_code=401)
+        (restart_daemon or _schedule_self_exit)()  # injeção p/ teste; default = self-exit agendado
+        return JSONResponse({"restarting": True})
+
     # origem das issues (trilha P): github × native × SaaS (jira/monday/trello). Escolhida no BOOT
     # (`config.issue_provider`, passado aqui como `issue_provider`) — cada backend é instanciado com
     # wiring próprio. Trocar pela UI PERSISTE no app_config e vale no PRÓXIMO restart (como o motor
@@ -448,6 +583,225 @@ def console_routes(
         os.environ["ROBOTO_ISSUE_PROVIDER"] = value
         await store.set_app_config({"ROBOTO_ISSUE_PROVIDER": value}, datetime.now(UTC))
         return JSONResponse(_issue_provider_state())
+
+    # code forge dos PR/CI/git (trilha Q, #456): github × gitlab. EIXO SEPARADO da origem da issue
+    # (issue⊥PR, §8.7) — espelha EXATAMENTE o controle de origem acima. Escolhido no BOOT
+    # (`config.forge`, aqui `forge`); trocar PERSISTE no app_config e vale no PRÓXIMO restart (o
+    # forge em execução já foi instanciado). `forge` = em execução; app_config = salvo.
+    # SELECIONÁVEIS = `forges_configured` (github sempre; gitlab só com credencial — fiação Q5). Um
+    # forge sem credencial aparece no roadmap mas é recusado com 400 (dica de credencial).
+    _FORGE_ACTIVE = tuple(forges_configured)  # selecionáveis AGORA (com credencial)
+    _FORGE_OPTIONS = ("github", "gitlab")  # roadmap completo (p/ renderizar todas)
+    _FORGE_CRED_HINT = {"gitlab": "defina GITLAB_TOKEN/GITLAB_HOST e reinicie (Q5)"}
+
+    def _forge_state() -> dict[str, object]:
+        # credencial git do forge (#455): MORA neste card junto do seletor. `token_set` = há token
+        # forge configurado (GITHUB_API_TOKEN — o campo que a UI edita; selado em repouso, nunca
+        # ecoado). `transport` = https (default, token) | ssh (deploy key); `ssh_key_set` = há chave
+        # privada (segredo, nunca ecoada); `ssh_public_key` = a pública (texto, seguro de expor).
+        saved = os.environ.get("ROBOTO_FORGE", forge)
+        saved_transport = os.environ.get("ROBOTO_GIT_TRANSPORT", "https")
+        saved_transport = saved_transport if saved_transport in ("https", "ssh") else "https"
+        # pending se o forge OU o transporte divergir do que o daemon bootou (transporte exige
+        # restart — a fiação do GIT_SSH_COMMAND é lida no boot).
+        pending = saved != forge or saved_transport != git_transport
+        return {
+            "running": forge,  # forge instanciado no boot (imutável até restart)
+            "saved": saved,  # valor persistido = o que sobe no próximo boot
+            "options": list(_FORGE_OPTIONS),  # roadmap completo (p/ renderizar todos)
+            "configured": list(_FORGE_ACTIVE),  # os que o cockpit pode SELECIONAR agora
+            "token_set": bool(os.environ.get("GITHUB_API_TOKEN")),  # token do forge presente
+            "transport": saved_transport,  # https (default) | ssh (deploy key)
+            "ssh_key_set": bool(os.environ.get("ROBOTO_SSH_PRIVATE_KEY")),  # privada presente
+            "ssh_public_key": os.environ.get("ROBOTO_SSH_PUBLIC_KEY", ""),  # pública (expõe)
+            "pending_restart": pending,  # UI mostra "· exige restart" quando difere
+        }
+
+    async def forge_get(request: Request) -> JSONResponse:
+        if _unauthorized(request):
+            return JSONResponse({"error": "unauthorized"}, status_code=401)
+        return JSONResponse(_forge_state())
+
+    async def forge_set(request: Request) -> JSONResponse:
+        # persiste no app_config; vale no RESTART (o forge em execução já está instanciado).
+        # Validação dura: só forges COM credencial. gitlab sem credencial → 400 com a dica das env
+        # vars (Q5); slug desconhecido → 400 genérico. GANHA a CREDENCIAL git (#455): `token`
+        # (GITHUB_API_TOKEN), `transport` (https|ssh) e `ssh_private_key` (OpenSSH sem senha) são
+        # OPCIONAIS — só gravados quando presentes; tudo num set_app_config. NUNCA ecoa o segredo.
+        if _unauthorized(request):
+            return JSONResponse({"error": "unauthorized"}, status_code=401)
+        payload = await request.json()
+        if not isinstance(payload, dict):
+            return JSONResponse({"error": "payload inválido"}, status_code=400)
+        value = str(payload.get("value", "")).strip()
+        if value not in _FORGE_ACTIVE:
+            if value in _FORGE_CRED_HINT:
+                return JSONResponse(
+                    {"error": f"forge {value!r} sem credenciais configuradas — "
+                              f"{_FORGE_CRED_HINT[value]}"},
+                    status_code=400,
+                )
+            return JSONResponse(
+                {"error": f"forge inválido: {value!r} (use {list(_FORGE_ACTIVE)})"},
+                status_code=400,
+            )
+        # transporte git (#455): opcional; só https|ssh. Ausente = não mexe no transporte.
+        transport = payload.get("transport")
+        if transport is not None and transport not in ("https", "ssh"):
+            return JSONResponse(
+                {"error": f"transporte inválido: {transport!r} (use https ou ssh)"},
+                status_code=400,
+            )
+        config_patch: dict[str, str] = {"ROBOTO_FORGE": value}
+        token = payload.get("token")
+        if isinstance(token, str) and token.strip():
+            config_patch["GITHUB_API_TOKEN"] = token
+        if transport is not None:
+            config_patch["ROBOTO_GIT_TRANSPORT"] = transport
+        # chave privada COLADA pelo operador (opcional): persiste selada + a pública derivada p/
+        # exibir. NUNCA ecoamos a privada. Inválida → 400 nomeando o campo.
+        ssh_private = payload.get("ssh_private_key")
+        if isinstance(ssh_private, str) and ssh_private.strip():
+            from cryptography.hazmat.primitives import serialization
+
+            try:
+                loaded = serialization.load_ssh_private_key(ssh_private.encode(), password=None)
+            except (ValueError, TypeError):
+                return JSONResponse(
+                    {"error": "chave SSH privada inválida (espere OpenSSH sem senha)"},
+                    status_code=400,
+                )
+            config_patch["ROBOTO_SSH_PRIVATE_KEY"] = ssh_private
+            # deriva a pública da própria chave (fonte de verdade) p/ exibir no cockpit.
+            pub = loaded.public_key().public_bytes(
+                serialization.Encoding.OpenSSH, serialization.PublicFormat.OpenSSH
+            ).decode()
+            config_patch["ROBOTO_SSH_PUBLIC_KEY"] = f"{pub} roboto-fleet"
+        for key, val in config_patch.items():
+            os.environ[key] = val
+        await store.set_app_config(config_patch, datetime.now(UTC))
+        return JSONResponse(_forge_state())  # nunca ecoa o token nem a chave privada
+
+    async def forge_ssh_keygen(request: Request) -> JSONResponse:
+        # Gera um par SSH Ed25519 NOVO (#455): persiste a privada (selada em repouso) + a pública no
+        # app_config E no os.environ, e devolve SÓ a pública (NUNCA a privada). O operador cadastra
+        # pública como Deploy key (escrita) no repo e escolhe o transporte SSH. MORA no card forge.
+        if _unauthorized(request):
+            return JSONResponse({"error": "unauthorized"}, status_code=401)
+        from roboto.app.ssh_key import generate_ed25519
+
+        private, public = generate_ed25519()
+        when = datetime.now(UTC)
+        patch = {"ROBOTO_SSH_PRIVATE_KEY": private, "ROBOTO_SSH_PUBLIC_KEY": public}
+        for key, value in patch.items():
+            os.environ[key] = value
+        await store.set_app_config(patch, when)
+        return JSONResponse({"public_key": public})  # a privada NUNCA sai daqui
+
+    # VS Code web (code-server, #455): Ligar/Abrir/Desligar o container que edita o /work do motor
+    # DIRETO do cockpit (sem terminal). O container `app` tem o docker CLI + o socket do host (já
+    # sobe irmãos em service_provision) → o daemon gerencia o code-server via docker. NÃO precisa de
+    # motor — só docker; sem docker, os handlers devolvem o Err degradado (não crasham). A senha
+    # NUNCA é ecoada (fica só nos args do `docker run`).
+
+    async def vscode_get(request: Request) -> JSONResponse:
+        if _unauthorized(request):
+            return JSONResponse({"error": "unauthorized"}, status_code=401)
+        return JSONResponse(vscode_status())  # {"running": bool, "url": str}
+
+    async def vscode_start_route(request: Request) -> JSONResponse:
+        if _unauthorized(request):
+            return JSONResponse({"error": "unauthorized"}, status_code=401)
+        res = vscode_start()
+        if isinstance(res, Err):
+            return JSONResponse({"error": res.error.message}, status_code=500)
+        return JSONResponse(res.value)  # status novo ({"running", "url"})
+
+    async def vscode_stop_route(request: Request) -> JSONResponse:
+        if _unauthorized(request):
+            return JSONResponse({"error": "unauthorized"}, status_code=401)
+        res = vscode_stop()
+        if isinstance(res, Err):
+            return JSONResponse({"error": res.error.message}, status_code=500)
+        return JSONResponse(res.value)
+
+    # repositórios do fleet (card "Repositórios do fleet", #455): QUAIS repos o fleet acompanha
+    # (poll/refino/PRs). Mesmo padrão do motor/forge: o daemon lê ROBOTO_REPOS/ROBOTO_DEFAULT_REPO
+    # no BOOT, então editar aqui PERSISTE no app_config e vale no PRÓXIMO restart (`repos`/
+    # `default_repo` = os valores bootados). A CREDENCIAL git do forge (token + transporte + SSH)
+    # MUDOU de card: agora mora no "Code forge" (via /forge). Aqui é SÓ a lista de repos + default.
+
+    def _saved_repos() -> list[str]:
+        """Repos SALVOS = ROBOTO_REPOS do os.environ (vírgula, trim, não-vazios). Vazio → o default
+        (espelha o fallback do config: ``repos or {default_repo}``)."""
+        raw = os.environ.get("ROBOTO_REPOS", "")
+        parsed = [p.strip() for p in raw.split(",") if p.strip()]
+        if parsed:
+            return parsed
+        default = os.environ.get("ROBOTO_DEFAULT_REPO", default_repo).strip()
+        return [default] if default else []
+
+    def _repos_state() -> dict[str, object]:
+        saved_default = os.environ.get("ROBOTO_DEFAULT_REPO", default_repo).strip()
+        saved = _saved_repos()
+        # pending se o conjunto salvo OU o default divergir do que o daemon bootou (compara repos
+        # como set — a ordem não importa; default comparado direto). A credencial git (token/
+        # transporte/SSH) mudou pro card "Code forge" (/forge) — não entra mais no estado de repos.
+        pending = set(saved) != set(repos) or saved_default != default_repo
+        return {
+            "repos": saved,
+            "default": saved_default,
+            "options_source": "manual",  # origem da lista: manual (futuro: descoberta via forge)
+            "pending_restart": pending,
+        }
+
+    async def repos_get(request: Request) -> JSONResponse:
+        if _unauthorized(request):
+            return JSONResponse({"error": "unauthorized"}, status_code=401)
+        return JSONResponse(_repos_state())
+
+    async def repos_set(request: Request) -> JSONResponse:
+        # persiste no app_config + os.environ; vale no RESTART (o daemon leu os repos no boot).
+        # Validação dura: cada origin normaliza via normalize_repo (inválida → 400 nomeando-a);
+        # ≥1 repo e o default ∈ conjunto normalizado. A CREDENCIAL git (token/transporte/SSH) MUDOU
+        # pro card "Code forge" (/forge) — aqui o PUT aceita SÓ {repos, default}.
+        if _unauthorized(request):
+            return JSONResponse({"error": "unauthorized"}, status_code=401)
+        payload = await request.json()
+        if not isinstance(payload, dict):
+            return JSONResponse({"error": "payload inválido"}, status_code=400)
+        raw_repos = payload.get("repos", [])
+        if not isinstance(raw_repos, list):
+            return JSONResponse({"error": "repos deve ser uma lista de origins"}, status_code=400)
+        normalized: list[str] = []
+        for origin in raw_repos:
+            try:
+                canon = normalize_repo(str(origin))
+            except ValueError as exc:
+                return JSONResponse({"error": str(exc)}, status_code=400)
+            if canon not in normalized:  # dedupe preservando a ordem
+                normalized.append(canon)
+        if not normalized:
+            return JSONResponse(
+                {"error": "informe ao menos 1 repositório"}, status_code=400
+            )
+        try:
+            default_canon = normalize_repo(str(payload.get("default", "")))
+        except ValueError as exc:
+            return JSONResponse({"error": str(exc)}, status_code=400)
+        if default_canon not in normalized:
+            return JSONResponse(
+                {"error": f"o padrão {default_canon!r} precisa estar na lista de repositórios"},
+                status_code=400,
+            )
+        config_patch: dict[str, str] = {
+            "ROBOTO_REPOS": ",".join(normalized),
+            "ROBOTO_DEFAULT_REPO": default_canon,
+        }
+        for key, value in config_patch.items():
+            os.environ[key] = value
+        await store.set_app_config(config_patch, datetime.now(UTC))
+        return JSONResponse(_repos_state())
 
     # de→para de status POR-SaaS (RF3): o board de cada SaaS nomeia seus status à sua maneira
     # (ex.: "Working on it" no Monday) e o cockpit mapeia nome-nativo → slug canônico do fleet. O
@@ -637,11 +991,16 @@ def console_routes(
         dead_letters = len(await store.list_dead_letter(tenant))
         month_start = datetime.now(UTC).replace(day=1, hour=0, minute=0, second=0, microsecond=0)
         bud = assess_budget(await store.spend_since(tenant, month_start), budget_usd)
+        # saúde da frota (#476): runs parados/zumbis, precisam de humano, falhas por categoria —
+        # o MESMO relatório do tick de saúde, pro cockpit mostrar num golpe.
+        from roboto.app.fleet_health import collect_health_report, report_to_json
+        health = report_to_json(await collect_health_report(store, tenant, datetime.now(UTC)))
         return JSONResponse(
             {
                 "by_state": by_state,
                 "total": total,
                 "active": active,
+                "health": health,  # #476: parados/humano/categorias de falha
                 "wip_limit": wip_limit,  # backpressure (J): 0 = sem limite
                 "queued": by_state[str(RunState.QUEUED)],
                 "waiting": by_state[str(RunState.WAITING)],
@@ -658,6 +1017,29 @@ def console_routes(
             }
         )
 
+    async def env_metrics(request: Request) -> JSONResponse:
+        # Monitor de AMBIENTE (#467): disco/CPU/memória + uso do docker num golpe. Determinístico
+        # (sem LLM); read-only e barato. O dono precisa ver a máquina chegando no limite ANTES de
+        # estourar (o disco encheu a 92% e matou a CI). O `docker system df` roda num thread (o
+        # subproc bloqueia) p/ não travar o loop; TODO bloco degrada p/ null (a rota nunca 500).
+        if _unauthorized(request):
+            return JSONResponse({"error": "unauthorized"}, status_code=401)
+        snapshot = await asyncio.to_thread(collect_env_metrics)
+        payload = snapshot.to_dict()
+        # última limpeza do agente de higiene (#472): blob JSON {at, freed_gb, summary} gravado pelo
+        # process_hygiene_tick no app_config. null = nunca rodou. O Monitor mostra "🧹 Última
+        # limpeza…". Best-effort: JSON corrompido/ausente → null (a rota nunca 500).
+        last_gc: object = None
+        cfg = await store.get_app_config()
+        raw_gc = cfg.get("HYGIENE_LAST_RUN", "")
+        if raw_gc:
+            try:
+                last_gc = json.loads(raw_gc)
+            except ValueError:
+                last_gc = None
+        payload["last_gc"] = last_gc
+        return JSONResponse(payload)
+
     async def list_executions(request: Request) -> JSONResponse:
         if _unauthorized(request):
             return JSONResponse({"error": "unauthorized"}, status_code=401)
@@ -671,12 +1053,21 @@ def console_routes(
             limit, offset = 100, 0
         q = qp.get("q", "").strip() or None
         runs = await store.list_runs(tenant, limit, offset=offset, q=q)
+        # PR→issue-mãe (#455): runs `review`/`correct` têm issue_id = nº do PR. Resolve o PR p/ a
+        # issue de QUEM o abriu (run com execution_pr.number == nº) → o mapa agrupa sob a issue-mãe,
+        # não num "#PR" solto. Bulk (1 query), não N. Só vale se a issue-mãe está na mesma página.
+        prs = await store.execution_prs([r.id for r in runs])
+        pr_to_issue = {pr.number: r.issue_id for r in runs if (pr := prs.get(r.id)) is not None}
         # "ao vivo": a sessão interativa (co-piloto/resolução) é rastreada pelo hub, não pela
         # máquina de estado do run — que fica "queued". Expõe o sinal p/ a UI mostrar "ao vivo".
         items = []
         for r in runs:
             d = _run_dict(r)
             d["live"] = hub is not None and hub.get(r.id) is not None
+            if r.agent in ("review", "correct") and r.issue_id.isdigit():
+                parent = pr_to_issue.get(int(r.issue_id))
+                if parent is not None and parent != r.issue_id:
+                    d["parent_issue"] = parent
             items.append(d)
         return JSONResponse({"executions": items})
 
@@ -696,9 +1087,17 @@ def console_routes(
         live = hub is not None and hub.get(run.id) is not None  # co-piloto só em sessão interativa
         # secret_blocked (H): run falhou barrado pelo secret-scan → UI oferece o override humano
         ev = await store.session_events(run.id, 0, 500)
-        secret_blocked = run.state is RunState.FAILED and any(
-            "secret-scan" in e.text and "bloqueou" in e.text for e in ev
-        )
+        # caminhos barrados (#455): do ÚLTIMO bloqueio, p/ a UI mostrar e a liberação por-caminho.
+        secret_paths: list[str] = []
+        secret_blocked = False
+        # já liberado (override humano durável) → NÃO oferece de novo. O evento `🔒 ... bloqueou` é
+        # append-only e FICA no histórico; sem este guard o balão reaparecia e o operador "liberava"
+        # em loop pro MESMO arquivo, mesmo o re-run falhando por outro motivo (ex.: OAuth). #455
+        secret_allowed = await store.is_secret_allowed(run.id)
+        for e in ev:
+            if "secret-scan" in e.text and "bloqueou" in e.text:
+                secret_blocked = run.state is RunState.FAILED and not secret_allowed
+                secret_paths = paths_from_block_text(e.text)
         return JSONResponse(
             {
                 "execution": _run_dict(run),
@@ -709,6 +1108,7 @@ def console_routes(
                 "risk": {"level": risk.level, "reasons": risk.reasons},
                 "live": live,
                 "secret_blocked": secret_blocked,
+                "secret_paths": secret_paths if secret_blocked else [],
             }
         )
 
@@ -818,15 +1218,44 @@ def console_routes(
         return JSONResponse({"id": run.id, "state": str(RunState.QUEUED)})
 
     async def allow_secret_action(request: Request) -> JSONResponse:
-        # Override humano do secret-scan (H/B): operador marca FALSO-POSITIVO e libera o push.
-        # Grava o override (durável) e reenfileira o run — o próximo tick não aborta no scan.
+        # Liberar FALSO-POSITIVO do secret-scan (H/B, #455): ação AUDITADA, humana e inline na
+        # timeline. Para cada arquivo barrado, adiciona uma entrada de allowlist POR CAMINHO
+        # (durável — runs futuros passam no scan naturalmente; allowlist por PATH, nunca o valor
+        # cru). Emite o evento 🔓 na própria conversa (item da timeline que o operador pediu),
+        # mantém o override one-time (seguro p/ o re-run) e reenfileira o run.
         if _unauthorized(request):
             return JSONResponse({"error": "unauthorized"}, status_code=401)
         run = await _owned_run(request)
         if run is None:
             return JSONResponse({"error": "not found"}, status_code=404)
         when = datetime.now(UTC)
-        await store.allow_secret(run.id, when)
+        # caminhos barrados: do ÚLTIMO bloqueio do secret-scan no feed do run.
+        paths: list[str] = []
+        for e in await store.session_events(run.id, 0, 500):
+            if "secret-scan" in e.text and "bloqueou" in e.text:
+                paths = paths_from_block_text(e.text)
+        # allowlist por CAMINHO (durável): sem motor não há allowlist — degrada claro (409).
+        if paths and live_secret_allowlist is None:
+            return JSONResponse(
+                {"error": "allowlist indisponível (sem motor) — não dá p/ liberar por caminho"},
+                status_code=409,
+            )
+        for p in paths:
+            await live_secret_allowlist.add({  # type: ignore[union-attr]  # None tratado acima
+                "path": p,
+                "note": f"liberado como público (falso-positivo) no run #{run.id}",
+            })
+        onde = ", ".join(paths) if paths else "o arquivo barrado"
+        # ESTE é o item da timeline (kind 'message'): a liberação vira parte da conversa/processo.
+        await store.append_session_event(
+            run.tenant, run.id, "message", when,
+            text=(
+                f"🔓 falso-positivo liberado: {onde} marcado(s) como público(s) na allowlist — "
+                "reprocessando o push."
+            ),
+            author="human",
+        )
+        await store.allow_secret(run.id, when)  # override one-time: garante o re-run imediato
         await store.set_state(run.id, RunState.QUEUED, when, attempt=run.attempt + 1)
         return JSONResponse({"id": run.id, "state": str(RunState.QUEUED)})
 
@@ -1006,6 +1435,69 @@ def console_routes(
             }
         )
 
+    async def issue_readiness(request: Request) -> JSONResponse:
+        # Balcão guiado de DoR (#455): veredito DETERMINÍSTICO de prontidão p/ o front gatear o
+        # Implementar sem adivinhar. Sem LLM: reusa `check_issue_readiness` (mesma base do
+        # `issue_detail`), os bloqueadores por label (#1046, gate do implementar) e detecta se há
+        # uma proposta de refino COMPLETA aguardando o OK do humano (D30).
+        if _unauthorized(request):
+            return JSONResponse({"error": "unauthorized"}, status_code=401)
+        repo = request.query_params.get("repo") or default_repo
+        number = int(request.path_params["number"])
+        if issues is None or not repo:
+            return JSONResponse({"error": "GitHub não configurado"}, status_code=409)
+        got = await issues.get_issue(IssueId.github(repo, number))
+        if isinstance(got, Err):
+            return JSONResponse({"error": got.error.message}, status_code=502)
+        title, body = got.value.title, got.value.body
+        v = check_issue_readiness(IssueDraft(title=title, body=body))
+        # right-sizing (#239/#455): esta issue PARECE épico (várias entregas)? Determinístico (sem
+        # LLM — barato p/ poll) → o DorGate surfa "parece épico, considere destrinchar" ANTES de
+        # refinar/implementar como UMA issue só. Só avisa, nunca bloqueia.
+        epic_hint = is_epic(title, body)
+        # blockers: MESMO gate por label que barra o implementar (`status:blocked` etc., #1046).
+        blockers: list[dict[str, str]] = []
+        labs = await issues.get_issue_labels(IssueId.github(repo, number))
+        if isinstance(labs, Ok):
+            for bl in blocking_labels(labs.value):
+                blockers.append({"label": bl, "detail": "issue marcada como bloqueada"})
+        # proposta pendente: refino COMPLETO (DONE) desta issue cujo corpo proposto ainda difere do
+        # corpo atual (≠ já aplicado). Pega o run de refine mais RECENTE com proposta não-vazia.
+        has_pending = False
+        pending_id: int | None = None
+        # auto_applied (#455): o refino mais recente APLICOU o DoR sozinho (autonomia free)? → o
+        # DorGate mostra "aprovado AUTOMATICAMENTE pelo sistema" (não um ✓ genérico tipo manual).
+        auto_applied = False
+        current = body.strip()
+        for r in sorted(
+            await store.list_runs(tenant, 200), key=lambda x: x.id, reverse=True
+        ):
+            if (
+                r.agent == "refine"
+                and r.repo == repo
+                and r.issue_id == str(number)
+                and r.state is RunState.DONE
+            ):
+                events = await store.session_events(r.id, 0, 500)
+                msgs = [e.text for e in events if e.kind == "message" and e.text.strip()]
+                auto_applied = any("aplicado automaticamente" in m for m in msgs)
+                proposed = _extract_proposal(msgs).strip()
+                if proposed and proposed != current:
+                    has_pending = True
+                    pending_id = r.id
+                break  # só o refino mais recente importa (o front re-checa após aplicar)
+        return JSONResponse(
+            {
+                "ready": v.ready,
+                "missing": v.missing,
+                "blockers": blockers,
+                "has_pending_proposal": has_pending,
+                "pending_execution_id": pending_id,
+                "epic_hint": epic_hint,
+                "auto_applied": auto_applied,
+            }
+        )
+
     async def issue_refine(request: Request) -> JSONResponse:
         # Conversa de refino (refiner/OpenRouter): transcript -> pergunta OU rascunho (Fatia 6).
         if _unauthorized(request):
@@ -1040,6 +1532,21 @@ def console_routes(
         number = int(request.path_params["number"])
         if not repo:
             return JSONResponse({"error": "repo não configurado"}, status_code=409)
+        if _repo_not_tracked(repo):  # #483: repo fora de config.repos → run órfão + crash
+            return JSONResponse(
+                {"error": f"repo '{repo}' não está em config.repos (rastreados: "
+                          f"{sorted(_allowed_repos)}) — adicione-o antes de despachar"},
+                status_code=409,
+            )
+        # issue de BOT (ex.: Dependency Dashboard do Renovate) não é tarefa — não refina (#455)
+        if issues is not None:
+            got = await issues.get_issue(IssueId.github(repo, number))
+            if isinstance(got, Ok) and is_bot_issue(got.value):
+                return JSONResponse(
+                    {"error": "issue de bot (ex.: Dependency Dashboard) não é tarefa — ignorada",
+                     "author": got.value.author},
+                    status_code=409,
+                )
         when = datetime.now(UTC)
         ev = GithubEvent(
             tenant=tenant,
@@ -1097,18 +1604,23 @@ def console_routes(
             return JSONResponse({"error": step.error.message}, status_code=502)
         s = step.value
         if s.breakdown is not None:
-            # pipeline: T2 tira cerimônia → #372 dobra "Pesquisar X" na "Implementar X" (🔎) → T3
-            # desfaz cadeia espúria (fan-in). A ordem importa (cerimônia no fim confunde o fan-in).
-            stripped, removed = strip_ceremony(s.breakdown)
-            folded_bd, folded = fold_research_pairs(stripped)
-            bd = normalize_dependencies(folded_bd)
-            did_normalize = bd is not folded_bd
+            # pipeline determinística de right-sizing (ponto único: run_breakdown_pipeline) — tira
+            # cerimônia → dobra "Pesquisar X" na impl (🔎) → dobra fases de DoD na entrega (vertical
+            # slice) → desfaz cadeia espúria (fan-in).
+            pipe = run_breakdown_pipeline(s.breakdown)
+            bd = pipe.breakdown
             warnings = review_breakdown(title, body, bd)
-            if folded:
-                warnings = [f"pesquisa dobrada na impl (🔎): {', '.join(folded)}", *warnings]
+            if pipe.folded_dod:
+                warnings = [
+                    f"fases de DoD dobradas na entrega: {', '.join(pipe.folded_dod)}", *warnings
+                ]
+            if pipe.folded_research:
+                warnings = [
+                    f"pesquisa dobrada na impl (🔎): {', '.join(pipe.folded_research)}", *warnings
+                ]
             verdict = breakdown_verdict(
-                atom=atom, items_left=len(bd.items), removed_ceremony=removed,
-                normalized=did_normalize, warnings=warnings,
+                atom=atom, items_left=len(bd.items), removed_ceremony=pipe.removed_ceremony,
+                normalized=pipe.normalized, warnings=warnings,
             )
             items = [
                 {
@@ -1292,7 +1804,7 @@ def console_routes(
         await store.append_session_event(
             tenant, run.id, "message", when, text=f"Veredito do PR #{number}: {veredito}"
         )
-        url = f"https://github.com/{repo}/pull/{number}"
+        url = pr_url(forge, repo, number, host=forge_host)
         await store.set_execution_pr(run.id, number, url, diff.value, when)
         await store.set_state(run.id, RunState.DONE, when)
         return JSONResponse(
@@ -1320,11 +1832,24 @@ def console_routes(
         number = int(request.path_params["number"])
         if not repo:
             return JSONResponse({"error": "repo não configurado"}, status_code=409)
+        if _repo_not_tracked(repo):  # #483: repo fora de config.repos → run órfão + crash
+            return JSONResponse(
+                {"error": f"repo '{repo}' não está em config.repos (rastreados: "
+                          f"{sorted(_allowed_repos)}) — adicione-o antes de despachar"},
+                status_code=409,
+            )
         if issues is None:
             return JSONResponse({"error": "GitHub não configurado"}, status_code=409)
         got = await issues.get_issue(IssueId.github(repo, number))
         if isinstance(got, Err):
             return JSONResponse({"error": got.error.message}, status_code=502)
+        # issue de BOT (ex.: Dependency Dashboard do Renovate) não é tarefa — não implementa (#455)
+        if is_bot_issue(got.value):
+            return JSONResponse(
+                {"error": "issue de bot (ex.: Dependency Dashboard) não é tarefa — ignorada",
+                 "author": got.value.author},
+                status_code=409,
+            )
         title, body = got.value.title, got.value.body
         # gate anti-codar-definição (#158): não implementa task de DEFINIÇÃO CONFIANTE (done = spec)
         tclass = classificar_task(title, body)
@@ -1347,6 +1872,15 @@ def console_routes(
         if isinstance(labs, Ok) and (bl := blocking_labels(labs.value)):
             return JSONResponse(
                 {"error": f"issue não está pronta (bloqueada: {', '.join(bl)})", "labels": bl},
+                status_code=409,
+            )
+        # gate de ÉPICO por LABEL (#455): épico se DESTRINCHA (breakdown), não se implementa — senão
+        # o motor abre o run, vê "é épico de rastreio", não edita nada e o run morre (ex.: #75 no
+        # #632). É o label `epic` EXPLÍCITO (não a heurística de critérios, que foi revertida).
+        if isinstance(labs, Ok) and any((x or "").strip().lower() == "epic" for x in labs.value):
+            return JSONResponse(
+                {"error": "é um épico — destrinche em sub-issues (não implemente direto)",
+                 "epic": True},
                 status_code=409,
             )
         # right-sizing NÃO bloqueia o implementar (revertido): contar critério é proxy ruim de épico
@@ -1400,17 +1934,23 @@ def console_routes(
             if not isinstance(res, Ok):
                 return []
             return [
-                (it.id.number, it.title, it.body, it.labels, it.state) for it in res.value
+                (it.id.number, it.title, it.body, it.labels, it.state)
+                for it in res.value
+                if not is_bot_issue(it)  # bot (Dependency Dashboard) nunca entra no driver (#455)
             ]
 
         async def _is_active(n: int) -> bool:
-            # refine TAMBÉM conta como ativo: um esqueleto despachado pra refine não pode ser
-            # re-despachado a cada drive (senão enfileira refine em cima de refine).
-            return any(
-                x.agent in ("impl", "refine") and x.repo == repo and x.issue_id == str(n)
-                and x.state in active_states
-                for x in runs
-            )
+            # "não despachar": impl/refine RODANDO (refine conta — não enfileira refine em cima de
+            # refine) OU um impl que já CONCLUIU (DONE) — impl DONE = issue já implementada/no-op
+            # deliberado; re-despachar gera loop. Refine DONE não bloqueia (segue pro impl). (#455)
+            for x in runs:
+                if x.repo != repo or x.issue_id != str(n):
+                    continue
+                if x.agent in ("impl", "refine") and x.state in active_states:
+                    return True
+                if x.agent == "impl" and x.state is RunState.DONE:
+                    return True
+            return False
 
         async def _dispatch(n: int) -> bool:
             # roteia por DoR: esqueleto de breakdown (DoR incompleto: sem Contexto/Escopo/Critérios/
@@ -1452,7 +1992,10 @@ def console_routes(
             )
             if not isinstance(step, Ok) or step.value.breakdown is None:
                 return []
-            applied = await materialize_breakdown(issues, repo, n, step.value.breakdown)
+            # right-sizing: dobra fases de DoD/pesquisa/cerimônia ANTES de criar (o ▶ materializava
+            # o breakdown CRU, gerando a cadeia super-granular #508→#513). Ponto único de verdade.
+            sized = run_breakdown_pipeline(step.value.breakdown).breakdown
+            applied = await materialize_breakdown(issues, repo, n, sized)
             return [c.number for c in applied.value] if isinstance(applied, Ok) else []
 
         # AUTO-BREAKDOWN do épico-RAIZ (▶ cria as issues): épico sem filhas → destrincha ELE MESMO
@@ -1528,12 +2071,15 @@ def console_routes(
                     status_code=409,
                 )
         when = datetime.now(UTC)
+        # prefixo `human-correct`: disparo EXPLÍCITO do operador → process_correct_tick ignora o cap
+        # de tentativas (o cap é anti-spam do POLLER; o humano re-disparando É a "decisão humana" a
+        # que o próprio bound defere). (#455)
         ev = GithubEvent(
             tenant=tenant,
             repo=repo,
             issue_id=str(number),
             agent="correct",
-            idempotency_key=f"correct:{repo}:{number}:{when.isoformat()}",
+            idempotency_key=f"human-correct:{repo}:{number}:{when.isoformat()}",
         )
         run, _ = await store.insert_run_if_absent(ev, when)
         return JSONResponse({"run_id": run.id})
@@ -1594,6 +2140,11 @@ def console_routes(
         payload = await request.json()
         raw = payload.get("updates", payload) if isinstance(payload, dict) else {}
         updates = {str(k): str(v) for k, v in raw.items()} if isinstance(raw, dict) else {}
+        # card à prova de erro (#455): valida ANTES de aplicar — um modelo de motor com prefixo que
+        # não resolve numa conta de motor (ou vazio após a vírgula) iria pro gateway em silêncio.
+        erro = live_models.validate(updates)
+        if erro is not None:
+            return JSONResponse({"error": erro}, status_code=400)
         stages = await live_models.set_models(updates)
         return JSONResponse({"stages": stages})
 
@@ -1703,8 +2254,43 @@ def console_routes(
             return JSONResponse({"error": res.error.message}, status_code=400)
         return JSONResponse({"accounts": res.value})
 
-    # Login mágico de assinatura Claude (trilha O): roda o `claude setup-token` no backend e devolve
-    # o LINK; o humano autoriza e cola o CÓDIGO; salvamos o token como conta anthropic_subscription.
+    # allowlist do secret-scan (H, #455): o humano marca valores/arquivos PÚBLICOS (ex.: Firebase
+    # Web key) como seguros — o scan passa a ignorá-los. Determinístico, nada de LLM. O valor NUNCA
+    # é ecoado inteiro (snapshot já o traz redigido). Mesmo padrão de auth/409 das rotas /accounts.
+    async def secret_allowlist_list(request: Request) -> JSONResponse:
+        if _unauthorized(request):
+            return JSONResponse({"error": "unauthorized"}, status_code=401)
+        if live_secret_allowlist is None:
+            return JSONResponse({"error": "allowlist indisponível (sem motor)"}, status_code=409)
+        return JSONResponse({"allowlist": live_secret_allowlist.snapshot()})
+
+    async def secret_allowlist_add(request: Request) -> JSONResponse:
+        # adiciona entrada {value?, path?, note}; 400 se não vier value nem path (liberaria tudo)
+        if _unauthorized(request):
+            return JSONResponse({"error": "unauthorized"}, status_code=401)
+        if live_secret_allowlist is None:
+            return JSONResponse({"error": "allowlist indisponível (sem motor)"}, status_code=409)
+        payload = await request.json()
+        spec = {str(k): str(v) for k, v in payload.items()} if isinstance(payload, dict) else {}
+        res = await live_secret_allowlist.add(spec)
+        if isinstance(res, Err):
+            return JSONResponse({"error": res.error.message}, status_code=400)
+        return JSONResponse({"allowlist": res.value})
+
+    async def secret_allowlist_delete(request: Request) -> JSONResponse:
+        if _unauthorized(request):
+            return JSONResponse({"error": "unauthorized"}, status_code=401)
+        if live_secret_allowlist is None:
+            return JSONResponse({"error": "allowlist indisponível (sem motor)"}, status_code=409)
+        res = await live_secret_allowlist.remove(request.path_params["entry_id"])
+        if isinstance(res, Err):
+            return JSONResponse({"error": res.error.message}, status_code=400)
+        return JSONResponse({"allowlist": res.value})
+
+    # Login de assinatura Claude (trilha O): fluxo OAuth 2.0 PKCE DIRETO (sem o binário `claude`,
+    # sem screen-scraping). `start()` devolve o LINK de autorização; o humano autoriza e cola o
+    # CÓDIGO; `submit()` troca por token e salvamos como conta anthropic_subscription. Funciona
+    # inclusive na imagem cockpit-only (não precisa do motor).
     claude_login = ClaudeLogin()
 
     async def oauth_start(request: Request) -> JSONResponse:
@@ -1724,13 +2310,22 @@ def console_routes(
         data = {str(k): str(v) for k, v in payload.items()} if isinstance(payload, dict) else {}
         tok = await claude_login.submit(data.get("login_id", ""), data.get("code", ""))
         if isinstance(tok, Err):
-            return JSONResponse({"error": tok.error.message}, status_code=400)
-        # grava o token colhido como conta de assinatura (anthropic_subscription)
+            # 429 (rate-limit da Anthropic) é transitório e não consumiu o código: status próprio
+            # p/ a UI mostrar "aguarde o cooldown", não "código inválido" (#455 — nada silencioso).
+            code = 429 if tok.error.kind == "rate_limit" else 400
+            return JSONResponse(
+                {"error": tok.error.message, "kind": tok.error.kind}, status_code=code
+            )
+        # grava o trio colhido como conta de assinatura (anthropic_subscription): access +
+        # refresh_token + expires. Sem o refresh_token o auto-refresh não teria com o que renovar e
+        # o access venceria (~8h) → 401 "OAuth access token has expired" → motor morto (#455).
         saved = await live_accounts.save({
             "id": data.get("id", "max"),
             "kind": "anthropic_subscription",
             "label": data.get("label", "Claude (assinatura)"),
-            "oauth_token": tok.value,
+            "oauth_token": tok.value.access,
+            "refresh_token": tok.value.refresh,
+            "expires_at_ms": str(tok.value.expires_at_ms),
         })
         if isinstance(saved, Err):
             return JSONResponse({"error": saved.error.message}, status_code=400)
@@ -1781,6 +2376,7 @@ def console_routes(
         Route("/issues/tree", issues_tree),
         Route("/issues/titles", issue_titles),
         Route("/issues/{number:int}", issue_detail),
+        Route("/issues/{number:int}/readiness", issue_readiness),
         Route("/issues/{number:int}/events", issue_events),
         Route("/issues/{number:int}/refine", issue_refine, methods=["POST"]),
         Route("/issues/{number:int}/refine-engine", refine_with_engine, methods=["POST"]),
@@ -1803,15 +2399,27 @@ def console_routes(
         Route("/interactions/{interaction_id:int}/answer", answer_interaction, methods=["POST"]),
         Route("/costs", costs),
         Route("/overview", overview),
+        Route("/env", env_metrics),
         Route("/models", models_list),
         Route("/models", models_update, methods=["PUT"]),
         Route("/autonomy", autonomy_set, methods=["PUT"]),
+        Route("/wip", wip_get),
+        Route("/wip", wip_set, methods=["POST"]),
         Route("/flags", flags_get),
         Route("/flags", flags_set, methods=["PUT"]),
         Route("/engine", engine_get),
         Route("/engine", engine_set, methods=["PUT"]),
+        Route("/restart", restart, methods=["POST"]),
         Route("/issue-provider", issue_provider_get),
         Route("/issue-provider", issue_provider_set, methods=["PUT"]),
+        Route("/forge", forge_get),
+        Route("/forge", forge_set, methods=["PUT"]),
+        Route("/forge/ssh-keygen", forge_ssh_keygen, methods=["POST"]),
+        Route("/vscode", vscode_get),
+        Route("/vscode/start", vscode_start_route, methods=["POST"]),
+        Route("/vscode/stop", vscode_stop_route, methods=["POST"]),
+        Route("/repos", repos_get),
+        Route("/repos", repos_set, methods=["PUT"]),
         Route("/issue-status-map", issue_status_map_get),
         Route("/issue-status-map", issue_status_map_set, methods=["PUT"]),
         Route("/accounts", accounts_list),
@@ -1820,6 +2428,9 @@ def console_routes(
         Route("/accounts/oauth/start", oauth_start, methods=["POST"]),
         Route("/accounts/oauth/submit", oauth_submit, methods=["POST"]),
         Route("/accounts/{account_id:str}", accounts_delete, methods=["DELETE"]),
+        Route("/secret-allowlist", secret_allowlist_list),
+        Route("/secret-allowlist", secret_allowlist_add, methods=["POST"]),
+        Route("/secret-allowlist/{entry_id:str}", secret_allowlist_delete, methods=["DELETE"]),
     ]
 
 
@@ -1839,21 +2450,37 @@ def build_console(
     wip_limit: int = 0,
     live_models: LiveModels | None = None,
     live_accounts: LiveAccounts | None = None,
+    live_secret_allowlist: LiveSecretAllowlist | None = None,
     engine: str = "",
     issue_provider: str = "github",
     issue_providers_configured: Sequence[str] = ("github", "native"),
+    forge: str = "github",
+    forge_host: str = "",
+    forges_configured: Sequence[str] = ("github",),
+    repos: Sequence[str] = (),
+    github_token_set: bool = False,
+    git_transport: str = "https",
     issue_backends: IssueProvidersConfig | None = None,
     model_catalog_get: HttpGetter | None = None,
+    restart_daemon: Callable[[], None] | None = None,
 ) -> Starlette:
     return Starlette(
         routes=console_routes(
             store, tenant=tenant, token=token, ttyd_base=ttyd_base, hub=hub,
             issues=issues, default_repo=default_repo, gateway=gateway, decider=decider,
             start_session=start_session, budget_usd=budget_usd, wip_limit=wip_limit,
-            live_models=live_models, live_accounts=live_accounts, engine=engine,
+            live_models=live_models, live_accounts=live_accounts,
+            live_secret_allowlist=live_secret_allowlist, engine=engine,
             issue_provider=issue_provider,
             issue_providers_configured=issue_providers_configured,
+            forge=forge,
+            forge_host=forge_host,
+            forges_configured=forges_configured,
+            repos=repos,
+            github_token_set=github_token_set,
+            git_transport=git_transport,
             issue_backends=issue_backends,
             model_catalog_get=model_catalog_get,
+            restart_daemon=restart_daemon,
         )
     )
