@@ -66,6 +66,14 @@ npm run build               # gera o SPA em src/roboto/web/static (servido pelo 
 - `research/` — a pesquisa que fundamenta o desenho (não é código).
 
 ## Princípios (herdados da pesquisa)
+
+### Laço de Post-Mortem
+
+Implementação do ciclo falha→análise→tarefa conforme issue #477. Composto por:
+
+1. `failure_signature.py`: Classifica falhas por assinatura de erro
+2. `postmortem.py`: Agrega falhas e emite tarefas de harness
+3. `postmortem_loop.py`: Integra o laço no ciclo periódico do roboto
 - **Determinismo primeiro**: preferir código/processo à decisão de LLM; CI é o juiz do "pronto".
 - **Ferramentificação**: operação repetida vira artefato durável (script/MCP/skill).
 - **Right-sizing de modelo**: check determinístico → Jev → frontier (barato-primeiro).
