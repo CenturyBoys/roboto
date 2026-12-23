@@ -837,3 +837,41 @@ async def process_postmortem_tick(
             len(criadas), criadas,
         )
     return criadas
+
+
+async def process_doc_audit_tick(
+    store: Store,  # noqa: ARG001 — mantém a assinatura dos ticks (store p/ futuro MemoryFact)
+    github: IssueProvider,
+    *,
+    tenant: str,
+    repo: str,
+    workdir: str,
+    now: datetime,
+    limiar: int = 3,
+) -> list[int]:
+    """Tick de AUDITORIA DE DOC (Tier 2 da skill ``demote-docs``): varre os docs canônicos do repo
+    em ``workdir`` por prosa TRANSITÓRIA (regex CALIBRADAS, sem LLM) e, se houver docs com >=
+    ``limiar``
+    smells, abre UMA issue de demote (idempotente pelo título) com os achados ``file:line``. A
+    reescrita/rebaixamento (Nível 3) é do humano — o harness só diagnostica e rascunha a tarefa.
+    Determinístico. Devolve ``[nº da issue]`` ou ``[]``."""
+    from roboto.app.doc_audit import format_demote_body, load_config, now_date, scan_repo
+
+    cfg = load_config(workdir)
+    por_doc = scan_repo(workdir, cfg, now=now_date(now))
+    candidatos = {doc: sm for doc, sm in por_doc.items() if len(sm) >= limiar}
+    if not candidatos:
+        return []
+    titulo = "[doc-audit] docs com prosa transitória (candidatos a demote)"
+    abertas = await github.list_open_issues_full(repo, limit=200)
+    if isinstance(abertas, Ok) and any(i.title == titulo for i in abertas.value):
+        return []  # idempotente: já há uma issue aberta p/ a auditoria
+    res = await github.create_issue(repo, titulo, format_demote_body(candidatos, limiar=limiar))
+    if not isinstance(res, Ok):
+        return []
+    numero = res.value.id.number
+    logging.getLogger(__name__).info(
+        "doc-audit: %d doc(s) com prosa transitória acima do limiar → issue #%d",
+        len(candidatos), numero,
+    )
+    return [numero]
