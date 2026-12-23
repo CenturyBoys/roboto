@@ -2361,6 +2361,116 @@ def console_routes(
             return JSONResponse({"error": "not found"}, status_code=404)
         return JSONResponse({"ok": True})
 
+    # limiares do agente de higiene (#472): disco/cache/worktree/intervalo. O GET lê o os.environ
+    # (fonte viva; semeado pelo app_config no boot). O PUT persiste no app_config + aplica no env
+    # → vale no PRÓXIMO tick periódico sem reiniciar o daemon.
+    _HYGIENE_DEFAULTS = {
+        "ROBOTO_DISK_GC_PCT": "85.0",
+        "ROBOTO_BUILD_CACHE_CAP_GB": "20.0",
+        "ROBOTO_WORKTREE_MAX_AGE_DAYS": "7",
+        "ROBOTO_HYGIENE_INTERVAL_S": "1800",
+    }
+
+    def _hygiene_state() -> dict[str, object]:
+        return {
+            "disk_gc_pct": float(os.environ.get("ROBOTO_DISK_GC_PCT", "85.0") or "85.0"),
+            "build_cache_cap_gb": float(
+                os.environ.get("ROBOTO_BUILD_CACHE_CAP_GB", "20.0") or "20.0"
+            ),
+            "worktree_max_age_days": int(
+                os.environ.get("ROBOTO_WORKTREE_MAX_AGE_DAYS", "7") or "7"
+            ),
+            "hygiene_interval_s": int(
+                os.environ.get("ROBOTO_HYGIENE_INTERVAL_S", "1800") or "1800"
+            ),
+        }
+
+    async def hygiene_get(request: Request) -> JSONResponse:
+        if _unauthorized(request):
+            return JSONResponse({"error": "unauthorized"}, status_code=401)
+        return JSONResponse(_hygiene_state())
+
+    async def hygiene_set(request: Request) -> JSONResponse:
+        # Persiste no app_config + aplica no os.environ — vale no PRÓXIMO tick (sem restart).
+        # O intervalo do `run_periodic` foi fixado no boot; muda o limiar/capping em tempo real.
+        if _unauthorized(request):
+            return JSONResponse({"error": "unauthorized"}, status_code=401)
+        payload = await request.json()
+        if not isinstance(payload, dict):
+            return JSONResponse({"error": "payload inválido"}, status_code=400)
+        updates: dict[str, str] = {}
+        if "disk_gc_pct" in payload:
+            try:
+                v = float(payload["disk_gc_pct"])
+            except (TypeError, ValueError):
+                return JSONResponse(
+                    {"error": f"disk_gc_pct inválido: {payload['disk_gc_pct']!r}"},
+                    status_code=400,
+                )
+            if not (50.0 <= v <= 99.0):
+                return JSONResponse(
+                    {"error": f"disk_gc_pct fora do intervalo [50, 99]: {v}"},
+                    status_code=400,
+                )
+            updates["ROBOTO_DISK_GC_PCT"] = str(v)
+        if "build_cache_cap_gb" in payload:
+            try:
+                v = float(payload["build_cache_cap_gb"])
+            except (TypeError, ValueError):
+                return JSONResponse(
+                    {"error": f"build_cache_cap_gb inválido: {payload['build_cache_cap_gb']!r}"},
+                    status_code=400,
+                )
+            if v < 1.0:
+                return JSONResponse(
+                    {"error": f"build_cache_cap_gb mínimo é 1 GB: {v}"},
+                    status_code=400,
+                )
+            updates["ROBOTO_BUILD_CACHE_CAP_GB"] = str(v)
+        if "worktree_max_age_days" in payload:
+            try:
+                v_int = int(payload["worktree_max_age_days"])
+            except (TypeError, ValueError):
+                return JSONResponse(
+                    {
+                        "error": (
+                            f"worktree_max_age_days inválido: "
+                            f"{payload['worktree_max_age_days']!r}"
+                        )
+                    },
+                    status_code=400,
+                )
+            if v_int < 1:
+                return JSONResponse(
+                    {"error": f"worktree_max_age_days mínimo é 1 dia: {v_int}"},
+                    status_code=400,
+                )
+            updates["ROBOTO_WORKTREE_MAX_AGE_DAYS"] = str(v_int)
+        if "hygiene_interval_s" in payload:
+            try:
+                v_int = int(payload["hygiene_interval_s"])
+            except (TypeError, ValueError):
+                return JSONResponse(
+                    {
+                        "error": (
+                            f"hygiene_interval_s inválido: {payload['hygiene_interval_s']!r}"
+                        )
+                    },
+                    status_code=400,
+                )
+            if v_int < 60:
+                return JSONResponse(
+                    {"error": f"hygiene_interval_s mínimo é 60 s: {v_int}"},
+                    status_code=400,
+                )
+            updates["ROBOTO_HYGIENE_INTERVAL_S"] = str(v_int)
+        if not updates:
+            return JSONResponse({"error": "nenhum campo reconhecido"}, status_code=400)
+        for env_key, val in updates.items():
+            os.environ[env_key] = val
+        await store.set_app_config(updates, datetime.now(UTC))
+        return JSONResponse(_hygiene_state())
+
     return [
         *shell_routes(),
         Route("/healthz", healthz),
@@ -2441,6 +2551,8 @@ def console_routes(
         Route("/secret-allowlist", secret_allowlist_list),
         Route("/secret-allowlist", secret_allowlist_add, methods=["POST"]),
         Route("/secret-allowlist/{entry_id:str}", secret_allowlist_delete, methods=["DELETE"]),
+        Route("/hygiene", hygiene_get),
+        Route("/hygiene", hygiene_set, methods=["PUT"]),
     ]
 
 

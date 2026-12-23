@@ -431,3 +431,19 @@ export const saveSetup = (values: Record<string, string>) =>
     headers: { 'content-type': 'application/json' },
     body: JSON.stringify({ values }),
   })
+
+// Limiares do agente de higiene (#472): disco/cache/worktree/intervalo. GET lê o estado atual;
+// PUT persiste no app_config + os.environ (vale no PRÓXIMO tick, sem reiniciar o daemon).
+export interface HygieneConfig {
+  disk_gc_pct: number
+  build_cache_cap_gb: number
+  worktree_max_age_days: number
+  hygiene_interval_s: number
+}
+export const getHygiene = () => api<HygieneConfig>('/hygiene')
+export const setHygiene = (patch: Partial<HygieneConfig>) =>
+  api<HygieneConfig>('/hygiene', {
+    method: 'PUT',
+    headers: { 'content-type': 'application/json' },
+    body: JSON.stringify(patch),
+  })

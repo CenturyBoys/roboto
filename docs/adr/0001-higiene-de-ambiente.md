@@ -65,12 +65,30 @@ nunca o de terceiro; e o `service_provision` já usa `rm -fv` para não acumular
 Containers RODANDO, imagens EM USO e worktree/clone ATIVO (run vivo) nunca são tocados; em dúvida,
 PULA e loga.
 
+### 6. Configuração ao vivo via cockpit (aba Comportamento, #472)
+
+Os quatro limiares são editáveis **sem reiniciar o daemon** pela aba **Comportamento** do cockpit
+(`HygieneControl`). O backend expõe `GET /hygiene` (lê `os.environ`) e `PUT /hygiene` (persiste em
+`app_config` + aplica ao `os.environ`) — o próximo tick periódico já usa o novo valor. Os campos e
+seus intervalos válidos:
+
+| Campo no PUT | Env | Mínimo |
+|---|---|---|
+| `disk_gc_pct` | `ROBOTO_DISK_GC_PCT` | 50–99 % |
+| `build_cache_cap_gb` | `ROBOTO_BUILD_CACHE_CAP_GB` | ≥ 1 GB |
+| `worktree_max_age_days` | `ROBOTO_WORKTREE_MAX_AGE_DAYS` | ≥ 1 dia |
+| `hygiene_interval_s` | `ROBOTO_HYGIENE_INTERVAL_S` | ≥ 60 s |
+
+> O intervalo do `run_periodic` é fixado no boot; alterar `hygiene_interval_s` em runtime aplica a
+> partir do próximo reinício. Os demais (limiares e tetos) valem imediatamente.
+
 ## Consequências
 
 - A frota se auto-limpa por limiar antes de estourar o disco, sem intervenção humana e sem risco a
   dados de outros projetos na mesma máquina.
 - O Monitor mostra a última limpeza ("🧹 Última limpeza: há 12 min · liberou 3.4 GB"), fechando o
   laço de visibilidade (#467/#468).
+- Os limiares são ajustáveis ao vivo pelo cockpit (aba Comportamento) sem restart (#472).
 - Trade-off aceito: o build cache é mantido sob teto (algumas builds podem ficar frias após uma
   poda) e o reaper é conservador (lixo muito recente sobrevive) — preferimos segurança a agressão.
 - Docker/disco ausentes degradam para no-op (log), nunca derrubam o daemon.
