@@ -24,6 +24,7 @@ from roboto.app.live_secret_allowlist import LiveSecretAllowlist
 from roboto.app.loops import (
     poll_tick,
     process_clone_reaper,
+    process_doc_audit_tick,
     process_driver_tick,
     process_hygiene_tick,
     process_postmortem_tick,
@@ -948,6 +949,22 @@ async def _run_daemon(config: Config, store: Store) -> None:
                 janela_dias=_pm_janela, limiar_minimo=_pm_limiar,
             )
 
+        # AUDITORIA DE DOC (Tier 2 da skill demote-docs): varre os docs canônicos do repo-alvo por
+        # prosa TRANSITÓRIA (regex calibradas, sem LLM) e rascunha UMA issue de demote (idempotente)
+        # se algum doc passa do limiar. Corta o imposto de contexto que o fleet paga lendo docs
+        # poluídos. Intervalo folgado (doc muda devagar). ROBOTO_DOC_AUDIT=0 desliga.
+        _da_on = os.environ.get("ROBOTO_DOC_AUDIT", "1") not in ("0", "off", "false", "no")
+        _da_limiar = int(os.environ.get("ROBOTO_DOC_AUDIT_MIN", "3") or "3")
+        _da_interval = float(os.environ.get("ROBOTO_DOC_AUDIT_INTERVAL", "21600") or "21600")
+
+        async def _run_doc_audit() -> None:
+            if not _da_on or not _pm_repo:
+                return
+            await process_doc_audit_tick(
+                store, _issue_provider, tenant=config.tenant, repo=_pm_repo,
+                workdir=f"/work/{_pm_repo}", now=_now(), limiar=_da_limiar,
+            )
+
         # autoclose: completo+0 lacunas → fecha o épico; lacuna → abre follow-up. DEFAULT OFF
         # (opt-in): criar issue nova = ação de escopo. Mesmo ligado, o circuit-breaker (max_fu)
         # para após N e escala pro humano. O veredito agora vem do MOTOR LENDO O CÓDIGO (não do
@@ -1032,6 +1049,7 @@ async def _run_daemon(config: Config, store: Store) -> None:
         tasks.append(run_periodic(_run_graph_doctor, 90.0, stop))  # cura stale blocks (grafo)
         tasks.append(run_periodic(_run_fleet_health, 120.0, stop))  # saúde da frota #476 (lê+loga)
         tasks.append(run_periodic(_run_postmortem, _pm_interval, stop))  # post-mortem #477
+        tasks.append(run_periodic(_run_doc_audit, _da_interval, stop))  # doc-audit (demote-docs T2)
         tasks.append(run_periodic(_run_epic_closing, 300.0, stop))  # parecer de fechamento de épico
         tasks.append(run_periodic(_run_budget_guard, 120.0, stop))  # kill-switch budget (anti-burn)
         tasks.append(run_periodic(_run_token_sync, 90.0, stop))  # auto-refresh token assinatura (O)

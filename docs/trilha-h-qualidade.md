@@ -249,6 +249,22 @@ issue de harness com a evidência (**idempotente** pelo título — não reabre)
 artefato**; a correção da causa segue o gate humano. `ROBOTO_POSTMORTEM_WINDOW_DAYS`/`_MIN`/
 `_INTERVAL` configuram; o repo-alvo da issue é o `default_repo` (o repo do fleet).
 
+### Auditoria de doc — corta o imposto de contexto (skill `demote-docs`, Tier 2)
+
+Doc-base vira "diário" (status de PR morto, "estamos migrando", changelog embutido) e o agente lê
+isso como vigente — **imposto de contexto** (mais token, mais alucinação). Um tick determinístico
+(`app/doc_audit` + `loops.process_doc_audit_tick`, intervalo folgado) varre os docs canônicos do
+repo-alvo por **prosa transitória** com regex **calibradas** (sem LLM) e, se algum doc passa do
+limiar, abre **uma** issue de demote (idempotente pelo título) com os achados `arquivo:linha`. É o
+par do `doc-guard`: o guard garante que o doc **existe**; a auditoria garante que fica **enxuto**.
+
+As regras vêm da skill `demote-docs` (validada no próprio roboto). **Calibração precisão-primeiro**
+(falso-positivo destrói a confiança): `FIXME`/`XXX`/`HACK` como palavra e `TODO` só como `TODO:`/
+`TODO(` (nunca `TODO <substantivo>`, que em pt-BR é "todo"); `(#N)` inline é **proveniência**, não
+status vivo; `.docaudit.yml` do repo crava `domain_terms` (vocabulário do produto). **Só diagnostica
+e rascunha** — a reescrita/rebaixamento (Nível 3) é decisão humana. `ROBOTO_DOC_AUDIT=0` desliga;
+`_MIN`/`_INTERVAL` ajustam.
+
 ## 7. Risk-tiering (jev-guard, novo)
 
 Antes do gate humano (merge), o fleet **classifica o risco** da mudança pelos **arquivos tocados** —
