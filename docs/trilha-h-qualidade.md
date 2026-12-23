@@ -261,9 +261,12 @@ par do `doc-guard`: o guard garante que o doc **existe**; a auditoria garante qu
 As regras vêm da skill `demote-docs` (validada no próprio roboto). **Calibração precisão-primeiro**
 (falso-positivo destrói a confiança): `FIXME`/`XXX`/`HACK` como palavra e `TODO` só como `TODO:`/
 `TODO(` (nunca `TODO <substantivo>`, que em pt-BR é "todo"); `(#N)` inline é **proveniência**, não
-status vivo; `.docaudit.yml` do repo crava `domain_terms` (vocabulário do produto). **Só diagnostica
-e rascunha** — a reescrita/rebaixamento (Nível 3) é decisão humana. `ROBOTO_DOC_AUDIT=0` desliga;
-`_MIN`/`_INTERVAL` ajustam.
+status vivo; `.docaudit.yml` do repo crava `domain_terms` (vocabulário do produto). Detecta também o
+**doc-snapshot de progresso** (doc inteiro com tabela densa de `✅`/`🟡`/`❌` + freshness-date vencida
+— apodrece em semanas; `stale_after_days` default curto, 90d), e **pula `archive/`** (doc já rebaixado
+não re-marca). Conteúdo em `crase` é exemplo, não prosa — ignorado. **Só diagnostica e rascunha** — a
+reescrita/rebaixamento (Nível 3) é decisão humana. `ROBOTO_DOC_AUDIT=0` desliga; `_MIN`/`_INTERVAL`
+ajustam.
 
 ## 7. Risk-tiering (jev-guard, novo)
 

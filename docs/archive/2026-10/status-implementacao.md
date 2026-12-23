@@ -1,9 +1,23 @@
-# Status — pesquisa → implementação ⚡
+---
+status: archived
+last_verified: 2026-10-23
+archived: 2026-12-23
+owner_scope: projeto
+note: >-
+  Snapshot de PROGRESSO congelado (PRs #1–#114, out/2026). NÃO é referência vigente — o repo seguiu
+  muito além (ex.: #493). O estado vivo por trilha está em `docs/status.md`; o "o que falta" vive no
+  tracker (issues/milestones). Arquivado na revisão de doc de 2026-12-23 (skill demote-docs, smell #11).
+---
 
-O que do plano (trilhas + decisões D1–D32) **está no sistema** hoje. Legenda:
+# Status — pesquisa → implementação ⚡ (ARQUIVADO)
+
+> ⚠️ **Arquivado em 2026-12-23.** Este é um snapshot de progresso de out/2026 (PRs #1–#114) e NÃO
+> reflete o sistema atual. Para o estado vigente, veja [`../../status.md`](../../status.md) e o tracker.
+
+O que do plano (trilhas + decisões D1–D32) **estava no sistema** em out/2026. Legenda:
 **✅ feito** · **🟡 parcial** · **❌ não** (desenhado, não construído).
 
-> Fonte: código em `src/roboto` (PRs #1–#114). Atualizar quando mudar. Última revisão: 2026-10-23.
+> Fonte: código em `src/roboto` (PRs #1–#114). Última revisão: 2026-10-23.
 
 ## Fundação (D1–D11)
 

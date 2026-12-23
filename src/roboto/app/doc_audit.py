@@ -30,6 +30,7 @@ class SmellKind(StrEnum):
     changelog = "changelog"            # #4: seção de changelog/histórico de mudanças
     progresso = "progresso"            # #1: narração de migração/refatoração em curso
     data_stale = "data_stale"          # freshness-date vencida ("última revisão: AAAA-MM-DD")
+    snapshot_progresso = "snapshot_progresso"  # #11: doc INTEIRO é snapshot de progresso
 
 
 @dataclass(frozen=True)
@@ -45,7 +46,10 @@ class DocAuditConfig:
     canonical_globs: tuple[str, ...] = ("docs/**/*.md", "AGENTS.md")
     domain_terms: frozenset[str] = frozenset()
     agent_index: str = "AGENTS.md"
-    stale_after_days: int = 180  # freshness-date mais velha que isto → smell data_stale
+    # freshness-date mais velha que isto → data_stale. Default curto: status apodrece em semanas;
+    # referência quer folgado → override no `.docaudit.yml` quando o repo tem docs de status.
+    stale_after_days: int = 90
+    snapshot_markers_min: int = 8  # #11: >= isto marcadores de status + frase → doc-snapshot
 
 
 # --- regras calibradas (ver demote-docs/reference/taxonomy.md) --------------------------------
@@ -78,6 +82,15 @@ _RE_FRESHNESS = re.compile(
     r"(?:[úu]ltima\s+revis[ãa]o|last\s+(?:reviewed|updated))[:\s]+(\d{4})-(\d{2})-(\d{2})",
     re.IGNORECASE,
 )
+# #11 (doc-level): muitos marcadores de status + frase de corte-no-tempo = snapshot de progresso.
+_RE_STATUS_MARK = re.compile(r"[✅🟡❌🟢🔴⚪]")
+_RE_SNAPSHOT_PHRASE = re.compile(
+    r"est[áa]\s+no\s+sistema|o\s+que\s+(?:do\s+plano\s+)?falta|o\s+que\s+est[áa]\s+feito",
+    re.IGNORECASE,
+)
+# conteúdo entre crases é EXEMPLO/referência, não prosa — some antes de casar os smells de linha
+# (senão o doc que DOCUMENTA os smells, com `TODO:`/`aguardando merge` em exemplo, se auto-marca).
+_RE_INLINE_CODE = re.compile(r"`[^`]*`")
 
 _LINE_RULES: tuple[tuple[SmellKind, re.Pattern[str]], ...] = (
     (SmellKind.changelog, _RE_CHANGELOG),
@@ -93,16 +106,26 @@ def scan_text(
     *,
     domain_terms: frozenset[str] = frozenset(),
     now: date | None = None,
-    stale_after_days: int = 180,
+    stale_after_days: int = 90,
+    snapshot_markers_min: int = 8,
 ) -> list[DocSmell]:
     """Varre o texto de UM doc e devolve os smells (com ``file:line``). PURO — sem I/O. Um hit cujo
     token esteja em ``domain_terms`` (vocabulário do produto) é descartado. ``now`` (opcional) liga
-    a checagem de freshness-date vencida."""
+    a checagem de freshness-date vencida. Também detecta o smell #11 (doc-level): muitos marcadores
+    de status + frase de corte-no-tempo = o doc INTEIRO é snapshot de progresso."""
     terms = {t.lower() for t in domain_terms}
     out: list[DocSmell] = []
+    # #11 (doc-level, antes das linhas): tabela densa de status (✅/🟡/❌) + frase de snapshot.
+    marcadores = len(_RE_STATUS_MARK.findall(text))
+    if marcadores >= snapshot_markers_min and _RE_SNAPSHOT_PHRASE.search(text):
+        out.append(DocSmell(
+            kind=SmellKind.snapshot_progresso, file=path, line=1,
+            excerpt=f"doc é snapshot de progresso ({marcadores} marcadores de status) — arquivar",
+        ))
     for n, raw in enumerate(text.splitlines(), start=1):
+        limpa = _RE_INLINE_CODE.sub(" ", raw)  # tira exemplos em `crase` antes de casar a prosa
         for kind, rex in _LINE_RULES:
-            m = rex.search(raw)
+            m = rex.search(limpa)
             if m is None:
                 continue
             if m.group(0).lower().strip(":(") in terms:
@@ -143,6 +166,7 @@ def load_config(root: str) -> DocAuditConfig:
     terms = data.get("domain_terms")
     idx = data.get("agent_index")
     stale = data.get("stale_after_days")
+    snap = data.get("snapshot_markers_min")
     return DocAuditConfig(
         canonical_globs=(
             tuple(str(g) for g in globs) if isinstance(globs, list) and globs
@@ -153,6 +177,7 @@ def load_config(root: str) -> DocAuditConfig:
         ),
         agent_index=str(idx) if isinstance(idx, str) and idx else base.agent_index,
         stale_after_days=int(stale) if isinstance(stale, int) else base.stale_after_days,
+        snapshot_markers_min=int(snap) if isinstance(snap, int) else base.snapshot_markers_min,
     )
 
 
@@ -170,6 +195,8 @@ def scan_repo(
             if not fp.is_file() or fp in seen:
                 continue
             seen.add(fp)
+            if "/archive/" in f"/{fp.as_posix()}/":
+                continue  # docs já ARQUIVADOS saíram do índice — não re-flagar o que foi rebaixado
             try:
                 text = fp.read_text(encoding="utf-8")
                 rel = str(fp.relative_to(rootp))
@@ -178,6 +205,7 @@ def scan_repo(
             smells = scan_text(
                 text, rel, domain_terms=cfg.domain_terms, now=now,
                 stale_after_days=cfg.stale_after_days,
+                snapshot_markers_min=cfg.snapshot_markers_min,
             )
             if smells:
                 por_doc[rel] = smells

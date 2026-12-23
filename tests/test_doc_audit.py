@@ -70,13 +70,32 @@ def test_data_stale_só_com_now_e_acima_do_limiar() -> None:
     assert scan_text(txt, "d.md", now=date(2026, 7, 1), stale_after_days=180) == []
 
 
+def test_snapshot_progresso_doc_level() -> None:
+    # #11: tabela densa de ✅/🟡/❌ + frase de corte-no-tempo = o doc INTEIRO é snapshot.
+    doc = "O que está no sistema hoje:\n" + "\n".join(f"| D{i} | ✅ |" for i in range(10))
+    assert SmellKind.snapshot_progresso in _kinds(scan_text(doc, "status.md"))
+    # poucos marcadores → não é snapshot
+    assert scan_text("estado: ✅ ✅ pronto", "d.md") == []
+    # muitos marcadores MAS sem frase de snapshot → não marca (anti-falso-positivo)
+    so_marcadores = "\n".join("- ✅ item" for _ in range(10))
+    assert SmellKind.snapshot_progresso not in _kinds(scan_text(so_marcadores, "d.md"))
+
+
+def test_stale_default_agora_90_dias() -> None:
+    # default baixou p/ 90 (status apodrece em semanas): >90 dias → stale no default
+    txt = "Última revisão: 2026-09-01"
+    assert SmellKind.data_stale in _kinds(scan_text(txt, "d.md", now=date(2026, 12, 23)))
+
+
 def test_load_config_default_e_yaml(tmp_path: Path) -> None:
     assert load_config(str(tmp_path)) == DocAuditConfig()  # sem .docaudit.yml → default
     (tmp_path / ".docaudit.yml").write_text(
-        "domain_terms: [WIP, PoC]\nagent_index: AGENTS.md\nstale_after_days: 90\n"
+        "domain_terms: [WIP, PoC]\nagent_index: AGENTS.md\nstale_after_days: 45\n"
+        "snapshot_markers_min: 12\n"
     )
     cfg = load_config(str(tmp_path))
-    assert cfg.domain_terms == frozenset({"WIP", "PoC"}) and cfg.stale_after_days == 90
+    assert cfg.domain_terms == frozenset({"WIP", "PoC"}) and cfg.stale_after_days == 45
+    assert cfg.snapshot_markers_min == 12
 
 
 def test_scan_repo_le_glob_e_agrega(tmp_path: Path) -> None:
