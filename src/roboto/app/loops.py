@@ -564,6 +564,29 @@ async def process_worktree_reaper(
     return out
 
 
+async def process_clone_reaper(
+    store: Store, *, tenant: str, repos: list[str], workdir_root: str = "/work",
+) -> list[str]:
+    """Reaper de CLONE PRINCIPAL órfão (#471): remove clones de repos que saíram de config.repos.
+    Nunca remove enquanto houver run ativo no repo (guard determinístico). Roda no boot + periódico.
+    Devolve a lista de repos removidos."""
+    from roboto.app.workspace import reconcile_clones
+
+    runs = await store.list_runs(tenant, 500)
+    # repos com run não-terminal: o clone não pode ser removido enquanto um run estiver em voo
+    active_run_repos = {
+        r.repo for r in runs
+        if r.state not in (RunState.DONE, RunState.FAILED, RunState.ABANDONED)
+    }
+    log = logging.getLogger(__name__)
+    removed = await reconcile_clones(
+        set(repos), active_run_repos, workdir_root=workdir_root
+    )
+    for repo in removed:
+        log.info("clone-reaper: %s removeu clone de %s", tenant, repo)
+    return removed
+
+
 async def process_hygiene_tick(
     store: Store,
     *,

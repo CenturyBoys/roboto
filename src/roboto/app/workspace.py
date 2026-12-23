@@ -13,6 +13,7 @@ root); aqui só criamos os subdiretórios ``<owner>/`` dentro dele.
 from __future__ import annotations
 
 import asyncio
+import logging
 import os
 import re
 import shutil
@@ -223,6 +224,117 @@ async def reconcile_worktrees(
     for rid in reap:
         await remove_run_worktree(repo, rid, workdir_root=workdir_root)
     return reap
+
+
+# --- reaper de clones principais órfãos (#471) ------------------------------------------------
+# Um clone principal {root}/{owner}/{repo} vaza quando o repo sai de config.repos (tenant
+# descomissionado ou repo removido). Como /work é volume persistente, o clone sobrevive para
+# sempre — ocupa disco e nenhum reaper o tocava. As funções abaixo cobrem esta lacuna.
+
+
+async def list_orphan_clones(
+    active_repos: set[str],
+    *,
+    workdir_root: str = "/work",
+) -> list[str]:
+    """Clones em /work que NÃO correspondem a nenhum repo ativo (candidatos a remoção).
+
+    Varre dois níveis (``owner/`` → ``owner/repo/``) e devolve apenas os paths onde ``.git``
+    existe mas o repo não está em ``active_repos``. Devolve ``"owner/name"`` — sempre dois
+    segmentos, sem barra inicial. Best-effort: ``workdir_root`` ausente ou ilegível retorna
+    ``[]`` sem lançar exceção; erros de leitura por-owner são logados em WARNING e pulados
+    (lista parcial). Não produz paths com ``..`` — só lê o que o OS lista diretamente."""
+    log = logging.getLogger(__name__)
+    root = workdir_root.rstrip("/")
+    orphans: list[str] = []
+    try:
+        owners = await asyncio.to_thread(os.listdir, root)
+    except OSError as exc:
+        log.warning("clone-reaper: não conseguiu listar %s — %s", root, exc)
+        return []
+    for owner in owners:
+        # ignora o diretório especial .worktrees (worktrees por-run, não clones principais)
+        if owner.startswith("."):
+            continue
+        owner_dir = os.path.join(root, owner)
+        try:
+            names = await asyncio.to_thread(os.listdir, owner_dir)
+        except OSError as exc:
+            log.warning("clone-reaper: não conseguiu listar %s — %s", owner_dir, exc)
+            continue
+        for name in names:
+            repo = f"{owner}/{name}"
+            if repo in active_repos:
+                continue
+            clone_dir = os.path.join(owner_dir, name)
+            if await asyncio.to_thread(_is_cloned, clone_dir):
+                orphans.append(repo)
+    return sorted(orphans)
+
+
+def orphan_clones_to_remove(
+    orphans: list[str], repos_with_active_run: set[str]
+) -> list[str]:
+    """DECISÃO pura: remover apenas os clones órfãos que NÃO têm run ativo.
+    ``repos_with_active_run`` contém ``"owner/repo"`` de qualquer run não-terminal;
+    guard determinístico obrigatório."""
+    return sorted(r for r in orphans if r not in repos_with_active_run)
+
+
+async def remove_orphan_clone(
+    repo: str,
+    *,
+    workdir_root: str = "/work",
+) -> None:
+    """Remove o clone principal + todos os worktrees do repo (best-effort, idempotente).
+
+    Executa ``git worktree prune`` + remoção dos worktrees em ``.worktrees/{repo}/`` ANTES de
+    apagar o clone principal — garante que o git não deixe metadados soltos. Chamada em
+    diretório já removido é no-op (sem erro). Erros de remoção são logados em WARNING e não
+    interrompem a remoção do clone principal (best-effort em cada passo)."""
+    log = logging.getLogger(__name__)
+    # guard: repo deve ser exatamente "owner/name" — rejeita paths malformados (ex.: "../x")
+    # antes de qualquer operação de disco para evitar path traversal acidental.
+    parts = repo.split("/")
+    if len(parts) != 2 or not all(p and p != ".." for p in parts):
+        log.warning("clone-reaper: repo com formato inválido ignorado: %r", repo)
+        return
+    root = workdir_root.rstrip("/")
+    main = f"{root}/{repo}"
+    # remove os worktrees registrados no git antes de apagar o clone (evita metadados soltos)
+    if await asyncio.to_thread(_is_cloned, main):
+        await _git_rc(main, "worktree", "prune")
+    # apaga o diretório .worktrees/{repo}/ (worktrees físicos, registrados ou não)
+    wt_base = f"{root}/.worktrees/{repo}"
+    if await asyncio.to_thread(os.path.isdir, wt_base):
+        try:
+            await asyncio.to_thread(shutil.rmtree, wt_base)
+        except OSError as exc:
+            # best-effort: loga e segue para remover o clone (não abandona por worktrees)
+            log.warning("clone-reaper: falha ao remover worktrees de %s — %s", repo, exc)
+    # apaga o clone principal — idempotente se já ausente
+    if await asyncio.to_thread(os.path.isdir, main):
+        try:
+            await asyncio.to_thread(shutil.rmtree, main)
+        except OSError as exc:
+            log.warning("clone-reaper: falha ao remover clone de %s — %s", repo, exc)
+
+
+async def reconcile_clones(
+    active_repos: set[str],
+    active_run_repos: set[str],
+    *,
+    workdir_root: str = "/work",
+) -> list[str]:
+    """Decisão + execução do reaper de clones principais. Devolve a lista de repos removidos.
+
+    Nunca remove um clone com run ativo, mesmo que o repo não esteja mais em ``config.repos``
+    (guard determinístico). ``active_run_repos`` = ``"owner/repo"`` dos runs não-terminais."""
+    orphans = await list_orphan_clones(active_repos, workdir_root=workdir_root)
+    to_remove = orphan_clones_to_remove(orphans, active_run_repos)
+    for repo in to_remove:
+        await remove_orphan_clone(repo, workdir_root=workdir_root)
+    return to_remove
 
 
 async def ensure_run_worktree(

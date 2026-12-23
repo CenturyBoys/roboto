@@ -23,6 +23,7 @@ from roboto.app.live_models import LiveModels, SwitchableEngine
 from roboto.app.live_secret_allowlist import LiveSecretAllowlist
 from roboto.app.loops import (
     poll_tick,
+    process_clone_reaper,
     process_driver_tick,
     process_hygiene_tick,
     process_postmortem_tick,
@@ -507,6 +508,13 @@ async def _run_daemon(config: Config, store: Store) -> None:
         )
         if _reaped:
             logger.info("worktree-reaper (boot): %s", _reaped)
+        # reaper de clone principal órfão (#471): no boot, remove clones de repos que saíram de
+        # config.repos — repos descomissionados deixavam o clone para sempre em /work.
+        _removidos = await process_clone_reaper(
+            store, tenant=config.tenant, repos=sorted(config.repos)
+        )
+        if _removidos:
+            logger.info("clone-reaper (boot): %s", _removidos)
         # Jev (degrau-2): decide a CRITICIDADE da pesquisa web no refino (trilha I/#222). Vazio =
         # sem Jev → o gate cai no keyword determinístico (degrau-1). Isolado atrás da porta Decider.
         refine_decider: Decider | None = None
@@ -882,6 +890,13 @@ async def _run_daemon(config: Config, store: Store) -> None:
                 store, tenant=config.tenant, repos=sorted(config.repos)
             )
 
+        async def _run_clone_reaper() -> None:
+            # REAPER de clone principal órfão (#471): remove clones de repos que saíram de
+            # config.repos — repos descomissionados deixavam o clone para sempre em /work.
+            await process_clone_reaper(
+                store, tenant=config.tenant, repos=sorted(config.repos)
+            )
+
         async def _run_hygiene() -> None:
             # AGENTE DE HIGIENE periódico (#472): monitora o disco e, SÓ quando aperta (≥ GC_PCT),
             # roda o GC do docker + o reaper de worktrees velhos — DETERMINÍSTICO (limiar, nunca
@@ -1022,6 +1037,7 @@ async def _run_daemon(config: Config, store: Store) -> None:
         tasks.append(run_periodic(_run_token_sync, 90.0, stop))  # auto-refresh token assinatura (O)
         tasks.append(run_periodic(_run_stall_watchdog, 60.0, stop))  # mata run zumbi + grava motivo
         tasks.append(run_periodic(_run_worktree_reaper, 300.0, stop))  # recolhe worktree órfão
+        tasks.append(run_periodic(_run_clone_reaper, 300.0, stop))  # remove clone órfão (#471)
         _hygiene_s = float(os.environ.get("ROBOTO_HYGIENE_INTERVAL_S", "1800") or "1800")
         tasks.append(run_periodic(_run_hygiene, _hygiene_s, stop))  # higiene por limiar (#472)
         tasks.append(run_periodic(_run_tree_snapshot, 30.0, stop))  # snapshot do mapa (#389)
