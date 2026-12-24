@@ -1,0 +1,84 @@
+<section class="hero">
+  <div class="bolt-big">⚡</div>
+  <h1>Potter — Continuous Development</h1>
+  <p class="tagline">"Every PR is born with a scar."</p>
+  <p class="lede"><strong>Potter</strong> (repository <code>roboto</code>) is a <strong>fleet of agents</strong>
+  that covers the entire software development lifecycle, using the <strong>forge</strong> (GitHub by default) as
+  its substrate: the <em>issue</em> is the source of truth and <em>PR&nbsp;+&nbsp;CI</em> is the feedback loop.
+  First-class goals: <strong>token economy</strong> and short sessions instead of giant contexts.</p>
+  <div class="cta-row">
+    <a class="btn btn-primary" href="overview.html">Overview →</a>
+    <a class="btn btn-ghost" href="architecture.html">Architecture</a>
+    <a class="btn btn-ghost" href="evidence-map.html">Architecture Evidence Map</a>
+  </div>
+</section>
+
+<div class="admonition note">
+  <div class="adm-title">ℹ️ About this documentation</div>
+  <p>This portal is the result of <strong>reverse-engineering the code</strong> at commit <code>7589073</code>.
+  Every technical claim is traceable in the <a href="evidence-map.html">Architecture Evidence Map</a> (AEM) —
+  file, symbol, test and configuration. We distinguish what is <strong>implemented</strong>, what is
+  <strong>configurable</strong>, what is <strong>planned</strong> and what is a <strong>proposal</strong>, and we
+  keep evidence confidence (CONFIRMED / PARTIAL / UNVERIFIED) separate from implementation status.</p>
+</div>
+
+<h2>The loop, in one sentence</h2>
+<p>An actionable <strong>issue</strong> (one that passes the DoR gate) becomes a <strong>run</strong> in the
+orchestrator → the <strong>engine</strong> implements it in an isolated worktree → opens a <strong>PR</strong>
+(draft) → <strong>review (≠ author)</strong> → if rejected, it <strong>corrects</strong> → a human
+<strong>merges</strong> (gate). Everything is traceable in the <strong>cockpit</strong> and projected as state
+(<code>status:*</code>) onto the issue itself.</p>
+
+{{DIAG:DIAG-IMPL-FLOW}}
+
+<h2>Guiding principles (proven in code)</h2>
+<div class="card-grid">
+  <div class="card"><div class="card-icon">⚙️</div><div class="card-title">Determinism first</div>
+    <div class="card-desc">The orchestrator core never calls an LLM; CI is the judge of "done". {{AEM:ADR-001}}</div></div>
+  <div class="card"><div class="card-icon">🔌</div><div class="card-title">Platform-agnostic</div>
+    <div class="card-desc">Forge and issue-provider are ports with adapters (GitHub, GitLab, Jira…). {{AEM:ADR-005}}</div></div>
+  <div class="card"><div class="card-icon">👁️</div><div class="card-title">The generator doesn't validate</div>
+    <div class="card-desc">The reviewer is always a different agent/model than the author. {{AEM:ADR-002}}</div></div>
+  <div class="card"><div class="card-icon">🔎</div><div class="card-title">Decide with real evidence</div>
+    <div class="card-desc">The harness feeds code, CI and conflict state to whoever evaluates. {{AEM:ADR-003}}</div></div>
+  <div class="card"><div class="card-icon">🙋</div><div class="card-title">Human gate</div>
+    <div class="card-desc">Merge, deploy and destructive actions never without a human. {{AEM:ADR-004}}</div></div>
+  <div class="card"><div class="card-icon">💸</div><div class="card-title">Model right-sizing</div>
+    <div class="card-desc">Cheap-first ladder: deterministic → Jev → frontier. {{AEM:ADR-008}}</div></div>
+</div>
+
+<h2>Maturity legend</h2>
+<p>Across the portal, each mechanism carries two independent labels — <strong>status</strong> (maturity) and
+<strong>confidence</strong> (strength of the examined evidence):</p>
+<div class="status-legend">
+  <span class="badge st-implemented">IMPLEMENTED</span>
+  <span class="badge st-configurable">CONFIGURABLE</span>
+  <span class="badge st-planned">PLANNED</span>
+  <span class="badge st-proposal">PROPOSAL</span>
+  <span class="badge cf cf-confirmed">CONFIRMED</span>
+  <span class="badge cf cf-partial">PARTIAL</span>
+  <span class="badge cf cf-unverified">UNVERIFIED</span>
+</div>
+
+<h2>Where to go next</h2>
+<div class="card-grid">
+  <a class="card" href="overview.html"><div class="card-title">Overview</div>
+    <div class="card-desc">What it is, the problems it solves, concepts and technologies.</div></a>
+  <a class="card" href="architecture.html"><div class="card-title">Architecture</div>
+    <div class="card-desc">Components, responsibilities and how they relate.</div></a>
+  <a class="card" href="execution-model.html"><div class="card-title">Execution model</div>
+    <div class="card-desc">Container, processes, engine, worktree isolation.</div></a>
+  <a class="card" href="workflows.html"><div class="card-title">Workflows</div>
+    <div class="card-desc">Refine, implement, review, breakdown, merge.</div></a>
+  <a class="card" href="security-isolation.html"><div class="card-title">Security &amp; isolation</div>
+    <div class="card-desc">Trust boundaries; what the harness controls and what it doesn't.</div></a>
+  <a class="card" href="evidence-map.html"><div class="card-title">Evidence Map</div>
+    <div class="card-desc">101 records linking every claim to the code.</div></a>
+</div>
+
+<div class="admonition warn">
+  <div class="adm-title">⚠️ License</div>
+  <p>The repository <strong>declares no license</strong> (there is no <code>LICENSE</code> file and no license
+  field in <code>pyproject.toml</code>). Therefore no license can be assumed for the code or for this
+  documentation — see <a href="limitations.html">Limitations</a>. No rights holder was invented.</p>
+</div>

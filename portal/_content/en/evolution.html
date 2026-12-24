@@ -1,0 +1,52 @@
+<h1>Analysis &amp; evolution</h1>
+<p>A section separate from the descriptive documentation: critical architectural analysis and evolution
+opportunities. Each item distinguishes a <strong>proven observation</strong>, a <strong>hypothesis</strong> and a
+<strong>recommendation</strong>, with the affected component, the impact and a degree of certainty. <strong>Nothing
+is implemented here</strong> (plan §11).</p>
+
+<h2>Strengths (observed)</h2>
+<ul>
+<li><strong>Determinism in the core</strong>: the orchestrator does not call an LLM; the LLM is pushed into the
+adapters. This reduces non-determinism and eases testing. {{AEM:ADR-001}}</li>
+<li><strong>Consistent ports &amp; adapters</strong>: issue ⊥ PR, forge-agnostic with a byte-identical invariant.
+Real extensibility. {{AEM:ADR-005}}</li>
+<li><strong>Layered safeguards</strong>: timeouts, watchdogs, backoff, dead-letter, budget kill-switch, model guard
+— the fleet degrades instead of dying silently. {{AEM:FLOW-013}}</li>
+</ul>
+
+<h2>Evolution opportunities</h2>
+<div class="table-wrap"><table class="data">
+<thead><tr><th>ID</th><th>Opportunity</th><th>Component</th><th>Possible approach</th><th>Certainty</th></tr></thead>
+<tbody>
+<tr><td>OPP-01</td><td><span class="badge st-proposal">PROPOSAL</span> Reduce the host Docker socket surface</td><td>Execution {{AEM:SEC-010}}</td><td>Rootless Docker, a socket proxy with an allowlist, or a dedicated per-run runner.</td><td>Hypothesis</td></tr>
+<tr><td>OPP-02</td><td><span class="badge st-proposal">PROPOSAL</span> Real sandbox for agent code</td><td>Engine {{AEM:SEC-013}}</td><td>Per-action gate in codex/aider too; seccomp/gVisor/microVM per run.</td><td>Recommendation</td></tr>
+<tr><td>OPP-03</td><td><span class="badge st-proposal">PROPOSAL</span> Real cost per model/account</td><td>Observability {{AEM:DATA-004}}</td><td>A price table per model and the real provider when recording the engine's <code>llm_call</code>.</td><td>Observation</td></tr>
+<tr><td>OPP-04</td><td><span class="badge st-proposal">PROPOSAL</span> Exportable tracing/metrics</td><td>Observability</td><td>OpenTelemetry on the ticks and model calls; run↔executions correlation.</td><td>Recommendation</td></tr>
+<tr><td>OPP-05</td><td><span class="badge st-proposal">PROPOSAL</span> Explicit retention policy</td><td>Persistence {{AEM:DATA-010}}</td><td>TTL/archival for <code>run</code>, <code>llm_call</code>, <code>outbox</code> beyond the current pruning.</td><td>Observation</td></tr>
+<tr><td>OPP-06</td><td><span class="badge st-planned">PLANNED</span> Live GitLab (pipeline push→CI, opt-in)</td><td>Forge {{AEM:INT-002}}</td><td>Already marked TODO in the code; complete the Pipeline Hook and filtering.</td><td>Observation</td></tr>
+</tbody>
+</table></div>
+
+<h2>Risks and fragilities (with evidence)</h2>
+<ul>
+<li><strong>Security point of attention</strong> — the "agent code + host socket" combination concentrates risk in
+the container. Proven observation; mitigation is proposed (OPP-01/02). {{AEM:SEC-010}} {{AEM:SEC-013}}</li>
+<li><strong>Coupling to the engine path in cost audit</strong> — approximate cost may distort the budget
+kill-switch in multi-model scenarios. Hypothesis. {{AEM:DATA-004}} {{AEM:SEC-012}}</li>
+<li><strong>Coverage against live services</strong> — confidence on forge/OAuth paths is PARTIAL; a contract/live
+test would close the gap. Observation. {{AEM:INT-001}} {{AEM:SEC-009}}</li>
+</ul>
+
+<h2>What is NOT a problem (clarifications)</h2>
+<ul>
+<li>The absence of a "steps/workflow" table is <em>design</em>, not a gap: steps are a run's <code>agent</code>. {{AEM:ARCH-003}}</li>
+<li>The native-issue markdown mirror tolerating errors is <em>design</em>: Postgres is the truth. {{AEM:DATA-006}}</li>
+<li>Counting only <code>running</code> in WIP was a deliberate deadlock fix. {{AEM:CFG-006}}</li>
+</ul>
+
+<div class="admonition note">
+  <div class="adm-title">ℹ️ Method</div>
+  <p>This analysis starts from the Evidence Map's evidence. "Observation" = supported by code; "Hypothesis" = a
+  plausible reading to verify; "Recommendation" = an improvement suggestion. No product change was made in this
+  activity.</p>
+</div>

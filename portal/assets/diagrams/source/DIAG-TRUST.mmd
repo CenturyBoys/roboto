@@ -1,0 +1,19 @@
+%% DIAG-TRUST — Trust boundaries
+%% Q: Who trusts whom, and where are the boundaries?
+%% AEM: SEC-001, SEC-010, SEC-013, SEC-007
+flowchart TB
+  subgraph untrusted["Não confiável"]
+    net["Internet / provedores LLM"]
+    agentcode["Código gerado por agente"]
+  end
+  subgraph container["Container (roboto, não-root)"]
+    daemon["Daemon"]
+    engine["Motor"]
+  end
+  subgraph hostb["Host"]
+    sock{{"docker.sock"}}
+  end
+  net -->|TLS| engine
+  agentcode -->|executa| engine
+  engine -.->|controle ~root| sock
+  daemon -->|bearer| user(["Operador"])

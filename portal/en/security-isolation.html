@@ -1,0 +1,164 @@
+<!DOCTYPE html>
+<html lang="en" data-base="." data-root="security-isolation">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Security &amp; isolation — Potter ⚡</title>
+<meta name="description" content="This page describes the real security controls and trust boundaries , distinguishing what the harness controls from what depends on the container/OS/provid">
+<link rel="icon" type="image/svg+xml" href="../assets/favicon.svg">
+<link rel="stylesheet" href="../assets/css/main.css">
+<link rel="stylesheet" href="../assets/css/layout.css">
+<link rel="stylesheet" href="../assets/css/components.css">
+<link rel="stylesheet" href="../assets/css/diagrams.css">
+<link rel="stylesheet" href="../assets/css/responsive.css">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&family=JetBrains+Mono:wght@400;600&display=swap" rel="stylesheet">
+</head>
+<body>
+<a class="skip-link" href="#main">Skip to content</a>
+<header class="site-header">
+  <button id="nav-toggle" class="nav-toggle" aria-label="Menu" aria-expanded="false">☰</button>
+  <a class="brand" href="index.html"><span class="bolt">⚡</span> Potter</a>
+  <div class="header-spacer"></div>
+  <div class="header-actions">
+    <div class="lang-switch" role="group" aria-label="Language">
+      <a href="../pt/security-isolation.html" class="" hreflang="pt">PT</a>
+      <a href="../en/security-isolation.html" class="active" hreflang="en">EN</a>
+    </div>
+    <button id="theme-toggle" class="icon-btn" aria-label="Toggle theme">◐</button>
+    <a class="icon-btn" href="https://github.com/CenturyBoys/roboto" target="_blank" rel="noopener" aria-label="Repository">↗</a>
+  </div>
+</header>
+<div id="sidebar-backdrop" class="sidebar-backdrop"></div>
+<div class="layout">
+  <nav id="sidebar" class="sidebar" aria-label="Potter">
+    <div class="nav-search">
+      <input id="nav-search-input" type="search" placeholder="Search…" aria-label="Search…" autocomplete="off">
+      <div id="nav-search-results" class="search-results" style="display:none"></div>
+    </div>
+    <div class="nav-section"><div class="nav-title">Start</div>
+<a class="nav-link" href="index.html">Portal home</a>
+<a class="nav-link" href="overview.html">Overview</a>
+</div>
+<div class="nav-section"><div class="nav-title">Architecture</div>
+<a class="nav-link" href="architecture.html">Architecture</a>
+<a class="nav-link" href="execution-model.html">Execution model</a>
+<a class="nav-link" href="persistence-observability.html">Persistence &amp; observability</a>
+<a class="nav-link" href="diagrams.html">Diagram catalog</a>
+</div>
+<div class="nav-section"><div class="nav-title">Security &amp; data</div>
+<a class="nav-link active" href="security-isolation.html">Security &amp; isolation</a>
+<a class="nav-link" href="credentials-data.html">Credentials &amp; data</a>
+</div>
+<div class="nav-section"><div class="nav-title">Capabilities</div>
+<a class="nav-link" href="agents.html">Agents</a>
+<a class="nav-link" href="tools.html">Tools</a>
+<a class="nav-link" href="workflows.html">Workflows</a>
+<a class="nav-link" href="task-board.html">Task board</a>
+<a class="nav-link" href="git-integration.html">Git integration</a>
+<a class="nav-link" href="failure-recovery.html">Failure &amp; recovery</a>
+</div>
+<div class="nav-section"><div class="nav-title">Operations</div>
+<a class="nav-link" href="configuration.html">Configuration</a>
+</div>
+<div class="nav-section"><div class="nav-title">Reference</div>
+<a class="nav-link" href="evidence-map.html">Architecture Evidence Map</a>
+<a class="nav-link" href="limitations.html">Known limitations</a>
+<a class="nav-link" href="evolution.html">Analysis &amp; evolution</a>
+<a class="nav-link" href="glossary.html">Glossary</a>
+</div>
+  </nav>
+  <main id="main" class="content">
+    <div class="content-inner">
+      <nav class="breadcrumbs" aria-label="breadcrumb"><a href="index.html">Home</a> <span class="sep">/</span><span>Security &amp; data</span> <span class="sep">/</span><span>Security &amp; isolation</span></nav>
+      <h1>Security &amp; isolation</h1>
+<p>This page describes the <strong>real</strong> security controls and <strong>trust boundaries</strong>,
+distinguishing what the harness controls from what depends on the container/OS/provider. Following plan §3.3, we
+do not claim a "secure sandbox" without showing which controls exist and which threats they mitigate — and we
+point out the known risks.</p>
+
+<h2>Trust boundaries</h2>
+<figure class="figure" data-id="DIAG-TRUST"><div class="fig-head"><p class="fig-title">Trust boundaries <span class="src-ref">(.mmd source: <a href="../assets/diagrams/source/DIAG-TRUST.mmd">DIAG-TRUST.mmd</a>)</span></p><span class="fig-q"><strong>Question:</strong> Who trusts whom, and where are the boundaries?</span><div class="fig-toolbar"><button type="button" data-act="zoom-out" aria-label="zoom out">−</button><button type="button" data-act="zoom-in" aria-label="zoom in">+</button><button type="button" data-act="reset" aria-label="reset">⟳</button><button type="button" data-act="fullscreen" aria-label="fullscreen">⛶</button><button type="button" data-act="svg" aria-label="download SVG">SVG</button></div></div><div class="fig-body"><pre class="mermaid">flowchart TB
+  subgraph untrusted[&quot;Não confiável&quot;]
+    net[&quot;Internet / provedores LLM&quot;]
+    agentcode[&quot;Código gerado por agente&quot;]
+  end
+  subgraph container[&quot;Container (roboto, não-root)&quot;]
+    daemon[&quot;Daemon&quot;]
+    engine[&quot;Motor&quot;]
+  end
+  subgraph hostb[&quot;Host&quot;]
+    sock{{&quot;docker.sock&quot;}}
+  end
+  net --&gt;|TLS| engine
+  agentcode --&gt;|executa| engine
+  engine -.-&gt;|controle ~root| sock
+  daemon --&gt;|bearer| user([&quot;Operador&quot;])</pre></div><figcaption class="fig-caption"><span class="legend-inline">Strong isolation is the CONTAINER/OS's, not the harness's. The engine runs agent-generated code and has host docker-socket access (`-.->` = sensitive boundary ≈ root). See Limitations.</span><div class="fig-refs"><a class="id-chip" href="evidence-map.html#SEC-001">SEC-001</a> <a class="id-chip" href="evidence-map.html#SEC-010">SEC-010</a> <a class="id-chip" href="evidence-map.html#SEC-013">SEC-013</a> <a class="id-chip" href="evidence-map.html#SEC-007">SEC-007</a> </div></figcaption></figure>
+<p>The central conclusion: <strong>strong isolation is the container/OS's, not the harness's</strong>. The engine
+runs agent-generated code and has access to <code>/work</code>, the network and the host Docker socket. The
+harness contributes gates and surface reduction (non-root, token redaction, secret gate, human gate), but does
+not replace a container sandbox.</p>
+
+<h2>Implemented controls</h2>
+<div class="table-wrap"><table class="data">
+<thead><tr><th>Control</th><th>What it does</th><th>Status</th><th>AEM</th></tr></thead>
+<tbody>
+<tr><td>Non-root user</td><td>Daemon and engine run as <code>roboto</code>; browsers in a world-readable path.</td><td><span class="badge st-implemented">IMPL</span></td><td><a class="id-chip" href="evidence-map.html#SEC-001">SEC-001</a></td></tr>
+<tr><td>Console auth</td><td>API requires <code>Bearer CONSOLE_TOKEN</code>; <code>/healthz</code> is public.</td><td><span class="badge st-implemented">IMPL</span></td><td><a class="id-chip" href="evidence-map.html#SEC-002">SEC-002</a></td></tr>
+<tr><td>Webhook verification</td><td>HMAC-SHA256 (GitHub) / flat token (GitLab), constant-time compare.</td><td><span class="badge st-implemented">IMPL</span></td><td><a class="id-chip" href="evidence-map.html#SEC-003">SEC-003</a></td></tr>
+<tr><td>Config cipher</td><td>Opt-in Fernet over the sensitive <code>app_config</code> keys.</td><td><span class="badge st-configurable">CFG</span></td><td><a class="id-chip" href="evidence-map.html#SEC-004">SEC-004</a></td></tr>
+<tr><td>Token redaction</td><td>Strips the token from the URL in any git error before logging.</td><td><span class="badge st-implemented">IMPL</span></td><td><a class="id-chip" href="evidence-map.html#SEC-005">SEC-005</a></td></tr>
+<tr><td>Secret-scan gate</td><td>Scans the diff before push; a leak blocks (audited human override).</td><td><span class="badge st-implemented">IMPL</span></td><td><a class="id-chip" href="evidence-map.html#SEC-006">SEC-006</a></td></tr>
+<tr><td>Tenant isolation</td><td><code>tenant</code> in every table; comes from the server, never the payload.</td><td><span class="badge st-implemented">IMPL</span></td><td><a class="id-chip" href="evidence-map.html#SEC-007">SEC-007</a></td></tr>
+<tr><td>Worktree isolation</td><td>Each run on its own worktree/branch.</td><td><span class="badge st-implemented">IMPL</span></td><td><a class="id-chip" href="evidence-map.html#SEC-008">SEC-008</a></td></tr>
+<tr><td>Isolated OAuth seat</td><td>Subscription barred from the gateway; own volume; a single seat.</td><td><span class="badge st-implemented">IMPL</span></td><td><a class="id-chip" href="evidence-map.html#SEC-009">SEC-009</a></td></tr>
+<tr><td>Human merge gate</td><td>Merge/deploy/destructive never without a human; PR born draft.</td><td><span class="badge st-implemented">IMPL</span></td><td><a class="id-chip" href="evidence-map.html#SEC-011">SEC-011</a></td></tr>
+<tr><td>Autonomy + budget</td><td>careful/normal/free dials; spend kill-switch.</td><td><span class="badge st-configurable">CFG</span></td><td><a class="id-chip" href="evidence-map.html#SEC-012">SEC-012</a></td></tr>
+</tbody>
+</table></div>
+
+<h2>Isolation between…</h2>
+<ul>
+<li><strong>Projects/repos:</strong> separate clones and worktrees per repo under <code>/work</code>; the daemon
+filters by <code>config.repos</code>. <a class="id-chip" href="evidence-map.html#ARCH-015">ARCH-015</a></li>
+<li><strong>Tenants:</strong> one process = one tenant; <code>tenant</code> in every table and in the console
+filter (<code>_owned_run</code>). <a class="id-chip" href="evidence-map.html#SEC-007">SEC-007</a></li>
+<li><strong>Runs:</strong> a git worktree per run; a claim with an advisory lock serializes the same issue. <a class="id-chip" href="evidence-map.html#SEC-008">SEC-008</a></li>
+<li><strong>Sessions/agents:</strong> each run has its own engine session; credential env is applied
+<em>per-run</em> (<code>options.env</code>), never mutating the parent process. <a class="id-chip" href="evidence-map.html#ARCH-005">ARCH-005</a></li>
+<li><strong>Processes/containers:</strong> one container; the target's CI services are sibling containers via the
+host socket — <em>no</em> security boundary between them and the host. <a class="id-chip" href="evidence-map.html#SEC-010">SEC-010</a></li>
+</ul>
+
+<h2>Known risks (points of attention)</h2>
+<div class="admonition danger">
+  <div class="adm-title">⚠ Host Docker socket</div>
+  <p>Mounting <code>/var/run/docker.sock</code> effectively grants root-equivalent control over the host. It is
+  deliberate (running the target's full CI), but it is the most sensitive trust boundary. <a class="id-chip" href="evidence-map.html#SEC-010">SEC-010</a></p>
+</div>
+<div class="admonition danger">
+  <div class="adm-title">⚠ Agent code execution with broad permissions</div>
+  <p>The engine runs LLM-generated code. In <code>claude_code</code> there is a per-action gate; in
+  <code>codex</code>/<code>aider</code> execution is full-auto (no per-action approval). The effective boundary is
+  the container/OS. <a class="id-chip" href="evidence-map.html#SEC-013">SEC-013</a></p>
+</div>
+<p>Both are also catalogued in <a href="limitations.html">Limitations</a> and
+<a href="evolution.html">Evolution</a> with a possible improvement approach.</p>
+
+      <nav class="page-nav"><a class="prev" href="diagrams.html"><span class="dir">Previous</span><span class="ttl">Diagram catalog</span></a><a class="next" href="credentials-data.html"><span class="dir">Next</span><span class="ttl">Credentials &amp; data</span></a></nav>
+    </div>
+  </main>
+  <aside id="toc" class="toc" data-title="On this page" aria-label="On this page"></aside>
+</div>
+<footer class="site-footer">
+  <div class="foot-grid">
+    <div>Reverse-engineering documentation of the <strong>roboto</strong> harness (Potter). Produced by analysing the repository at <code>7589073</code>. No license declared in the repository — see <a href="limitations.html">Limitations</a>.</div>
+    <div><a href="https://github.com/CenturyBoys/roboto" target="_blank" rel="noopener">Repository ↗</a></div>
+  </div>
+</footer>
+<script src="../assets/js/main.js"></script>
+<script src="../assets/js/search.js"></script>
+<script src="https://cdn.jsdelivr.net/npm/mermaid@10.9.1/dist/mermaid.min.js"></script>
+<script src="../assets/js/diagrams.js"></script>
+</body>
+</html>

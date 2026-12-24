@@ -1,0 +1,184 @@
+<!DOCTYPE html>
+<html lang="en" data-base="." data-root="index">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Portal home — Potter ⚡</title>
+<meta name="description" content="&quot;Every PR is born with a scar.&quot;">
+<link rel="icon" type="image/svg+xml" href="../assets/favicon.svg">
+<link rel="stylesheet" href="../assets/css/main.css">
+<link rel="stylesheet" href="../assets/css/layout.css">
+<link rel="stylesheet" href="../assets/css/components.css">
+<link rel="stylesheet" href="../assets/css/diagrams.css">
+<link rel="stylesheet" href="../assets/css/responsive.css">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&family=JetBrains+Mono:wght@400;600&display=swap" rel="stylesheet">
+</head>
+<body>
+<a class="skip-link" href="#main">Skip to content</a>
+<header class="site-header">
+  <button id="nav-toggle" class="nav-toggle" aria-label="Menu" aria-expanded="false">☰</button>
+  <a class="brand" href="index.html"><span class="bolt">⚡</span> Potter</a>
+  <div class="header-spacer"></div>
+  <div class="header-actions">
+    <div class="lang-switch" role="group" aria-label="Language">
+      <a href="../pt/index.html" class="" hreflang="pt">PT</a>
+      <a href="../en/index.html" class="active" hreflang="en">EN</a>
+    </div>
+    <button id="theme-toggle" class="icon-btn" aria-label="Toggle theme">◐</button>
+    <a class="icon-btn" href="https://github.com/CenturyBoys/roboto" target="_blank" rel="noopener" aria-label="Repository">↗</a>
+  </div>
+</header>
+<div id="sidebar-backdrop" class="sidebar-backdrop"></div>
+<div class="layout">
+  <nav id="sidebar" class="sidebar" aria-label="Potter">
+    <div class="nav-search">
+      <input id="nav-search-input" type="search" placeholder="Search…" aria-label="Search…" autocomplete="off">
+      <div id="nav-search-results" class="search-results" style="display:none"></div>
+    </div>
+    <div class="nav-section"><div class="nav-title">Start</div>
+<a class="nav-link active" href="index.html">Portal home</a>
+<a class="nav-link" href="overview.html">Overview</a>
+</div>
+<div class="nav-section"><div class="nav-title">Architecture</div>
+<a class="nav-link" href="architecture.html">Architecture</a>
+<a class="nav-link" href="execution-model.html">Execution model</a>
+<a class="nav-link" href="persistence-observability.html">Persistence &amp; observability</a>
+<a class="nav-link" href="diagrams.html">Diagram catalog</a>
+</div>
+<div class="nav-section"><div class="nav-title">Security &amp; data</div>
+<a class="nav-link" href="security-isolation.html">Security &amp; isolation</a>
+<a class="nav-link" href="credentials-data.html">Credentials &amp; data</a>
+</div>
+<div class="nav-section"><div class="nav-title">Capabilities</div>
+<a class="nav-link" href="agents.html">Agents</a>
+<a class="nav-link" href="tools.html">Tools</a>
+<a class="nav-link" href="workflows.html">Workflows</a>
+<a class="nav-link" href="task-board.html">Task board</a>
+<a class="nav-link" href="git-integration.html">Git integration</a>
+<a class="nav-link" href="failure-recovery.html">Failure &amp; recovery</a>
+</div>
+<div class="nav-section"><div class="nav-title">Operations</div>
+<a class="nav-link" href="configuration.html">Configuration</a>
+</div>
+<div class="nav-section"><div class="nav-title">Reference</div>
+<a class="nav-link" href="evidence-map.html">Architecture Evidence Map</a>
+<a class="nav-link" href="limitations.html">Known limitations</a>
+<a class="nav-link" href="evolution.html">Analysis &amp; evolution</a>
+<a class="nav-link" href="glossary.html">Glossary</a>
+</div>
+  </nav>
+  <main id="main" class="content">
+    <div class="content-inner">
+      <nav class="breadcrumbs" aria-label="breadcrumb"><a href="index.html">Home</a></nav>
+      <section class="hero">
+  <div class="bolt-big">⚡</div>
+  <h1>Potter — Continuous Development</h1>
+  <p class="tagline">"Every PR is born with a scar."</p>
+  <p class="lede"><strong>Potter</strong> (repository <code>roboto</code>) is a <strong>fleet of agents</strong>
+  that covers the entire software development lifecycle, using the <strong>forge</strong> (GitHub by default) as
+  its substrate: the <em>issue</em> is the source of truth and <em>PR&nbsp;+&nbsp;CI</em> is the feedback loop.
+  First-class goals: <strong>token economy</strong> and short sessions instead of giant contexts.</p>
+  <div class="cta-row">
+    <a class="btn btn-primary" href="overview.html">Overview →</a>
+    <a class="btn btn-ghost" href="architecture.html">Architecture</a>
+    <a class="btn btn-ghost" href="evidence-map.html">Architecture Evidence Map</a>
+  </div>
+</section>
+
+<div class="admonition note">
+  <div class="adm-title">ℹ️ About this documentation</div>
+  <p>This portal is the result of <strong>reverse-engineering the code</strong> at commit <code>7589073</code>.
+  Every technical claim is traceable in the <a href="evidence-map.html">Architecture Evidence Map</a> (AEM) —
+  file, symbol, test and configuration. We distinguish what is <strong>implemented</strong>, what is
+  <strong>configurable</strong>, what is <strong>planned</strong> and what is a <strong>proposal</strong>, and we
+  keep evidence confidence (CONFIRMED / PARTIAL / UNVERIFIED) separate from implementation status.</p>
+</div>
+
+<h2>The loop, in one sentence</h2>
+<p>An actionable <strong>issue</strong> (one that passes the DoR gate) becomes a <strong>run</strong> in the
+orchestrator → the <strong>engine</strong> implements it in an isolated worktree → opens a <strong>PR</strong>
+(draft) → <strong>review (≠ author)</strong> → if rejected, it <strong>corrects</strong> → a human
+<strong>merges</strong> (gate). Everything is traceable in the <strong>cockpit</strong> and projected as state
+(<code>status:*</code>) onto the issue itself.</p>
+
+<figure class="figure" data-id="DIAG-IMPL-FLOW"><div class="fig-head"><p class="fig-title">Implementation → PR flow <span class="src-ref">(.mmd source: <a href="../assets/diagrams/source/DIAG-IMPL-FLOW.mmd">DIAG-IMPL-FLOW.mmd</a>)</span></p><span class="fig-q"><strong>Question:</strong> Which steps take a ready issue to a reviewed PR?</span><div class="fig-toolbar"><button type="button" data-act="zoom-out" aria-label="zoom out">−</button><button type="button" data-act="zoom-in" aria-label="zoom in">+</button><button type="button" data-act="reset" aria-label="reset">⟳</button><button type="button" data-act="fullscreen" aria-label="fullscreen">⛶</button><button type="button" data-act="svg" aria-label="download SVG">SVG</button></div></div><div class="fig-body"><pre class="mermaid">flowchart LR
+  issue([&quot;Issue pronta&quot;]) --&gt; impl[&quot;motor implementa\n(worktree)&quot;]
+  impl --&gt; commit[&quot;commit resiliente&quot;]
+  commit --&gt; sec{&quot;secret-scan&quot;}
+  sec --&gt;|limpo| push[&quot;push + PR draft&quot;]
+  sec --&gt;|vaza| block[&quot;bloqueia&quot;]
+  push --&gt; rev{&quot;review ≠ autor&quot;}
+  rev --&gt;|reprova| corr[&quot;correct&quot;]
+  corr --&gt; rev
+  rev --&gt;|aprova| ready[&quot;PR ready → merge humano&quot;]</pre></div><figcaption class="fig-caption"><span class="legend-inline">The PR is born **draft** and only becomes *ready* on review approval (prevents human merge of an unapproved PR). `correct` re-feeds the feedback with an error-signature cap. Merge is always a human gate.</span><div class="fig-refs"><a class="id-chip" href="evidence-map.html#FLOW-002">FLOW-002</a> <a class="id-chip" href="evidence-map.html#ARCH-006">ARCH-006</a> <a class="id-chip" href="evidence-map.html#SEC-006">SEC-006</a> <a class="id-chip" href="evidence-map.html#SEC-011">SEC-011</a> </div></figcaption></figure>
+
+<h2>Guiding principles (proven in code)</h2>
+<div class="card-grid">
+  <div class="card"><div class="card-icon">⚙️</div><div class="card-title">Determinism first</div>
+    <div class="card-desc">The orchestrator core never calls an LLM; CI is the judge of "done". <a class="id-chip" href="evidence-map.html#ADR-001">ADR-001</a></div></div>
+  <div class="card"><div class="card-icon">🔌</div><div class="card-title">Platform-agnostic</div>
+    <div class="card-desc">Forge and issue-provider are ports with adapters (GitHub, GitLab, Jira…). <a class="id-chip" href="evidence-map.html#ADR-005">ADR-005</a></div></div>
+  <div class="card"><div class="card-icon">👁️</div><div class="card-title">The generator doesn't validate</div>
+    <div class="card-desc">The reviewer is always a different agent/model than the author. <a class="id-chip" href="evidence-map.html#ADR-002">ADR-002</a></div></div>
+  <div class="card"><div class="card-icon">🔎</div><div class="card-title">Decide with real evidence</div>
+    <div class="card-desc">The harness feeds code, CI and conflict state to whoever evaluates. <a class="id-chip" href="evidence-map.html#ADR-003">ADR-003</a></div></div>
+  <div class="card"><div class="card-icon">🙋</div><div class="card-title">Human gate</div>
+    <div class="card-desc">Merge, deploy and destructive actions never without a human. <a class="id-chip" href="evidence-map.html#ADR-004">ADR-004</a></div></div>
+  <div class="card"><div class="card-icon">💸</div><div class="card-title">Model right-sizing</div>
+    <div class="card-desc">Cheap-first ladder: deterministic → Jev → frontier. <a class="id-chip" href="evidence-map.html#ADR-008">ADR-008</a></div></div>
+</div>
+
+<h2>Maturity legend</h2>
+<p>Across the portal, each mechanism carries two independent labels — <strong>status</strong> (maturity) and
+<strong>confidence</strong> (strength of the examined evidence):</p>
+<div class="status-legend">
+  <span class="badge st-implemented">IMPLEMENTED</span>
+  <span class="badge st-configurable">CONFIGURABLE</span>
+  <span class="badge st-planned">PLANNED</span>
+  <span class="badge st-proposal">PROPOSAL</span>
+  <span class="badge cf cf-confirmed">CONFIRMED</span>
+  <span class="badge cf cf-partial">PARTIAL</span>
+  <span class="badge cf cf-unverified">UNVERIFIED</span>
+</div>
+
+<h2>Where to go next</h2>
+<div class="card-grid">
+  <a class="card" href="overview.html"><div class="card-title">Overview</div>
+    <div class="card-desc">What it is, the problems it solves, concepts and technologies.</div></a>
+  <a class="card" href="architecture.html"><div class="card-title">Architecture</div>
+    <div class="card-desc">Components, responsibilities and how they relate.</div></a>
+  <a class="card" href="execution-model.html"><div class="card-title">Execution model</div>
+    <div class="card-desc">Container, processes, engine, worktree isolation.</div></a>
+  <a class="card" href="workflows.html"><div class="card-title">Workflows</div>
+    <div class="card-desc">Refine, implement, review, breakdown, merge.</div></a>
+  <a class="card" href="security-isolation.html"><div class="card-title">Security &amp; isolation</div>
+    <div class="card-desc">Trust boundaries; what the harness controls and what it doesn't.</div></a>
+  <a class="card" href="evidence-map.html"><div class="card-title">Evidence Map</div>
+    <div class="card-desc">101 records linking every claim to the code.</div></a>
+</div>
+
+<div class="admonition warn">
+  <div class="adm-title">⚠️ License</div>
+  <p>The repository <strong>declares no license</strong> (there is no <code>LICENSE</code> file and no license
+  field in <code>pyproject.toml</code>). Therefore no license can be assumed for the code or for this
+  documentation — see <a href="limitations.html">Limitations</a>. No rights holder was invented.</p>
+</div>
+
+      <nav class="page-nav"><span></span><a class="next" href="overview.html"><span class="dir">Next</span><span class="ttl">Overview</span></a></nav>
+    </div>
+  </main>
+  <aside id="toc" class="toc" data-title="On this page" aria-label="On this page"></aside>
+</div>
+<footer class="site-footer">
+  <div class="foot-grid">
+    <div>Reverse-engineering documentation of the <strong>roboto</strong> harness (Potter). Produced by analysing the repository at <code>7589073</code>. No license declared in the repository — see <a href="limitations.html">Limitations</a>.</div>
+    <div><a href="https://github.com/CenturyBoys/roboto" target="_blank" rel="noopener">Repository ↗</a></div>
+  </div>
+</footer>
+<script src="../assets/js/main.js"></script>
+<script src="../assets/js/search.js"></script>
+<script src="https://cdn.jsdelivr.net/npm/mermaid@10.9.1/dist/mermaid.min.js"></script>
+<script src="../assets/js/diagrams.js"></script>
+</body>
+</html>

@@ -1,0 +1,21 @@
+%% DIAG-CONTAINER — Container topology (C4-Container)
+%% Q: Which processes exist, where do they run, and how do they talk?
+%% AEM: ARCH-001, ARCH-004, SEC-010, INT-008
+flowchart TB
+  subgraph host["Host (Docker)"]
+    subgraph app["Container app (user: roboto)"]
+      daemon["Daemon ASGI\n(cockpit + webhook + laços)"]
+      engine["Motor de coding\n(Claude Code / Codex / Aider)"]
+      ccr["ccr :3456"]
+    end
+    db[("Postgres 16")]
+    vscode["code-server :8089"]
+    sock{{"/var/run/docker.sock"}}
+  end
+  user(["Operador"]) -->|8088 bearer| daemon
+  daemon --> db
+  engine -->|git/CLI| forge["GitHub / GitLab"]
+  engine -->|HTTP| ccr --> or["OpenRouter"]
+  daemon -->|webhook| forge
+  engine -.->|serviços CI irmãos| sock
+  vscode --- app

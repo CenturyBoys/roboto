@@ -1,0 +1,68 @@
+<h1>Architecture Evidence Map</h1>
+<p>The AEM is the traceability core of the portal: a navigable catalog linking every architectural claim to its
+evidence in the code. Each record has a <strong>stable ID</strong>, an implementation <strong>status</strong> and
+an evidence <strong>confidence</strong> (independent axes), plus files, symbols, tests, configuration, diagrams,
+pages and relationships. The data lives in <a href="../data/evidence-map.json">evidence-map.json</a> (schema in
+<a href="../data/evidence-map.schema.json">evidence-map.schema.json</a>); this interface is pure presentation.</p>
+
+<div class="admonition evidence">
+  <div class="adm-title">⚡ How to use</div>
+  <p>Search by ID, name or description; filter by category, status and confidence. Click a record to open its
+  technical sheet with direct links to the files on GitHub (pinned to commit <code>7589073</code>), related tests
+  and dependent records. The <strong>graph</strong> at the end shows proven dependencies; click a node to open
+  the record.</p>
+</div>
+
+<div class="legend">
+  <span class="lg-item"><span class="badge st-implemented">IMPLEMENTED</span> proven</span>
+  <span class="lg-item"><span class="badge st-configurable">CONFIGURABLE</span> config-conditioned</span>
+  <span class="lg-item"><span class="badge st-planned">PLANNED</span> planned</span>
+  <span class="lg-item"><span class="badge st-proposal">PROPOSAL</span> recommendation</span>
+</div>
+
+<div class="aem-toolbar">
+  <input id="aem-search" type="search" aria-label="Search the Evidence Map">
+</div>
+
+<h3 class="visually-hidden">Filters</h3>
+<div class="aem-filter" style="margin-bottom:.4rem"><strong style="font-size:var(--fs-sm);margin-right:.4rem">Category</strong>
+<div id="filter-cat" class="aem-filter" role="group" aria-label="Category">
+  <span class="pill" data-val="" aria-pressed="true">All</span>
+  <span class="pill" data-val="ARCH" aria-pressed="false">Component</span>
+  <span class="pill" data-val="FLOW" aria-pressed="false">Workflow</span>
+  <span class="pill" data-val="AGENT" aria-pressed="false">Agent</span>
+  <span class="pill" data-val="TOOL" aria-pressed="false">Tool</span>
+  <span class="pill" data-val="SEC" aria-pressed="false">Security</span>
+  <span class="pill" data-val="DATA" aria-pressed="false">Data</span>
+  <span class="pill" data-val="INT" aria-pressed="false">Integration</span>
+  <span class="pill" data-val="CFG" aria-pressed="false">Configuration</span>
+  <span class="pill" data-val="ADR" aria-pressed="false">Decision</span>
+</div></div>
+<div class="aem-filter" style="margin-bottom:.4rem"><strong style="font-size:var(--fs-sm);margin-right:.4rem">Status</strong>
+<div id="filter-status" class="aem-filter" role="group" aria-label="Status">
+  <span class="pill" data-val="" aria-pressed="true">All</span>
+  <span class="pill" data-val="IMPLEMENTED" aria-pressed="false">Implemented</span>
+  <span class="pill" data-val="CONFIGURABLE" aria-pressed="false">Configurable</span>
+  <span class="pill" data-val="PLANNED" aria-pressed="false">Planned</span>
+  <span class="pill" data-val="PROPOSAL" aria-pressed="false">Proposal</span>
+</div></div>
+<div class="aem-filter"><strong style="font-size:var(--fs-sm);margin-right:.4rem">Confidence</strong>
+<div id="filter-conf" class="aem-filter" role="group" aria-label="Confidence">
+  <span class="pill" data-val="" aria-pressed="true">All</span>
+  <span class="pill" data-val="CONFIRMED" aria-pressed="false">Confirmed</span>
+  <span class="pill" data-val="PARTIAL" aria-pressed="false">Partial</span>
+  <span class="pill" data-val="UNVERIFIED" aria-pressed="false">Unverified</span>
+</div></div>
+
+<p id="aem-count" class="aem-count" aria-live="polite"></p>
+<div id="aem-list" class="aem-list"></div>
+
+<h2>Dependency graph</h2>
+<p>Proven <code>depends_on</code> relationships between records. Color = category; the arrow points to the
+dependency. Click a node to open its sheet.</p>
+<div class="figure"><div class="fig-body"><svg id="aem-graph" style="width:100%;max-width:780px"></svg></div>
+<figcaption class="fig-caption">Graph generated from <code>evidence-map.json</code>. It only shows
+<code>depends_on</code> edges whose both ends exist (proven relationships, never inferred by proximity).</figcaption></div>
+
+<div id="drawer-backdrop" class="drawer-backdrop"></div>
+<aside id="aem-drawer" class="aem-drawer" aria-label="Record sheet" role="dialog" aria-modal="true"></aside>

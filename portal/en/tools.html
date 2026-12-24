@@ -1,0 +1,130 @@
+<!DOCTYPE html>
+<html lang="en" data-base="." data-root="tools">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Tools — Potter ⚡</title>
+<meta name="description" content="The tools the harness uses or exposes to the engine. One principle runs through all of them: whatever is repeatable becomes a durable artifact (script/MCP/">
+<link rel="icon" type="image/svg+xml" href="../assets/favicon.svg">
+<link rel="stylesheet" href="../assets/css/main.css">
+<link rel="stylesheet" href="../assets/css/layout.css">
+<link rel="stylesheet" href="../assets/css/components.css">
+<link rel="stylesheet" href="../assets/css/diagrams.css">
+<link rel="stylesheet" href="../assets/css/responsive.css">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&family=JetBrains+Mono:wght@400;600&display=swap" rel="stylesheet">
+</head>
+<body>
+<a class="skip-link" href="#main">Skip to content</a>
+<header class="site-header">
+  <button id="nav-toggle" class="nav-toggle" aria-label="Menu" aria-expanded="false">☰</button>
+  <a class="brand" href="index.html"><span class="bolt">⚡</span> Potter</a>
+  <div class="header-spacer"></div>
+  <div class="header-actions">
+    <div class="lang-switch" role="group" aria-label="Language">
+      <a href="../pt/tools.html" class="" hreflang="pt">PT</a>
+      <a href="../en/tools.html" class="active" hreflang="en">EN</a>
+    </div>
+    <button id="theme-toggle" class="icon-btn" aria-label="Toggle theme">◐</button>
+    <a class="icon-btn" href="https://github.com/CenturyBoys/roboto" target="_blank" rel="noopener" aria-label="Repository">↗</a>
+  </div>
+</header>
+<div id="sidebar-backdrop" class="sidebar-backdrop"></div>
+<div class="layout">
+  <nav id="sidebar" class="sidebar" aria-label="Potter">
+    <div class="nav-search">
+      <input id="nav-search-input" type="search" placeholder="Search…" aria-label="Search…" autocomplete="off">
+      <div id="nav-search-results" class="search-results" style="display:none"></div>
+    </div>
+    <div class="nav-section"><div class="nav-title">Start</div>
+<a class="nav-link" href="index.html">Portal home</a>
+<a class="nav-link" href="overview.html">Overview</a>
+</div>
+<div class="nav-section"><div class="nav-title">Architecture</div>
+<a class="nav-link" href="architecture.html">Architecture</a>
+<a class="nav-link" href="execution-model.html">Execution model</a>
+<a class="nav-link" href="persistence-observability.html">Persistence &amp; observability</a>
+<a class="nav-link" href="diagrams.html">Diagram catalog</a>
+</div>
+<div class="nav-section"><div class="nav-title">Security &amp; data</div>
+<a class="nav-link" href="security-isolation.html">Security &amp; isolation</a>
+<a class="nav-link" href="credentials-data.html">Credentials &amp; data</a>
+</div>
+<div class="nav-section"><div class="nav-title">Capabilities</div>
+<a class="nav-link" href="agents.html">Agents</a>
+<a class="nav-link active" href="tools.html">Tools</a>
+<a class="nav-link" href="workflows.html">Workflows</a>
+<a class="nav-link" href="task-board.html">Task board</a>
+<a class="nav-link" href="git-integration.html">Git integration</a>
+<a class="nav-link" href="failure-recovery.html">Failure &amp; recovery</a>
+</div>
+<div class="nav-section"><div class="nav-title">Operations</div>
+<a class="nav-link" href="configuration.html">Configuration</a>
+</div>
+<div class="nav-section"><div class="nav-title">Reference</div>
+<a class="nav-link" href="evidence-map.html">Architecture Evidence Map</a>
+<a class="nav-link" href="limitations.html">Known limitations</a>
+<a class="nav-link" href="evolution.html">Analysis &amp; evolution</a>
+<a class="nav-link" href="glossary.html">Glossary</a>
+</div>
+  </nav>
+  <main id="main" class="content">
+    <div class="content-inner">
+      <nav class="breadcrumbs" aria-label="breadcrumb"><a href="index.html">Home</a> <span class="sep">/</span><span>Capabilities</span> <span class="sep">/</span><span>Tools</span></nav>
+      <h1>Tools</h1>
+<p>The tools the harness uses or exposes to the engine. One principle runs through all of them: whatever is
+repeatable becomes a <strong>durable artifact</strong> (script/MCP/skill), and the harness
+<strong>calls</strong> the tool deterministically instead of trusting the model to pick it.</p>
+
+<div class="table-wrap"><table class="data">
+<thead><tr><th>Tool</th><th>What it is / does</th><th>Status</th><th>AEM</th></tr></thead>
+<tbody>
+<tr><td><strong>SubprocessGit</strong></td><td>All git operations as a real subprocess, with an anti-zombie timeout and token redaction.</td><td><span class="badge st-implemented">IMPL</span></td><td><a class="id-chip" href="evidence-map.html#TOOL-001">TOOL-001</a></td></tr>
+<tr><td><strong>code-intel (MCP)</strong></td><td>Semantic code operations (symbols, refs, blast-radius, validate-build). The harness calls it in review/impl.</td><td><span class="badge st-configurable">CFG</span></td><td><a class="id-chip" href="evidence-map.html#TOOL-002">TOOL-002</a></td></tr>
+<tr><td><strong>Fleet skills</strong></td><td>5 skills (refine/validate/implement/open-pr/review) auto-discovered by the CLI in the target repo.</td><td><span class="badge st-implemented">IMPL</span></td><td><a class="id-chip" href="evidence-map.html#TOOL-003">TOOL-003</a></td></tr>
+<tr><td><strong>ccr</strong></td><td>Local claude-code-router; the CLI talks to OpenRouter through it. Python only reads its config.</td><td><span class="badge st-configurable">CFG</span></td><td><a class="id-chip" href="evidence-map.html#TOOL-004">TOOL-004</a></td></tr>
+<tr><td><strong>Playwright MCP</strong></td><td>Chromium + MCP for the engine to exercise the target's UI.</td><td><span class="badge st-configurable">CFG</span></td><td><a class="id-chip" href="evidence-map.html#TOOL-005">TOOL-005</a></td></tr>
+<tr><td><strong>Tavily</strong></td><td>Web search to ground refinement (least-privilege MCP, harness-driven).</td><td><span class="badge st-configurable">CFG</span></td><td><a class="id-chip" href="evidence-map.html#TOOL-006">TOOL-006</a></td></tr>
+<tr><td><strong>STT</strong></td><td>Transcribes Telegram audio before refinement.</td><td><span class="badge st-configurable">CFG</span></td><td><a class="id-chip" href="evidence-map.html#TOOL-007">TOOL-007</a></td></tr>
+<tr><td><strong>Secret scan</strong></td><td>Scans the diff before push; blocks a leak (audited human override).</td><td><span class="badge st-implemented">IMPL</span></td><td><a class="id-chip" href="evidence-map.html#TOOL-008">TOOL-008</a></td></tr>
+</tbody>
+</table></div>
+
+<h2>SubprocessGit in detail</h2>
+<p>It is the harness's Git Core: each operation (<code>prepare_branch</code>, <code>reset_to_base</code>,
+<code>merge_base_into_head</code>, <code>commit_all</code>, <code>strip_coauthors</code>, <code>push</code>,
+<code>revert_range</code>…) runs as a <code>git</code> subprocess with <code>cwd=workdir</code> and a timeout that
+kills+reaps the process. Errors combine stdout+stderr (pre-commit hooks write to stdout). <em>Forge</em> operations
+(PR, review, CI, merge) do NOT use the <code>gh</code> CLI — they are REST/GraphQL via <code>httpx</code>. See
+<a href="git-integration.html">Git integration</a>. <a class="id-chip" href="evidence-map.html#TOOL-001">TOOL-001</a> <a class="id-chip" href="evidence-map.html#ARCH-010">ARCH-010</a></p>
+
+<h2>code-intel: harness-driven</h2>
+<p>An explicit project decision: the weak model does not reliably auto-use MCP, so the harness is the one that
+calls code-intel (e.g. <code>verify_findings</code>, <code>code_intel_brief</code>, <code>symbols_directive</code>)
+and injects the result into the prompt. The code-intel server is external to the repo; here it is only invoked and
+consumed. <a class="id-chip" href="evidence-map.html#TOOL-002">TOOL-002</a></p>
+
+<div class="admonition note">
+  <div class="adm-title">ℹ️ CDN dependencies</div>
+  <p>The portal uses two external CDN dependencies, pinned by version: <strong>Mermaid 10.9.1</strong> (jsDelivr)
+  for the diagrams and the <strong>Google Fonts</strong> Inter/JetBrains Mono. If the CDN is unavailable, the
+  portal stays readable: fonts fall back to the system stack and the diagram source (<code>.mmd</code>) is shown
+  as text. See <a href="configuration.html">Configuration</a>.</p>
+</div>
+
+      <nav class="page-nav"><a class="prev" href="agents.html"><span class="dir">Previous</span><span class="ttl">Agents</span></a><a class="next" href="workflows.html"><span class="dir">Next</span><span class="ttl">Workflows</span></a></nav>
+    </div>
+  </main>
+  <aside id="toc" class="toc" data-title="On this page" aria-label="On this page"></aside>
+</div>
+<footer class="site-footer">
+  <div class="foot-grid">
+    <div>Reverse-engineering documentation of the <strong>roboto</strong> harness (Potter). Produced by analysing the repository at <code>7589073</code>. No license declared in the repository — see <a href="limitations.html">Limitations</a>.</div>
+    <div><a href="https://github.com/CenturyBoys/roboto" target="_blank" rel="noopener">Repository ↗</a></div>
+  </div>
+</footer>
+<script src="../assets/js/main.js"></script>
+<script src="../assets/js/search.js"></script>
+
+</body>
+</html>

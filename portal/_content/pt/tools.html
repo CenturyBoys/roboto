@@ -1,0 +1,39 @@
+<h1>Ferramentas</h1>
+<p>As ferramentas que o harness usa ou disponibiliza ao motor. Um princípio atravessa todas: o que é repetível
+vira <strong>artefato durável</strong> (script/MCP/skill), e o harness <strong>chama</strong> a ferramenta de
+forma determinística em vez de confiar que o modelo a escolha sozinho.</p>
+
+<div class="table-wrap"><table class="data">
+<thead><tr><th>Ferramenta</th><th>O que é / faz</th><th>Status</th><th>AEM</th></tr></thead>
+<tbody>
+<tr><td><strong>SubprocessGit</strong></td><td>Todas as operações git como subprocesso real, com timeout anti-zumbi e redação de token.</td><td><span class="badge st-implemented">IMPL</span></td><td>{{AEM:TOOL-001}}</td></tr>
+<tr><td><strong>code-intel (MCP)</strong></td><td>Operações semânticas de código (símbolos, refs, blast-radius, validate-build). O harness o chama no review/impl.</td><td><span class="badge st-configurable">CFG</span></td><td>{{AEM:TOOL-002}}</td></tr>
+<tr><td><strong>Fleet skills</strong></td><td>5 skills (refine/validate/implement/open-pr/review) auto-descobertas pelo CLI no repo-alvo.</td><td><span class="badge st-implemented">IMPL</span></td><td>{{AEM:TOOL-003}}</td></tr>
+<tr><td><strong>ccr</strong></td><td>claude-code-router local; o CLI fala com OpenRouter por ele. O Python só lê o config dele.</td><td><span class="badge st-configurable">CFG</span></td><td>{{AEM:TOOL-004}}</td></tr>
+<tr><td><strong>Playwright MCP</strong></td><td>Chromium + MCP para o motor exercitar UI do alvo.</td><td><span class="badge st-configurable">CFG</span></td><td>{{AEM:TOOL-005}}</td></tr>
+<tr><td><strong>Tavily</strong></td><td>Busca web para fundamentar o refino (MCP least-privilege, harness-driven).</td><td><span class="badge st-configurable">CFG</span></td><td>{{AEM:TOOL-006}}</td></tr>
+<tr><td><strong>STT</strong></td><td>Transcrição de áudio do Telegram antes do refino.</td><td><span class="badge st-configurable">CFG</span></td><td>{{AEM:TOOL-007}}</td></tr>
+<tr><td><strong>Secret scan</strong></td><td>Varre o diff antes do push; bloqueia vazamento (override humano auditado).</td><td><span class="badge st-implemented">IMPL</span></td><td>{{AEM:TOOL-008}}</td></tr>
+</tbody>
+</table></div>
+
+<h2>SubprocessGit em detalhe</h2>
+<p>É o Git Core do harness: cada operação (<code>prepare_branch</code>, <code>reset_to_base</code>,
+<code>merge_base_into_head</code>, <code>commit_all</code>, <code>strip_coauthors</code>, <code>push</code>,
+<code>revert_range</code>…) roda como subprocesso <code>git</code> com <code>cwd=workdir</code> e timeout que
+mata+ceifa o processo. Erros combinam stdout+stderr (hooks de pre-commit escrevem no stdout). As operações do
+<em>forge</em> (PR, review, CI, merge) NÃO usam o <code>gh</code> CLI — são REST/GraphQL via <code>httpx</code>.
+Ver <a href="git-integration.html">Integração Git</a>. {{AEM:TOOL-001}} {{AEM:ARCH-010}}</p>
+
+<h2>code-intel: harness-driven</h2>
+<p>Decisão explícita do projeto: o modelo fraco não auto-usa MCP de forma confiável, então o harness é quem chama
+o code-intel (ex.: <code>verify_findings</code>, <code>code_intel_brief</code>, <code>symbols_directive</code>) e
+injeta o resultado no prompt. O servidor code-intel é externo ao repo; aqui só se invoca e consome. {{AEM:TOOL-002}}</p>
+
+<div class="admonition note">
+  <div class="adm-title">ℹ️ Dependências de CDN</div>
+  <p>O portal usa duas dependências externas por CDN, fixadas em versão: <strong>Mermaid 10.9.1</strong>
+  (jsDelivr) para os diagramas e as <strong>Google Fonts</strong> Inter/JetBrains Mono. Se o CDN estiver
+  indisponível, o portal continua legível: as fontes caem para a stack do sistema e o código-fonte do diagrama
+  (<code>.mmd</code>) é mostrado como texto. Ver <a href="configuration.html">Configuração</a>.</p>
+</div>

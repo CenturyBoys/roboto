@@ -1,0 +1,151 @@
+<!DOCTYPE html>
+<html lang="pt-BR" data-base="." data-root="persistence-observability">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Persistência e observabilidade — Potter ⚡</title>
+<meta name="description" content="O schema é a fonte da verdade do modelo de dados ( migrations/*.sql , aplicadas idempotentemente no boot). Tudo é escopado por tenant (um processo = um ten">
+<link rel="icon" type="image/svg+xml" href="../assets/favicon.svg">
+<link rel="stylesheet" href="../assets/css/main.css">
+<link rel="stylesheet" href="../assets/css/layout.css">
+<link rel="stylesheet" href="../assets/css/components.css">
+<link rel="stylesheet" href="../assets/css/diagrams.css">
+<link rel="stylesheet" href="../assets/css/responsive.css">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&family=JetBrains+Mono:wght@400;600&display=swap" rel="stylesheet">
+</head>
+<body>
+<a class="skip-link" href="#main">Pular para o conteúdo</a>
+<header class="site-header">
+  <button id="nav-toggle" class="nav-toggle" aria-label="Menu" aria-expanded="false">☰</button>
+  <a class="brand" href="index.html"><span class="bolt">⚡</span> Potter</a>
+  <div class="header-spacer"></div>
+  <div class="header-actions">
+    <div class="lang-switch" role="group" aria-label="Language">
+      <a href="../pt/persistence-observability.html" class="active" hreflang="pt">PT</a>
+      <a href="../en/persistence-observability.html" class="" hreflang="en">EN</a>
+    </div>
+    <button id="theme-toggle" class="icon-btn" aria-label="Alternar tema">◐</button>
+    <a class="icon-btn" href="https://github.com/CenturyBoys/roboto" target="_blank" rel="noopener" aria-label="Repositório">↗</a>
+  </div>
+</header>
+<div id="sidebar-backdrop" class="sidebar-backdrop"></div>
+<div class="layout">
+  <nav id="sidebar" class="sidebar" aria-label="Potter">
+    <div class="nav-search">
+      <input id="nav-search-input" type="search" placeholder="Buscar…" aria-label="Buscar…" autocomplete="off">
+      <div id="nav-search-results" class="search-results" style="display:none"></div>
+    </div>
+    <div class="nav-section"><div class="nav-title">Início</div>
+<a class="nav-link" href="index.html">Visão do portal</a>
+<a class="nav-link" href="overview.html">Visão geral</a>
+</div>
+<div class="nav-section"><div class="nav-title">Arquitetura</div>
+<a class="nav-link" href="architecture.html">Arquitetura</a>
+<a class="nav-link" href="execution-model.html">Modelo de execução</a>
+<a class="nav-link active" href="persistence-observability.html">Persistência e observabilidade</a>
+<a class="nav-link" href="diagrams.html">Catálogo de diagramas</a>
+</div>
+<div class="nav-section"><div class="nav-title">Segurança e dados</div>
+<a class="nav-link" href="security-isolation.html">Segurança e isolamento</a>
+<a class="nav-link" href="credentials-data.html">Credenciais e dados</a>
+</div>
+<div class="nav-section"><div class="nav-title">Capacidades</div>
+<a class="nav-link" href="agents.html">Agentes</a>
+<a class="nav-link" href="tools.html">Ferramentas</a>
+<a class="nav-link" href="workflows.html">Fluxos de trabalho</a>
+<a class="nav-link" href="task-board.html">Board de tarefas</a>
+<a class="nav-link" href="git-integration.html">Integração com Git</a>
+<a class="nav-link" href="failure-recovery.html">Falhas e recuperação</a>
+</div>
+<div class="nav-section"><div class="nav-title">Operação</div>
+<a class="nav-link" href="configuration.html">Configuração</a>
+</div>
+<div class="nav-section"><div class="nav-title">Referência</div>
+<a class="nav-link" href="evidence-map.html">Architecture Evidence Map</a>
+<a class="nav-link" href="limitations.html">Limitações conhecidas</a>
+<a class="nav-link" href="evolution.html">Análise e evolução</a>
+<a class="nav-link" href="glossary.html">Glossário</a>
+</div>
+  </nav>
+  <main id="main" class="content">
+    <div class="content-inner">
+      <nav class="breadcrumbs" aria-label="breadcrumb"><a href="index.html">Início</a> <span class="sep">/</span><span>Arquitetura</span> <span class="sep">/</span><span>Persistência e observabilidade</span></nav>
+      <h1>Persistência e observabilidade</h1>
+<p>O schema é a fonte da verdade do modelo de dados (<code>migrations/*.sql</code>, aplicadas idempotentemente no
+boot). Tudo é escopado por <code>tenant</code> (um processo = um tenant).</p>
+
+<h2>Modelo de dados — núcleo</h2>
+<figure class="figure" data-id="DIAG-ERD-CORE"><div class="fig-head"><p class="fig-title">Modelo de dados — núcleo (ER) <span class="src-ref">(fonte .mmd: <a href="../assets/diagrams/source/DIAG-ERD-CORE.mmd">DIAG-ERD-CORE.mmd</a>)</span></p><span class="fig-q"><strong>Pergunta:</strong> Como run, sessão, efeitos e auditoria se relacionam?</span><div class="fig-toolbar"><button type="button" data-act="zoom-out" aria-label="zoom out">−</button><button type="button" data-act="zoom-in" aria-label="zoom in">+</button><button type="button" data-act="reset" aria-label="reset">⟳</button><button type="button" data-act="fullscreen" aria-label="fullscreen">⛶</button><button type="button" data-act="svg" aria-label="download SVG">SVG</button></div></div><div class="fig-body"><pre class="mermaid">erDiagram
+  run ||--o{ run_event : journals
+  run ||--o{ session : has
+  run ||--o{ outbox : emits
+  run ||--o{ llm_call : audits
+  session ||--o{ session_event : feeds
+  session ||--o{ interaction : asks
+  run ||--o| execution_pr : caches
+  outbox ||--o| dead_letter : exhausts</pre></div><figcaption class="fig-caption"><span class="legend-inline">`run` é o hub da execução (chave `(tenant, idempotency_key)`). Tudo é escopado por `tenant`. Não existe tabela genérica de 'steps' nem de 'transcript' — transcript é o feed `session_event`.</span><div class="fig-refs"><a class="id-chip" href="evidence-map.html#DATA-001">DATA-001</a> <a class="id-chip" href="evidence-map.html#DATA-002">DATA-002</a> <a class="id-chip" href="evidence-map.html#DATA-003">DATA-003</a> <a class="id-chip" href="evidence-map.html#DATA-004">DATA-004</a> <a class="id-chip" href="evidence-map.html#SEC-007">SEC-007</a> </div></figcaption></figure>
+<p>O <code>run</code> é o hub da execução; <code>run_event</code>, <code>outbox</code>, <code>llm_call</code>,
+<code>session</code>, <code>interaction</code>, <code>session_event</code>, <code>execution_pr</code> e
+<code>secret_override</code> referenciam <code>run(id)</code>. Não existe tabela de <em>projects</em>,
+<em>tasks</em> nem <em>transcripts</em>: "task" é o <code>run</code>, "project"/"repo" é a coluna <code>repo</code>,
+e o transcript é o feed <code>session_event</code>. <a class="id-chip" href="evidence-map.html#DATA-001">DATA-001</a> <a class="id-chip" href="evidence-map.html#DATA-002">DATA-002</a></p>
+
+<h2>Tabelas principais</h2>
+<div class="table-wrap"><table class="data">
+<thead><tr><th>Tabela</th><th>Papel</th><th>Migração</th><th>AEM</th></tr></thead>
+<tbody>
+<tr><td><code>run</code></td><td>Execução (state, attempt, lease, idempotency_key)</td><td>0001/0009</td><td><a class="id-chip" href="evidence-map.html#DATA-001">DATA-001</a></td></tr>
+<tr><td><code>run_event</code></td><td>Journal do run (trail/resume)</td><td>0001</td><td><a class="id-chip" href="evidence-map.html#DATA-001">DATA-001</a></td></tr>
+<tr><td><code>session</code> / <code>session_event</code> / <code>interaction</code></td><td>Sessão do motor, feed vivo, interação humana</td><td>0002/0007/0014</td><td><a class="id-chip" href="evidence-map.html#DATA-002">DATA-002</a></td></tr>
+<tr><td><code>outbox</code> / <code>dead_letter</code></td><td>Efeitos exactly-once + replay</td><td>0001/0009</td><td><a class="id-chip" href="evidence-map.html#DATA-003">DATA-003</a></td></tr>
+<tr><td><code>llm_call</code></td><td>Auditoria de custo/tokens/latência</td><td>0001</td><td><a class="id-chip" href="evidence-map.html#DATA-004">DATA-004</a></td></tr>
+<tr><td><code>app_config</code></td><td>Config operacional (fonte única)</td><td>0006</td><td><a class="id-chip" href="evidence-map.html#DATA-005">DATA-005</a></td></tr>
+<tr><td><code>issue*</code> (6 tabelas)</td><td>Backend nativo de issues + grafo</td><td>0016</td><td><a class="id-chip" href="evidence-map.html#DATA-006">DATA-006</a></td></tr>
+<tr><td><code>memory_fact</code></td><td>Second brain (FTS)</td><td>0005</td><td><a class="id-chip" href="evidence-map.html#DATA-007">DATA-007</a></td></tr>
+<tr><td><code>pr_review_state</code> / <code>execution_pr</code></td><td>Estado de PR/review + cache de diff</td><td>0010/0015/0008</td><td><a class="id-chip" href="evidence-map.html#DATA-008">DATA-008</a></td></tr>
+<tr><td><code>breakdown_draft</code> / <code>secret_override</code></td><td>Rascunho de breakdown + override de segredo</td><td>0011/0012</td><td><a class="id-chip" href="evidence-map.html#DATA-009">DATA-009</a></td></tr>
+</tbody>
+</table></div>
+
+<h2>Concorrência</h2>
+<p>O claim é uma única SQL transacional: <code>state=queued</code> + <code>next_attempt_at&lt;=now</code> +
+<code>NOT EXISTS</code> irmão em running/verifying + <code>pg_try_advisory_xact_lock</code> +
+<code>FOR UPDATE SKIP LOCKED</code>. O cap de WIP conta <strong>só</strong> <code>running</code> (contar
+WAITING/VERIFYING travava a frota). Ingest idempotente por <code>(tenant, idempotency_key)</code>. <a class="id-chip" href="evidence-map.html#ARCH-003">ARCH-003</a> <a class="id-chip" href="evidence-map.html#CFG-006">CFG-006</a></p>
+
+<h2>Observabilidade</h2>
+<ul>
+<li><strong>Journal</strong> (<code>run_event</code>) — trilha e resume do run.</li>
+<li><strong>Feed vivo</strong> (<code>session_event</code>, SSE) — mensagens e tool-calls, com <code>author</code>
+(worker/system/human/manager); consumido pelo cockpit em tempo real.</li>
+<li><strong>Auditoria de modelo</strong> (<code>llm_call</code>) — custo, tokens, latência, confiança, outcome.</li>
+<li><strong>Dead-letter</strong> — itens esgotados, com replay manual.</li>
+<li><strong>Health report</strong> — laço que lê e loga saúde da frota (sem mutação).</li>
+<li><strong>Logs</strong> — stdout/<code>logging</code>; <code>ROBOTO_VERBOSE</code> eleva a DEBUG.</li>
+</ul>
+
+<div class="admonition warn">
+  <div class="adm-title">⚠ Lacunas de observabilidade</div>
+  <p>Não há, no escopo inspecionado, um store externo de logs, tracing distribuído ou métricas exportadas
+  (Prometheus/OTel). O custo gravado no caminho do motor usa um valor por-token fixo e provider literal
+  "openrouter" — ver <a href="limitations.html">Limitações</a>. <a class="id-chip" href="evidence-map.html#DATA-004">DATA-004</a></p>
+</div>
+
+      <nav class="page-nav"><a class="prev" href="execution-model.html"><span class="dir">Anterior</span><span class="ttl">Modelo de execução</span></a><a class="next" href="diagrams.html"><span class="dir">Próximo</span><span class="ttl">Catálogo de diagramas</span></a></nav>
+    </div>
+  </main>
+  <aside id="toc" class="toc" data-title="Nesta página" aria-label="Nesta página"></aside>
+</div>
+<footer class="site-footer">
+  <div class="foot-grid">
+    <div>Documentação de engenharia reversa do harness <strong>roboto</strong> (Potter). Gerada por análise do repositório em <code>7589073</code>. Sem licença declarada no repositório — ver <a href="limitations.html">Limitações</a>.</div>
+    <div><a href="https://github.com/CenturyBoys/roboto" target="_blank" rel="noopener">Repositório ↗</a></div>
+  </div>
+</footer>
+<script src="../assets/js/main.js"></script>
+<script src="../assets/js/search.js"></script>
+<script src="https://cdn.jsdelivr.net/npm/mermaid@10.9.1/dist/mermaid.min.js"></script>
+<script src="../assets/js/diagrams.js"></script>
+</body>
+</html>

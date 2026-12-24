@@ -1,0 +1,25 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+<meta charset="utf-8">
+<title>Potter ⚡ — Documentation</title>
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<link rel="icon" type="image/svg+xml" href="assets/favicon.svg">
+<link rel="stylesheet" href="assets/css/main.css">
+<script>
+(function () {
+  try {
+    var pref = localStorage.getItem("potter-lang");
+    if (!pref) pref = (navigator.language || "pt").toLowerCase().indexOf("en") === 0 ? "en" : "pt";
+    location.replace(pref + "/index.html");
+  } catch (e) { location.replace("pt/index.html"); }
+})();
+</script>
+</head>
+<body style="font-family:Inter,sans-serif;text-align:center;padding:4rem">
+<p style="font-size:3rem;color:#ffd21e">⚡</p>
+<h1>Potter — Documentation</h1>
+<p>Choose a language / Escolha um idioma:</p>
+<p><a href="pt/index.html">Português</a> · <a href="en/index.html">English</a></p>
+</body>
+</html>

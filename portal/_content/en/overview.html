@@ -1,0 +1,62 @@
+<h1>Overview</h1>
+<p>Potter (repo <code>roboto</code>) is a <strong>harness of LLMs, agents and development tools</strong>: a daemon
+that orchestrates coding engines (agentic CLIs such as Claude Code) to run the software lifecycle end to end, with
+the <strong>forge</strong> as substrate and <strong>Postgres</strong> as the durable core. This page orients a
+newcomer; the following pages go deep on each part with evidence.</p>
+
+<h2>What problem it solves</h2>
+<p>Automating the SDLC (refine issue → implement → open PR → review → correct → prepare merge) with two
+first-class goals, stated in <code>AGENTS.md</code> and <code>README.md</code> and proven in the code:
+<strong>token economy</strong> (short sessions, model right-sizing, tool-ifying what is repeatable) and
+<strong>determinism</strong> (prefer code to LLM decisions; CI is the judge of "done").</p>
+
+<h2>Core concepts</h2>
+<div class="table-wrap"><table class="data">
+<thead><tr><th>Concept</th><th>What it is (in code)</th><th>Reference</th></tr></thead>
+<tbody>
+<tr><td><strong>Run</strong></td><td>The unit of execution (<code>run</code> table). It has an <code>agent</code> (impl, refine, scope, correct, revert, conflict, epic-review) and a state machine.</td><td>{{AEM:ARCH-003}} {{AEM:DATA-001}}</td></tr>
+<tr><td><strong>Engine</strong></td><td>An adapter for an agentic coding CLI behind the <code>CodingEngine</code> port (Claude Code, Codex, Aider, Stub).</td><td>{{AEM:ARCH-004}}</td></tr>
+<tr><td><strong>Agent / role</strong></td><td>A specialized behavior: refiner, implementer, reviewer, manager, judge. Some are in-process LLM calls; others drive the engine.</td><td>{{AEM:AGENT-004}} {{AEM:AGENT-008}}</td></tr>
+<tr><td><strong>Forge</strong></td><td>The code platform (GitHub/GitLab). Two orthogonal ports: <code>IssueProvider</code> and <code>PullRequestProvider</code>.</td><td>{{AEM:ARCH-009}}</td></tr>
+<tr><td><strong>Issue / board</strong></td><td>The task. Canonical state lives in the daemon; the board's <code>status:*</code> is a reconciled projection.</td><td>{{AEM:ADR-007}}</td></tr>
+<tr><td><strong>Cockpit</strong></td><td>Web console (Starlette + React SPA) to operate and observe the fleet.</td><td>{{AEM:ARCH-012}}</td></tr>
+<tr><td><strong>Second brain</strong></td><td>FTS index of facts/decisions (<code>memory_fact</code>) injected into the engine context.</td><td>{{AEM:ARCH-017}}</td></tr>
+</tbody>
+</table></div>
+
+<h2>Available capabilities</h2>
+<ul>
+<li><strong>Issue refinement</strong> — conversational and engine-driven (the engine reads the repo + searches). {{AEM:FLOW-001}}</li>
+<li><strong>Epic breakdown</strong> → sub-issues with a dependency graph. {{AEM:FLOW-004}}</li>
+<li><strong>Implementation</strong> in an isolated worktree → draft PR. {{AEM:FLOW-002}}</li>
+<li><strong>Code review</strong> structured (reviewer ≠ author), with CI/conflict evidence. {{AEM:FLOW-003}}</li>
+<li><strong>Correction</strong> driven by the review, capped by error signature. {{AEM:AGENT-009}}</li>
+<li><strong>Resilient auto-merge</strong> + engine-driven conflict resolution. {{AEM:FLOW-005}}</li>
+<li><strong>Autonomous driver</strong> of epics, with autonomy/budget/WIP brakes. {{AEM:FLOW-006}}</li>
+<li><strong>Graph doctor</strong> that heals the dependency graph on its own. {{AEM:FLOW-010}}</li>
+<li><strong>Human interaction</strong> via Telegram and cockpit (approval, resume). {{AEM:FLOW-014}}</li>
+</ul>
+
+<h2>Technologies and languages</h2>
+<ul>
+<li><strong>Backend:</strong> Python ≥ 3.11, <code>async</code> by default, <code>mypy --strict</code>. Lean deps: <code>asyncpg</code>, <code>httpx</code>, <code>starlette</code>, <code>uvicorn</code>, <code>pyjwt</code>, <code>cryptography</code>, <code>pyyaml</code>. {{AEM:ADR-009}}</li>
+<li><strong>Persistence:</strong> PostgreSQL 16 (schema = migrations). {{AEM:INT-008}}</li>
+<li><strong>Front (cockpit):</strong> React 19 + TypeScript (strict) + Vite, built into the backend. {{AEM:ARCH-013}}</li>
+<li><strong>Engines:</strong> Claude Code (via <code>claude-agent-sdk</code>/CLI), Codex, Aider; routing via ccr/OpenRouter. {{AEM:ARCH-004}} {{AEM:TOOL-004}}</li>
+<li><strong>Packaging:</strong> Docker (full image by default, with the engine CLIs and browsers). {{AEM:ADR-009}}</li>
+</ul>
+
+<h2>Responsibility boundaries</h2>
+<p>What <strong>belongs to the harness</strong>: deterministic orchestration, model routing, gates (readiness,
+review, secrets, human merge), forge/board/git integration, persistence and observability, and injecting
+context/evidence for the agents. What is <strong>delegated</strong>: code generation itself (external engines),
+the models (LLM providers), strong isolation (container/OS), and the issue/forge platforms. The harness does
+<strong>not</strong> provide a security sandbox on its own — see
+<a href="security-isolation.html">Security &amp; isolation</a>.</p>
+
+<div class="admonition evidence">
+  <div class="adm-title">⚡ Traceability</div>
+  <p>Every concept above has a record in the <a href="evidence-map.html">Evidence Map</a> with file and symbol.
+  When a behavior could not be confirmed against a live service (e.g. real OAuth token exchange, real forge CI),
+  it is marked <span class="badge cf cf-partial">PARTIAL</span> and explained.</p>
+</div>

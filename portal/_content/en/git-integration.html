@@ -1,0 +1,49 @@
+<h1>Git integration</h1>
+<p>Git integration has two distinct halves: operations <strong>in the local repository</strong> (<code>git</code>
+subprocess) and operations <strong>on the forge</strong> (PR/review/CI/merge via REST/GraphQL with
+<code>httpx</code> — not the <code>gh</code> CLI).</p>
+
+<h2>Local operations (SubprocessGit)</h2>
+<p>Each operation runs as a <code>git</code> subprocess with <code>cwd=workdir</code> and a timeout
+(<code>ROBOTO_GIT_TIMEOUT</code>, 180s) that kills+reaps the process. {{AEM:TOOL-001}}</p>
+<div class="table-wrap"><table class="data">
+<thead><tr><th>Operation</th><th>How</th></tr></thead>
+<tbody>
+<tr><td>Base discovery</td><td><code>git symbolic-ref refs/remotes/origin/HEAD</code> (no token)</td></tr>
+<tr><td>Branch / reset</td><td><code>checkout -B</code>; <code>fetch</code> + <code>reset --hard origin/&lt;base&gt;</code> + <code>clean -fd</code></td></tr>
+<tr><td>Merge base</td><td><code>merge --no-ff</code>; conflicts via <code>diff --diff-filter=U</code></td></tr>
+<tr><td>Commit</td><td><code>add -A</code> + commit with the fleet identity; <code>strip_coauthors</code> (filter-branch)</td></tr>
+<tr><td>Push</td><td><code>push -u origin &lt;branch&gt; --force</code></td></tr>
+<tr><td>Revert</td><td><code>revert --no-edit origin/&lt;base&gt;..origin/&lt;source&gt;</code></td></tr>
+</tbody>
+</table></div>
+
+<h2>Forge operations (REST/GraphQL)</h2>
+<p>The <code>GithubAppClient</code> authenticates as a GitHub App (RS256 JWT → cached installation token) and does
+everything via <code>httpx</code>: issues/labels, open PR (born draft), <code>submit_review</code> with inline
+comments, <code>pr_mergeable_state</code>, CI reading (<code>check_failures</code> with a fallback to the Actions
+API and real-error extraction anchored on <code>##[error]</code>), and <code>merge_pr</code> (squash). {{AEM:ARCH-010}} {{AEM:INT-001}}</p>
+{{DIAG:DIAG-FORGE-PORTS}}
+
+<h2>Task ↔ branch ↔ PR</h2>
+<p>One run = one branch <code>roboto/run-&lt;id&gt;</code> = one isolated worktree. The PR references the issue
+(<code>Closes #N</code>) and is born <strong>draft</strong>, becoming ready only on review approval. Correction
+force-pushes the same branch, reusing the PR (idempotent: <code>find_open_pr</code>, 422 "already exists" treated
+as success). {{AEM:FLOW-002}} {{AEM:SEC-008}}</p>
+
+<h2>Conflict resolution</h2>
+<p>A conflict is never a blind merge: a <code>conflict</code> run checks out the PR branch, merges the base and
+lets the engine edit the markers; two hard invariants (every conflicted file exists on disk <em>and</em> no marker
+remains) else <code>merge --abort</code> + escalate. Resolution zeroes <code>approved</code> at claim to re-enter
+review. {{AEM:FLOW-005}}</p>
+
+<h2>Multi-forge</h2>
+<p>GitHub is the default; GitLab is a <code>PullRequestProvider</code> (PR→MR, pipeline→CI) selectable via
+<code>ROBOTO_FORGE=gitlab</code>. The github+github invariant keeps the default path byte-identical. {{AEM:INT-002}} {{AEM:ADR-005}}</p>
+
+<div class="admonition warn">
+  <div class="adm-title">⚠ Coverage against a real forge</div>
+  <p>The REST operations are exercised via <code>httpx.MockTransport</code>; the real JWT/token exchange and git IO
+  against a live forge are <strong>not</strong> CI-tested (module docstrings). Live GitLab validation is a human
+  step. Confidence <span class="badge cf cf-partial">PARTIAL</span> for those paths.</p>
+</div>

@@ -1,0 +1,8 @@
+%% DIAG-GRAPH-DOCTOR — Graph doctor (graph cures)
+%% Q: How does the dependency graph self-heal?
+%% AEM: FLOW-010, AGENT-013
+flowchart TB
+  tick(["tick 90s"]) --> c1["bloqueio obsoleto\n(deps fechadas) → desbloqueia"]
+  tick --> c2["órfão de épico fechado\n→ re-ancora / needs-human"]
+  tick --> c3["failed espúrio\n→ limpa label"]
+  tick --> c4["ciclo de deps\n→ ESCALA (não apaga)"]

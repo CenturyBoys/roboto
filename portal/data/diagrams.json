@@ -1,0 +1,372 @@
+[
+  {
+    "id": "DIAG-CONTAINER",
+    "title": {
+      "pt": "Topologia de containers (C4-Container)",
+      "en": "Container topology (C4-Container)"
+    },
+    "q": {
+      "pt": "Quais processos existem, onde rodam e como se comunicam?",
+      "en": "Which processes exist, where do they run, and how do they talk?"
+    },
+    "refs": [
+      "ARCH-001",
+      "ARCH-004",
+      "SEC-010",
+      "INT-008"
+    ]
+  },
+  {
+    "id": "DIAG-BOOT",
+    "title": {
+      "pt": "Sequência de boot do daemon",
+      "en": "Daemon boot sequence"
+    },
+    "q": {
+      "pt": "O que acontece do start do processo até os laços rodarem?",
+      "en": "What happens from process start to the loops running?"
+    },
+    "refs": [
+      "ARCH-001",
+      "CFG-002",
+      "CFG-007"
+    ]
+  },
+  {
+    "id": "DIAG-RUN-STATE",
+    "title": {
+      "pt": "Máquina de estados do run",
+      "en": "Run state machine"
+    },
+    "q": {
+      "pt": "Por quais estados uma execução passa e o que a move?",
+      "en": "Which states does an execution pass through, and what moves it?"
+    },
+    "refs": [
+      "ARCH-003",
+      "DATA-001",
+      "FLOW-012"
+    ]
+  },
+  {
+    "id": "DIAG-ENGINE-SEQ",
+    "title": {
+      "pt": "Driver de turno do motor (sequência)",
+      "en": "Engine turn driver (sequence)"
+    },
+    "q": {
+      "pt": "Como um turno do motor é dirigido e vigiado?",
+      "en": "How is one engine turn driven and watched?"
+    },
+    "refs": [
+      "ARCH-005",
+      "ARCH-004",
+      "FLOW-013"
+    ]
+  },
+  {
+    "id": "DIAG-MODEL-ROUTING",
+    "title": {
+      "pt": "Roteamento e right-sizing de modelo",
+      "en": "Model routing & right-sizing"
+    },
+    "q": {
+      "pt": "Como o harness escolhe o modelo e a conta para cada tarefa?",
+      "en": "How does the harness pick the model and account for each task?"
+    },
+    "refs": [
+      "ARCH-008",
+      "ARCH-007",
+      "ARCH-018",
+      "AGENT-012"
+    ]
+  },
+  {
+    "id": "DIAG-FORGE-PORTS",
+    "title": {
+      "pt": "Portas de forge (issue ⊥ PR)",
+      "en": "Forge ports (issue ⊥ PR)"
+    },
+    "q": {
+      "pt": "Como issues e PRs são desacoplados da plataforma?",
+      "en": "How are issues and PRs decoupled from the platform?"
+    },
+    "refs": [
+      "ARCH-009",
+      "ADR-005",
+      "INT-002",
+      "INT-006"
+    ]
+  },
+  {
+    "id": "DIAG-ERD-CORE",
+    "title": {
+      "pt": "Modelo de dados — núcleo (ER)",
+      "en": "Data model — core (ER)"
+    },
+    "q": {
+      "pt": "Como run, sessão, efeitos e auditoria se relacionam?",
+      "en": "How do run, session, effects and audit relate?"
+    },
+    "refs": [
+      "DATA-001",
+      "DATA-002",
+      "DATA-003",
+      "DATA-004",
+      "SEC-007"
+    ]
+  },
+  {
+    "id": "DIAG-ERD-ISSUES",
+    "title": {
+      "pt": "Modelo de dados — issues nativas (ER)",
+      "en": "Data model — native issues (ER)"
+    },
+    "q": {
+      "pt": "Como as issues nativas e seu grafo são persistidos?",
+      "en": "How are native issues and their graph persisted?"
+    },
+    "refs": [
+      "DATA-006",
+      "ARCH-011"
+    ]
+  },
+  {
+    "id": "DIAG-REFINE-FLOW",
+    "title": {
+      "pt": "Fluxo de refinamento (DoR)",
+      "en": "Refinement flow (DoR)"
+    },
+    "q": {
+      "pt": "Como uma ideia vira uma issue pronta para codar?",
+      "en": "How does an idea become a ready-to-code issue?"
+    },
+    "refs": [
+      "FLOW-001",
+      "AGENT-006",
+      "AGENT-007"
+    ]
+  },
+  {
+    "id": "DIAG-IMPL-FLOW",
+    "title": {
+      "pt": "Fluxo de implementação → PR",
+      "en": "Implementation → PR flow"
+    },
+    "q": {
+      "pt": "Que passos levam de uma issue pronta a um PR revisado?",
+      "en": "Which steps take a ready issue to a reviewed PR?"
+    },
+    "refs": [
+      "FLOW-002",
+      "ARCH-006",
+      "SEC-006",
+      "SEC-011"
+    ]
+  },
+  {
+    "id": "DIAG-REVIEW-SEQ",
+    "title": {
+      "pt": "Review com evidência real (sequência)",
+      "en": "Evidence-based review (sequence)"
+    },
+    "q": {
+      "pt": "Como o review decide sem ser cego?",
+      "en": "How does review decide without being blind?"
+    },
+    "refs": [
+      "FLOW-003",
+      "AGENT-008",
+      "ADR-003"
+    ]
+  },
+  {
+    "id": "DIAG-BREAKDOWN",
+    "title": {
+      "pt": "Pipeline de breakdown de épico",
+      "en": "Epic breakdown pipeline"
+    },
+    "q": {
+      "pt": "Como um épico vira sub-issues com dependências?",
+      "en": "How does an epic become sub-issues with dependencies?"
+    },
+    "refs": [
+      "FLOW-004",
+      "AGENT-005"
+    ]
+  },
+  {
+    "id": "DIAG-AUTOMERGE",
+    "title": {
+      "pt": "Auto-merge resiliente + conflito",
+      "en": "Resilient auto-merge + conflict"
+    },
+    "q": {
+      "pt": "Como o merge automático sobrevive a CI/fila/conflito?",
+      "en": "How does auto-merge survive CI/queue/conflict?"
+    },
+    "refs": [
+      "FLOW-005",
+      "SEC-011"
+    ]
+  },
+  {
+    "id": "DIAG-DRIVER",
+    "title": {
+      "pt": "Driver de avanço de épico",
+      "en": "Epic advance driver"
+    },
+    "q": {
+      "pt": "Como a frota avança um épico sozinha, com freios?",
+      "en": "How does the fleet advance an epic on its own, with brakes?"
+    },
+    "refs": [
+      "FLOW-006",
+      "SEC-012",
+      "CFG-006"
+    ]
+  },
+  {
+    "id": "DIAG-GRAPH-DOCTOR",
+    "title": {
+      "pt": "Graph doctor (curas do grafo)",
+      "en": "Graph doctor (graph cures)"
+    },
+    "q": {
+      "pt": "Como o grafo de dependências se auto-cura?",
+      "en": "How does the dependency graph self-heal?"
+    },
+    "refs": [
+      "FLOW-010",
+      "AGENT-013"
+    ]
+  },
+  {
+    "id": "DIAG-TRIGGERS",
+    "title": {
+      "pt": "Gatilhos: webhook + polling",
+      "en": "Triggers: webhook + polling"
+    },
+    "q": {
+      "pt": "O que inicia o trabalho — push ou pull?",
+      "en": "What starts the work — push or pull?"
+    },
+    "refs": [
+      "FLOW-011",
+      "FLOW-012",
+      "SEC-003"
+    ]
+  },
+  {
+    "id": "DIAG-RETRY",
+    "title": {
+      "pt": "Retry, stall e escalada",
+      "en": "Retry, stall and escalation"
+    },
+    "q": {
+      "pt": "O que acontece quando um run falha ou trava?",
+      "en": "What happens when a run fails or stalls?"
+    },
+    "refs": [
+      "FLOW-013",
+      "AGENT-011"
+    ]
+  },
+  {
+    "id": "DIAG-OUTBOX",
+    "title": {
+      "pt": "Outbox transacional de efeitos",
+      "en": "Transactional effect outbox"
+    },
+    "q": {
+      "pt": "Como efeitos externos são entregues exatamente uma vez?",
+      "en": "How are external effects delivered exactly once?"
+    },
+    "refs": [
+      "ARCH-016",
+      "DATA-003"
+    ]
+  },
+  {
+    "id": "DIAG-TRUST",
+    "title": {
+      "pt": "Fronteiras de confiança",
+      "en": "Trust boundaries"
+    },
+    "q": {
+      "pt": "Quem confia em quem, e onde estão as fronteiras?",
+      "en": "Who trusts whom, and where are the boundaries?"
+    },
+    "refs": [
+      "SEC-001",
+      "SEC-010",
+      "SEC-013",
+      "SEC-007"
+    ]
+  },
+  {
+    "id": "DIAG-CRED-FLOW",
+    "title": {
+      "pt": "Fluxo de credenciais e segredos",
+      "en": "Credentials & secrets flow"
+    },
+    "q": {
+      "pt": "De onde vêm os segredos e como chegam a quem usa?",
+      "en": "Where do secrets come from and how do they reach their user?"
+    },
+    "refs": [
+      "SEC-004",
+      "SEC-005",
+      "SEC-009",
+      "CFG-001"
+    ]
+  },
+  {
+    "id": "DIAG-FS-MAP",
+    "title": {
+      "pt": "Mapa de acesso ao filesystem",
+      "en": "Filesystem access map"
+    },
+    "q": {
+      "pt": "Quem lê e escreve onde no /work?",
+      "en": "Who reads and writes where under /work?"
+    },
+    "refs": [
+      "ARCH-015",
+      "SEC-008"
+    ]
+  },
+  {
+    "id": "DIAG-INTERACTION-SEQ",
+    "title": {
+      "pt": "Interação humana (sequência)",
+      "en": "Human interaction (sequence)"
+    },
+    "q": {
+      "pt": "Como um pedido de aprovação para e retoma a sessão?",
+      "en": "How does an approval request pause and resume the session?"
+    },
+    "refs": [
+      "FLOW-014",
+      "ARCH-014",
+      "DATA-002"
+    ]
+  },
+  {
+    "id": "DIAG-DATAFLOW",
+    "title": {
+      "pt": "Fluxo de dados (DFD nível 1)",
+      "en": "Data flow (level-1 DFD)"
+    },
+    "q": {
+      "pt": "Como os dados circulam entre harness, forge e provedores?",
+      "en": "How does data flow between harness, forge and providers?"
+    },
+    "refs": [
+      "INT-001",
+      "INT-003",
+      "INT-005",
+      "ARCH-001"
+    ]
+  }
+]

@@ -1,0 +1,50 @@
+<h1>Architecture</h1>
+<p>This page reconstructs the <strong>logical</strong> architecture (components and responsibilities). The
+<a href="execution-model.html">execution model</a> covers the physical topology (container, processes) and
+<a href="persistence-observability.html">persistence</a> covers the data. Separating the three views is deliberate
+(plan §3.2): the same system has a logical, an execution and a deployment decomposition.</p>
+
+<h2>Container view (C4)</h2>
+<p>In production everything runs in a single Docker container (plus Postgres and, optionally, a web VS Code). The
+daemon and the coding engine coexist in the same container, as non-root user <code>roboto</code>.</p>
+{{DIAG:DIAG-CONTAINER}}
+
+<h2>Components and responsibilities</h2>
+<div class="table-wrap"><table class="data">
+<thead><tr><th>Component</th><th>Responsibility</th><th>Where</th><th>Status</th><th>AEM</th></tr></thead>
+<tbody>
+<tr><td><strong>Daemon runtime</strong></td><td>Boot, migration, load config from the DB, start ~30 loops and the ASGI server.</td><td><code>runtime.py</code></td><td><span class="badge st-implemented">IMPL</span></td><td>{{AEM:ARCH-001}}</td></tr>
+<tr><td><strong>Loop scheduler</strong></td><td><code>run_periodic</code> runs each tick at a fixed interval and swallows exceptions; loop watchdog.</td><td><code>app/loops.py</code></td><td><span class="badge st-implemented">IMPL</span></td><td>{{AEM:ARCH-002}}</td></tr>
+<tr><td><strong>Orchestrator core</strong></td><td><code>Run</code> model + <code>Store</code>; claim with advisory lock; state machine. Never calls an LLM.</td><td><code>orchestrator/</code></td><td><span class="badge st-implemented">IMPL</span></td><td>{{AEM:ARCH-003}}</td></tr>
+<tr><td><strong>Turn driver</strong></td><td>Builds the <code>RunSpec</code>, calls the engine under timeout, consumes events with a watchdog.</td><td><code>app/engine_loop.py</code></td><td><span class="badge st-implemented">IMPL</span></td><td>{{AEM:ARCH-005}}</td></tr>
+<tr><td><strong>Coding engine</strong></td><td><code>CodingEngine</code> port + adapters (Claude Code/Codex/Aider/Stub).</td><td><code>engines/</code></td><td><span class="badge st-configurable">CFG</span></td><td>{{AEM:ARCH-004}}</td></tr>
+<tr><td><strong>Model gateway</strong></td><td>HTTP chat calls (refine/review/judge); multi-account; subscription barred from the gateway.</td><td><code>llm/</code></td><td><span class="badge st-implemented">IMPL</span></td><td>{{AEM:ARCH-007}}</td></tr>
+<tr><td><strong>Forge / board</strong></td><td><code>IssueProvider</code> ⊥ <code>PullRequestProvider</code> ports; GitHub/GitLab/SaaS adapters.</td><td><code>issues/</code>, <code>github/</code></td><td><span class="badge st-configurable">CFG</span></td><td>{{AEM:ARCH-009}} {{AEM:ARCH-010}}</td></tr>
+<tr><td><strong>Git workspace</strong></td><td>Clone, per-run worktrees, reapers; token redaction.</td><td><code>app/workspace.py</code>, <code>app/git_ops.py</code></td><td><span class="badge st-implemented">IMPL</span></td><td>{{AEM:ARCH-015}} {{AEM:TOOL-001}}</td></tr>
+<tr><td><strong>Web console / SPA</strong></td><td>JSON/SSE API + webhook; bearer auth; serves the React cockpit + PWA.</td><td><code>web/</code>, <code>web/ui/</code></td><td><span class="badge st-implemented">IMPL</span></td><td>{{AEM:ARCH-012}} {{AEM:ARCH-013}}</td></tr>
+<tr><td><strong>Telegram channel</strong></td><td>Conversation ↔ issue; approval/resume; allowlist.</td><td><code>channels/</code></td><td><span class="badge st-configurable">CFG</span></td><td>{{AEM:ARCH-014}}</td></tr>
+<tr><td><strong>Effect outbox</strong></td><td>Exactly-once effects in the same tx as state; backoff; dead-letter.</td><td><code>orchestrator/core.py</code></td><td><span class="badge st-implemented">IMPL</span></td><td>{{AEM:ARCH-016}}</td></tr>
+<tr><td><strong>Second brain</strong></td><td>FTS index of facts/decisions, recalled into the engine context.</td><td><code>memory_fact</code></td><td><span class="badge st-implemented">IMPL</span></td><td>{{AEM:ARCH-017}}</td></tr>
+</tbody>
+</table></div>
+
+<h2>Layers and dependencies</h2>
+<p>The architecture is layered with <strong>ports &amp; adapters</strong> (hexagonal) at the perimeter. The
+deterministic core (<code>orchestrator/</code>) knows nothing of GitHub, Telegram or the model — it depends on
+<em>Protocols</em> (<code>Store</code>, <code>CodingEngine</code>, <code>IssueProvider</code>,
+<code>PullRequestProvider</code>, <code>ModelGateway</code>, <code>Decider</code>). The <code>app/*_tick</code>
+functions are the flow orchestrators that stitch core + adapters. Fallible operations return
+<code>Result&lt;Ok,&nbsp;Error&gt;</code> instead of raising {{AEM:ADR-006}}.</p>
+
+<div class="admonition note">
+  <div class="adm-title">ℹ️ "Step" is not a table</div>
+  <p>There is no generic workflow engine with a steps table. A "step" is the <code>agent</code> value of a
+  <code>run</code> (impl, refine, scope, correct, revert, conflict, epic-review). Step ordering emerges from state
+  transitions and loops — see <a href="workflows.html">Workflows</a> and {{AEM:ARCH-003}}.</p>
+</div>
+
+<h2>Platform agnosticism</h2>
+<p>The issue ⊥ PR decoupling is the central extensibility decision: PR/CI belong to the <em>forge</em>, not the
+issue backend, so you can use Jira for issues and GitHub for PRs. The invariant <em>github+github →
+byte-identical <code>GithubForge</code></em> ensures the default path pays no composition tax. {{AEM:ADR-005}}</p>
+{{DIAG:DIAG-FORGE-PORTS}}

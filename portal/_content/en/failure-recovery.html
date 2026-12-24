@@ -1,0 +1,59 @@
+<h1>Failure &amp; recovery</h1>
+<p>The area the plan asks to investigate most deeply: retries, backoff, timeouts, fallbacks and recovery. We
+document the <strong>real</strong> behavior on failure and distinguish what is implemented from absences.</p>
+
+<h2>Retry classification and backoff</h2>
+<p>Backoff is exponential (<code>_BACKOFF_BASE_S=30</code> → ×2 → cap 1h). The classifier distinguishes:
+<strong>stall</strong> (idle-timeout <code>TimeoutError</code>) → 1 retry; <strong>transient</strong>
+(402/429/5xx/overloaded) → up to 3 (with backoff); <strong>terminal</strong> → FAILED. {{AEM:FLOW-013}}</p>
+{{DIAG:DIAG-RETRY}}
+
+<h2>Timeouts and watchdogs (layered)</h2>
+<div class="table-wrap"><table class="data">
+<thead><tr><th>Layer</th><th>Mechanism</th><th>Config</th></tr></thead>
+<tbody>
+<tr><td>Engine Bash</td><td>timeout cap kept below the idle-watchdog</td><td><code>ROBOTO_BASH_MAX_TIMEOUT_MS</code></td></tr>
+<tr><td>Engine (stream)</td><td>idle-timeout closes the stream (<code>it.aclose()</code> terminates the subprocess)</td><td><code>ROBOTO_ENGINE_IDLE_TIMEOUT</code> (300s)</td></tr>
+<tr><td>Engine start</td><td><code>asyncio.wait_for</code> on <code>engine.start</code></td><td><code>ROBOTO_ENGINE_START_TIMEOUT</code> (180s)</td></tr>
+<tr><td>Zombie (daemon)</td><td>silent RUNNING past the cap → FAILED (or DONE if a PR exists)</td><td><code>ROBOTO_ZOMBIE_TIMEOUT</code></td></tr>
+<tr><td>Git</td><td>kills+reaps the process on timeout</td><td><code>ROBOTO_GIT_TIMEOUT</code> (180s)</td></tr>
+<tr><td>Event loop</td><td><code>LoopWatchdog</code> dumps stacks if it freezes</td><td><code>ROBOTO_LOOP_STALL_SECONDS</code> (20s)</td></tr>
+</tbody>
+</table></div>
+<p>Visibility invariant: every failure path records the <strong>reason</strong> before marking FAILED
+(<code>_fail_logged</code>) — the fleet never dies silently. {{AEM:ARCH-005}}</p>
+
+<h2>Lease, sweep and dead-letter</h2>
+<p>A RUNNING run with an expired <code>lease_until</code> is "abandoned"; <code>sweep</code> requeues with backoff
+up to <code>max_attempts</code> (3) and then dead-letters it (→ FAILED). Sweep <strong>skips</strong> runs under
+live human intervention. The effect outbox follows the same pattern (defer → dead-letter at 5). {{AEM:FLOW-013}} {{AEM:ARCH-016}}</p>
+{{DIAG:DIAG-OUTBOX}}
+
+<h2>Correction cap (reset by signature)</h2>
+<p>Correction escalates to the strong model on the 2nd round and has an attempt cap — but the cap counts
+<strong>only the final streak of failures with the SAME error signature</strong>: a new error each round =
+progress → resets. Infra/escalation failures don't count; human correction bypasses the cap. {{AEM:AGENT-009}}</p>
+
+<h2>Escalation: worker → manager → human</h2>
+<p>If deterministic retries are exhausted, the manager (strong engine, if configured) attempts a one-shot rescue
+before FAILED; if even it can't resolve, it escalates to the human (feed alert + Telegram). {{AEM:AGENT-011}}</p>
+
+<h2>Recovery after restart</h2>
+<p>Runs are keyed in the DB; on restart the lease expires → sweep requeues → it reprocesses (branch force-push, PR
+reused via <code>find_open_pr</code>). Worktree/clone reapers clean rebuild orphans. Polling reconciliation closes
+the loop for VERIFYING runs when there is no webhook. {{AEM:FLOW-012}}</p>
+
+<h2>Global safeguards</h2>
+<ul>
+<li><strong>Budget kill-switch</strong> — monthly spend ≥ cap → autonomy becomes <code>careful</code> (no new
+dispatches). {{AEM:SEC-012}}</li>
+<li><strong>Model guard (ccr)</strong> — validates the id before running; fallback + recorded reason instead of a
+silent death. {{AEM:ARCH-018}}</li>
+<li><strong>Pre-spawn token refresh</strong> — renews OAuth before running so it doesn't die of a mid-run 401. {{AEM:SEC-009}}</li>
+</ul>
+
+<div class="admonition note">
+  <div class="adm-title">ℹ️ Compensation / rollback</div>
+  <p>There is no generic saga/compensation mechanism. The product "rollback" is the
+  <strong>revert → reopen</strong> flow (git-first), not a distributed transaction. {{AEM:FLOW-008}}</p>
+</div>

@@ -1,0 +1,45 @@
+# Publishes the static documentation portal (portal/) to GitHub Pages.
+#
+# IMPORTANT: this repo ALSO deploys the MkDocs site (docs/) to the gh-pages branch via docs.yml.
+# A repository has a single Pages site, so this workflow is MANUAL ONLY (workflow_dispatch) to avoid
+# racing with docs.yml. To use it: Settings → Pages → Source = "GitHub Actions", then run this workflow.
+# It does NOT modify or disable docs.yml.
+name: portal (GitHub Pages)
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  pages: write
+  id-token: write
+
+concurrency:
+  group: pages-portal
+  cancel-in-progress: false
+
+jobs:
+  build-and-deploy:
+    runs-on: ubuntu-latest
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Regenerate + validate the portal
+        working-directory: portal
+        run: |
+          python3 aem_data.py
+          python3 diagrams.py
+          python3 build.py
+          python3 validate.py
+          python3 check_links.py
+      - uses: actions/configure-pages@v5
+      - uses: actions/upload-pages-artifact@v3
+        with:
+          path: portal
+      - id: deployment
+        uses: actions/deploy-pages@v4

@@ -1,0 +1,322 @@
+<!DOCTYPE html>
+<html lang="en" data-base="." data-root="diagrams">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Diagram catalog — Potter ⚡</title>
+<meta name="description" content="The portal&#x27;s 23 diagrams, each chosen by the technical question it answers (not to fill space). The Mermaid sources are versioned in portal/assets/diagrams">
+<link rel="icon" type="image/svg+xml" href="../assets/favicon.svg">
+<link rel="stylesheet" href="../assets/css/main.css">
+<link rel="stylesheet" href="../assets/css/layout.css">
+<link rel="stylesheet" href="../assets/css/components.css">
+<link rel="stylesheet" href="../assets/css/diagrams.css">
+<link rel="stylesheet" href="../assets/css/responsive.css">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&family=JetBrains+Mono:wght@400;600&display=swap" rel="stylesheet">
+</head>
+<body>
+<a class="skip-link" href="#main">Skip to content</a>
+<header class="site-header">
+  <button id="nav-toggle" class="nav-toggle" aria-label="Menu" aria-expanded="false">☰</button>
+  <a class="brand" href="index.html"><span class="bolt">⚡</span> Potter</a>
+  <div class="header-spacer"></div>
+  <div class="header-actions">
+    <div class="lang-switch" role="group" aria-label="Language">
+      <a href="../pt/diagrams.html" class="" hreflang="pt">PT</a>
+      <a href="../en/diagrams.html" class="active" hreflang="en">EN</a>
+    </div>
+    <button id="theme-toggle" class="icon-btn" aria-label="Toggle theme">◐</button>
+    <a class="icon-btn" href="https://github.com/CenturyBoys/roboto" target="_blank" rel="noopener" aria-label="Repository">↗</a>
+  </div>
+</header>
+<div id="sidebar-backdrop" class="sidebar-backdrop"></div>
+<div class="layout">
+  <nav id="sidebar" class="sidebar" aria-label="Potter">
+    <div class="nav-search">
+      <input id="nav-search-input" type="search" placeholder="Search…" aria-label="Search…" autocomplete="off">
+      <div id="nav-search-results" class="search-results" style="display:none"></div>
+    </div>
+    <div class="nav-section"><div class="nav-title">Start</div>
+<a class="nav-link" href="index.html">Portal home</a>
+<a class="nav-link" href="overview.html">Overview</a>
+</div>
+<div class="nav-section"><div class="nav-title">Architecture</div>
+<a class="nav-link" href="architecture.html">Architecture</a>
+<a class="nav-link" href="execution-model.html">Execution model</a>
+<a class="nav-link" href="persistence-observability.html">Persistence &amp; observability</a>
+<a class="nav-link active" href="diagrams.html">Diagram catalog</a>
+</div>
+<div class="nav-section"><div class="nav-title">Security &amp; data</div>
+<a class="nav-link" href="security-isolation.html">Security &amp; isolation</a>
+<a class="nav-link" href="credentials-data.html">Credentials &amp; data</a>
+</div>
+<div class="nav-section"><div class="nav-title">Capabilities</div>
+<a class="nav-link" href="agents.html">Agents</a>
+<a class="nav-link" href="tools.html">Tools</a>
+<a class="nav-link" href="workflows.html">Workflows</a>
+<a class="nav-link" href="task-board.html">Task board</a>
+<a class="nav-link" href="git-integration.html">Git integration</a>
+<a class="nav-link" href="failure-recovery.html">Failure &amp; recovery</a>
+</div>
+<div class="nav-section"><div class="nav-title">Operations</div>
+<a class="nav-link" href="configuration.html">Configuration</a>
+</div>
+<div class="nav-section"><div class="nav-title">Reference</div>
+<a class="nav-link" href="evidence-map.html">Architecture Evidence Map</a>
+<a class="nav-link" href="limitations.html">Known limitations</a>
+<a class="nav-link" href="evolution.html">Analysis &amp; evolution</a>
+<a class="nav-link" href="glossary.html">Glossary</a>
+</div>
+  </nav>
+  <main id="main" class="content">
+    <div class="content-inner">
+      <nav class="breadcrumbs" aria-label="breadcrumb"><a href="index.html">Home</a> <span class="sep">/</span><span>Architecture</span> <span class="sep">/</span><span>Diagram catalog</span></nav>
+      <h1>Diagram catalog</h1>
+<p>The portal's 23 diagrams, each chosen by the technical question it answers (not to fill space). The Mermaid
+sources are versioned in <code>portal/assets/diagrams/source/*.mmd</code> and follow the repository's own
+convention (<code>docs/convencao-diagramas.md</code>): short edge labels, detail in a prose legend, ≤ ~8 nodes,
+split when it grows. Each figure offers zoom, fullscreen and SVG download.</p>
+
+<div class="admonition note">
+  <div class="adm-title">ℹ️ Traceability</div>
+  <p>Each diagram lists the <a href="evidence-map.html">Evidence Map</a> IDs it represents (chips below the figure)
+  and also appears on the matching topic page. So you navigate from the drawing to the record and from the record
+  to the code.</p>
+</div>
+
+<h2>Architecture and components</h2>
+<figure class="figure" data-id="DIAG-CONTAINER"><div class="fig-head"><p class="fig-title">Container topology (C4-Container) <span class="src-ref">(.mmd source: <a href="../assets/diagrams/source/DIAG-CONTAINER.mmd">DIAG-CONTAINER.mmd</a>)</span></p><span class="fig-q"><strong>Question:</strong> Which processes exist, where do they run, and how do they talk?</span><div class="fig-toolbar"><button type="button" data-act="zoom-out" aria-label="zoom out">−</button><button type="button" data-act="zoom-in" aria-label="zoom in">+</button><button type="button" data-act="reset" aria-label="reset">⟳</button><button type="button" data-act="fullscreen" aria-label="fullscreen">⛶</button><button type="button" data-act="svg" aria-label="download SVG">SVG</button></div></div><div class="fig-body"><pre class="mermaid">flowchart TB
+  subgraph host[&quot;Host (Docker)&quot;]
+    subgraph app[&quot;Container app (user: roboto)&quot;]
+      daemon[&quot;Daemon ASGI\n(cockpit + webhook + laços)&quot;]
+      engine[&quot;Motor de coding\n(Claude Code / Codex / Aider)&quot;]
+      ccr[&quot;ccr :3456&quot;]
+    end
+    db[(&quot;Postgres 16&quot;)]
+    vscode[&quot;code-server :8089&quot;]
+    sock{{&quot;/var/run/docker.sock&quot;}}
+  end
+  user([&quot;Operador&quot;]) --&gt;|8088 bearer| daemon
+  daemon --&gt; db
+  engine --&gt;|git/CLI| forge[&quot;GitHub / GitLab&quot;]
+  engine --&gt;|HTTP| ccr --&gt; or[&quot;OpenRouter&quot;]
+  daemon --&gt;|webhook| forge
+  engine -.-&gt;|serviços CI irmãos| sock
+  vscode --- app</pre></div><figcaption class="fig-caption"><span class="legend-inline">Solid arrow = synchronous; `-.->` = host-socket access (sibling containers). Daemon and engine live in the SAME container as non-root user `roboto`. Host ports: 8088 cockpit, 8089 VS Code.</span><div class="fig-refs"><a class="id-chip" href="evidence-map.html#ARCH-001">ARCH-001</a> <a class="id-chip" href="evidence-map.html#ARCH-004">ARCH-004</a> <a class="id-chip" href="evidence-map.html#SEC-010">SEC-010</a> <a class="id-chip" href="evidence-map.html#INT-008">INT-008</a> </div></figcaption></figure>
+<figure class="figure" data-id="DIAG-FORGE-PORTS"><div class="fig-head"><p class="fig-title">Forge ports (issue ⊥ PR) <span class="src-ref">(.mmd source: <a href="../assets/diagrams/source/DIAG-FORGE-PORTS.mmd">DIAG-FORGE-PORTS.mmd</a>)</span></p><span class="fig-q"><strong>Question:</strong> How are issues and PRs decoupled from the platform?</span><div class="fig-toolbar"><button type="button" data-act="zoom-out" aria-label="zoom out">−</button><button type="button" data-act="zoom-in" aria-label="zoom in">+</button><button type="button" data-act="reset" aria-label="reset">⟳</button><button type="button" data-act="fullscreen" aria-label="fullscreen">⛶</button><button type="button" data-act="svg" aria-label="download SVG">SVG</button></div></div><div class="fig-body"><pre class="mermaid">flowchart TB
+  core([&quot;Núcleo&quot;]) --&gt; ip[&quot;IssueProvider&quot;]
+  core --&gt; pp[&quot;PullRequestProvider&quot;]
+  ip --&gt; gh1[&quot;GitHub&quot;]
+  ip --&gt; nat[&quot;Nativo (pg)&quot;]
+  ip --&gt; saas[&quot;Jira / Monday / Trello&quot;]
+  pp --&gt; gh2[&quot;GitHub&quot;]
+  pp --&gt; gl[&quot;GitLab&quot;]</pre></div><figcaption class="fig-caption"><span class="legend-inline">Two ORTHOGONAL ports: PR/CI belongs to the forge, not the issue backend. `CompositeForge` combines one issue provider + one forge; invariant: github+github = byte-identical `GithubForge`. Missing credential → fail-fast at boot.</span><div class="fig-refs"><a class="id-chip" href="evidence-map.html#ARCH-009">ARCH-009</a> <a class="id-chip" href="evidence-map.html#ADR-005">ADR-005</a> <a class="id-chip" href="evidence-map.html#INT-002">INT-002</a> <a class="id-chip" href="evidence-map.html#INT-006">INT-006</a> </div></figcaption></figure>
+<figure class="figure" data-id="DIAG-ERD-CORE"><div class="fig-head"><p class="fig-title">Data model — core (ER) <span class="src-ref">(.mmd source: <a href="../assets/diagrams/source/DIAG-ERD-CORE.mmd">DIAG-ERD-CORE.mmd</a>)</span></p><span class="fig-q"><strong>Question:</strong> How do run, session, effects and audit relate?</span><div class="fig-toolbar"><button type="button" data-act="zoom-out" aria-label="zoom out">−</button><button type="button" data-act="zoom-in" aria-label="zoom in">+</button><button type="button" data-act="reset" aria-label="reset">⟳</button><button type="button" data-act="fullscreen" aria-label="fullscreen">⛶</button><button type="button" data-act="svg" aria-label="download SVG">SVG</button></div></div><div class="fig-body"><pre class="mermaid">erDiagram
+  run ||--o{ run_event : journals
+  run ||--o{ session : has
+  run ||--o{ outbox : emits
+  run ||--o{ llm_call : audits
+  session ||--o{ session_event : feeds
+  session ||--o{ interaction : asks
+  run ||--o| execution_pr : caches
+  outbox ||--o| dead_letter : exhausts</pre></div><figcaption class="fig-caption"><span class="legend-inline">`run` is the execution hub (key `(tenant, idempotency_key)`). Everything is scoped by `tenant`. There is no generic 'steps' or 'transcript' table — the transcript is the `session_event` feed.</span><div class="fig-refs"><a class="id-chip" href="evidence-map.html#DATA-001">DATA-001</a> <a class="id-chip" href="evidence-map.html#DATA-002">DATA-002</a> <a class="id-chip" href="evidence-map.html#DATA-003">DATA-003</a> <a class="id-chip" href="evidence-map.html#DATA-004">DATA-004</a> <a class="id-chip" href="evidence-map.html#SEC-007">SEC-007</a> </div></figcaption></figure>
+<figure class="figure" data-id="DIAG-ERD-ISSUES"><div class="fig-head"><p class="fig-title">Data model — native issues (ER) <span class="src-ref">(.mmd source: <a href="../assets/diagrams/source/DIAG-ERD-ISSUES.mmd">DIAG-ERD-ISSUES.mmd</a>)</span></p><span class="fig-q"><strong>Question:</strong> How are native issues and their graph persisted?</span><div class="fig-toolbar"><button type="button" data-act="zoom-out" aria-label="zoom out">−</button><button type="button" data-act="zoom-in" aria-label="zoom in">+</button><button type="button" data-act="reset" aria-label="reset">⟳</button><button type="button" data-act="fullscreen" aria-label="fullscreen">⛶</button><button type="button" data-act="svg" aria-label="download SVG">SVG</button></div></div><div class="fig-body"><pre class="mermaid">erDiagram
+  issue ||--o{ issue_label : tagged
+  issue ||--o{ issue_assignee : assigned
+  issue ||--o{ issue_comment : discussed
+  issue ||--o{ issue_edge : depends
+  issue_seq ||--|| issue : numbers</pre></div><figcaption class="fig-caption"><span class="legend-inline">Postgres is the source of truth; a markdown mirror (`.roboto/issues/NNNN.md`) is best-effort write-through. `issue_edge.kind` ∈ depends_on | child_of | epic. Key `(tenant, repo, number)`.</span><div class="fig-refs"><a class="id-chip" href="evidence-map.html#DATA-006">DATA-006</a> <a class="id-chip" href="evidence-map.html#ARCH-011">ARCH-011</a> </div></figcaption></figure>
+
+<h2>Execution and boot</h2>
+<figure class="figure" data-id="DIAG-BOOT"><div class="fig-head"><p class="fig-title">Daemon boot sequence <span class="src-ref">(.mmd source: <a href="../assets/diagrams/source/DIAG-BOOT.mmd">DIAG-BOOT.mmd</a>)</span></p><span class="fig-q"><strong>Question:</strong> What happens from process start to the loops running?</span><div class="fig-toolbar"><button type="button" data-act="zoom-out" aria-label="zoom out">−</button><button type="button" data-act="zoom-in" aria-label="zoom in">+</button><button type="button" data-act="reset" aria-label="reset">⟳</button><button type="button" data-act="fullscreen" aria-label="fullscreen">⛶</button><button type="button" data-act="svg" aria-label="download SVG">SVG</button></div></div><div class="fig-body"><pre class="mermaid">flowchart LR
+  s([&quot;python -m roboto&quot;]) --&gt; db{&quot;DATABASE_URL?&quot;}
+  db --&gt;|não| die[&quot;aborta&quot;]
+  db --&gt;|sim| mig[&quot;migra + seed .env&quot;]
+  mig --&gt; cfg{&quot;config ok?&quot;}
+  cfg --&gt;|não| setup[&quot;modo setup\n(cockpit)&quot;]
+  setup --&gt;|salvou| cfg
+  cfg --&gt;|sim| loops[&quot;exporta env +\nsobe ~30 laços&quot;]</pre></div><figcaption class="fig-caption"><span class="legend-inline">`DATABASE_URL` and `CONSOLE_TOKEN` are env-only (bootstrap). Incomplete config does NOT kill the process — it serves the setup cockpit and reloads on save.</span><div class="fig-refs"><a class="id-chip" href="evidence-map.html#ARCH-001">ARCH-001</a> <a class="id-chip" href="evidence-map.html#CFG-002">CFG-002</a> <a class="id-chip" href="evidence-map.html#CFG-007">CFG-007</a> </div></figcaption></figure>
+<figure class="figure" data-id="DIAG-ENGINE-SEQ"><div class="fig-head"><p class="fig-title">Engine turn driver (sequence) <span class="src-ref">(.mmd source: <a href="../assets/diagrams/source/DIAG-ENGINE-SEQ.mmd">DIAG-ENGINE-SEQ.mmd</a>)</span></p><span class="fig-q"><strong>Question:</strong> How is one engine turn driven and watched?</span><div class="fig-toolbar"><button type="button" data-act="zoom-out" aria-label="zoom out">−</button><button type="button" data-act="zoom-in" aria-label="zoom in">+</button><button type="button" data-act="reset" aria-label="reset">⟳</button><button type="button" data-act="fullscreen" aria-label="fullscreen">⛶</button><button type="button" data-act="svg" aria-label="download SVG">SVG</button></div></div><div class="fig-body"><pre class="mermaid">sequenceDiagram
+  participant T as drive_turn
+  participant E as CodingEngine
+  participant S as Store
+  T-&gt;&gt;E: start(RunSpec)  [start-timeout]
+  E--&gt;&gt;T: native_session_id
+  T-&gt;&gt;S: create_session + RUNNING
+  loop guarded_events (idle-timeout)
+    E--&gt;&gt;T: MESSAGE / TOOL_CALL
+    T-&gt;&gt;S: session_event
+  end
+  E--&gt;&gt;T: FINISHED
+  T-&gt;&gt;S: record_llm_call + VERIFYING</pre></div><figcaption class="fig-caption"><span class="legend-inline">`start-timeout` and `idle-timeout` read env at call time (live-configurable). NEEDS_INPUT/APPROVAL (not shown) → create interaction + WAITING; FAILED → record the reason + FAILED (visibility invariant).</span><div class="fig-refs"><a class="id-chip" href="evidence-map.html#ARCH-005">ARCH-005</a> <a class="id-chip" href="evidence-map.html#ARCH-004">ARCH-004</a> <a class="id-chip" href="evidence-map.html#FLOW-013">FLOW-013</a> </div></figcaption></figure>
+<figure class="figure" data-id="DIAG-MODEL-ROUTING"><div class="fig-head"><p class="fig-title">Model routing &amp; right-sizing <span class="src-ref">(.mmd source: <a href="../assets/diagrams/source/DIAG-MODEL-ROUTING.mmd">DIAG-MODEL-ROUTING.mmd</a>)</span></p><span class="fig-q"><strong>Question:</strong> How does the harness pick the model and account for each task?</span><div class="fig-toolbar"><button type="button" data-act="zoom-out" aria-label="zoom out">−</button><button type="button" data-act="zoom-in" aria-label="zoom in">+</button><button type="button" data-act="reset" aria-label="reset">⟳</button><button type="button" data-act="fullscreen" aria-label="fullscreen">⛶</button><button type="button" data-act="svg" aria-label="download SVG">SVG</button></div></div><div class="fig-body"><pre class="mermaid">flowchart TB
+  task([&quot;Tarefa&quot;]) --&gt; det{&quot;classificador\ndeterminístico&quot;}
+  det --&gt;|forte| strong[&quot;tier forte&quot;]
+  det --&gt;|base| jev{&quot;Jev promove?&quot;}
+  jev --&gt;|sim &gt;=0.6| strong
+  jev --&gt;|não| base[&quot;tier base&quot;]
+  strong --&gt; ref{&quot;id tem prefixo\nde conta?&quot;}
+  base --&gt; ref
+  ref --&gt;|sim| acct[&quot;conta direta\n(API / OAuth)&quot;]
+  ref --&gt;|não| guard[&quot;guard ccr&quot;] --&gt; ccr[&quot;ccr → OpenRouter&quot;]</pre></div><figcaption class="fig-caption"><span class="legend-inline">Two-step: deterministic decides first; Jev only PROMOTES (never demotes). The `account,model` prefix picks the account; subscription (OAuth) serves only the engine, never the gateway. The guard validates the id against the ccr before running (fallback + reason).</span><div class="fig-refs"><a class="id-chip" href="evidence-map.html#ARCH-008">ARCH-008</a> <a class="id-chip" href="evidence-map.html#ARCH-007">ARCH-007</a> <a class="id-chip" href="evidence-map.html#ARCH-018">ARCH-018</a> <a class="id-chip" href="evidence-map.html#AGENT-012">AGENT-012</a> </div></figcaption></figure>
+<figure class="figure" data-id="DIAG-FS-MAP"><div class="fig-head"><p class="fig-title">Filesystem access map <span class="src-ref">(.mmd source: <a href="../assets/diagrams/source/DIAG-FS-MAP.mmd">DIAG-FS-MAP.mmd</a>)</span></p><span class="fig-q"><strong>Question:</strong> Who reads and writes where under /work?</span><div class="fig-toolbar"><button type="button" data-act="zoom-out" aria-label="zoom out">−</button><button type="button" data-act="zoom-in" aria-label="zoom in">+</button><button type="button" data-act="reset" aria-label="reset">⟳</button><button type="button" data-act="fullscreen" aria-label="fullscreen">⛶</button><button type="button" data-act="svg" aria-label="download SVG">SVG</button></div></div><div class="fig-body"><pre class="mermaid">flowchart TB
+  clone[&quot;/work/owner/repo\n(clone full)&quot;] --&gt; wt[&quot;/work/.worktrees/repo/run-ID\n(worktree isolado)&quot;]
+  engine[&quot;motor&quot;] --&gt;|edita| wt
+  reaper[&quot;reapers&quot;] --&gt;|ceifa órfãos| wt
+  cache[&quot;/work/.roboto-oauth-cache.json&quot;]
+  conv[&quot;~/.claude/projects\n(conversas, volume)&quot;]</pre></div><figcaption class="fig-caption"><span class="legend-inline">`/work` is a persistent volume. Each run edits an isolated worktree on `roboto/run-<id>`; reapers remove orphan worktrees/clones. Engine conversations live in their own volume (resume survives rebuild).</span><div class="fig-refs"><a class="id-chip" href="evidence-map.html#ARCH-015">ARCH-015</a> <a class="id-chip" href="evidence-map.html#SEC-008">SEC-008</a> </div></figcaption></figure>
+
+<h2>Processes and workflows</h2>
+<figure class="figure" data-id="DIAG-REFINE-FLOW"><div class="fig-head"><p class="fig-title">Refinement flow (DoR) <span class="src-ref">(.mmd source: <a href="../assets/diagrams/source/DIAG-REFINE-FLOW.mmd">DIAG-REFINE-FLOW.mmd</a>)</span></p><span class="fig-q"><strong>Question:</strong> How does an idea become a ready-to-code issue?</span><div class="fig-toolbar"><button type="button" data-act="zoom-out" aria-label="zoom out">−</button><button type="button" data-act="zoom-in" aria-label="zoom in">+</button><button type="button" data-act="reset" aria-label="reset">⟳</button><button type="button" data-act="fullscreen" aria-label="fullscreen">⛶</button><button type="button" data-act="svg" aria-label="download SVG">SVG</button></div></div><div class="fig-body"><pre class="mermaid">flowchart LR
+  idea([&quot;Ideia / issue crua&quot;]) --&gt; eng[&quot;motor lê o repo\n+ pesquisa&quot;]
+  eng --&gt; body[&quot;reescreve 4 seções&quot;]
+  body --&gt; dor{&quot;DoR estrutural?&quot;}
+  dor --&gt;|não| eng
+  dor --&gt;|sim| judge{&quot;juiz semântico&quot;}
+  judge --&gt;|baixa conf| front[&quot;FRONTIER&quot;]
+  judge --&gt;|ok| ready([&quot;pronta&quot;])</pre></div><figcaption class="fig-caption"><span class="legend-inline">Structural DoR (deterministic): Context + Scope + Acceptance criteria (with `- [ ]`) + DoD. The semantic judge escalates to FRONTIER when confidence is low (generator ≠ validator). Nothing codes without DoR.</span><div class="fig-refs"><a class="id-chip" href="evidence-map.html#FLOW-001">FLOW-001</a> <a class="id-chip" href="evidence-map.html#AGENT-006">AGENT-006</a> <a class="id-chip" href="evidence-map.html#AGENT-007">AGENT-007</a> </div></figcaption></figure>
+<figure class="figure" data-id="DIAG-IMPL-FLOW"><div class="fig-head"><p class="fig-title">Implementation → PR flow <span class="src-ref">(.mmd source: <a href="../assets/diagrams/source/DIAG-IMPL-FLOW.mmd">DIAG-IMPL-FLOW.mmd</a>)</span></p><span class="fig-q"><strong>Question:</strong> Which steps take a ready issue to a reviewed PR?</span><div class="fig-toolbar"><button type="button" data-act="zoom-out" aria-label="zoom out">−</button><button type="button" data-act="zoom-in" aria-label="zoom in">+</button><button type="button" data-act="reset" aria-label="reset">⟳</button><button type="button" data-act="fullscreen" aria-label="fullscreen">⛶</button><button type="button" data-act="svg" aria-label="download SVG">SVG</button></div></div><div class="fig-body"><pre class="mermaid">flowchart LR
+  issue([&quot;Issue pronta&quot;]) --&gt; impl[&quot;motor implementa\n(worktree)&quot;]
+  impl --&gt; commit[&quot;commit resiliente&quot;]
+  commit --&gt; sec{&quot;secret-scan&quot;}
+  sec --&gt;|limpo| push[&quot;push + PR draft&quot;]
+  sec --&gt;|vaza| block[&quot;bloqueia&quot;]
+  push --&gt; rev{&quot;review ≠ autor&quot;}
+  rev --&gt;|reprova| corr[&quot;correct&quot;]
+  corr --&gt; rev
+  rev --&gt;|aprova| ready[&quot;PR ready → merge humano&quot;]</pre></div><figcaption class="fig-caption"><span class="legend-inline">The PR is born **draft** and only becomes *ready* on review approval (prevents human merge of an unapproved PR). `correct` re-feeds the feedback with an error-signature cap. Merge is always a human gate.</span><div class="fig-refs"><a class="id-chip" href="evidence-map.html#FLOW-002">FLOW-002</a> <a class="id-chip" href="evidence-map.html#ARCH-006">ARCH-006</a> <a class="id-chip" href="evidence-map.html#SEC-006">SEC-006</a> <a class="id-chip" href="evidence-map.html#SEC-011">SEC-011</a> </div></figcaption></figure>
+<figure class="figure" data-id="DIAG-REVIEW-SEQ"><div class="fig-head"><p class="fig-title">Evidence-based review (sequence) <span class="src-ref">(.mmd source: <a href="../assets/diagrams/source/DIAG-REVIEW-SEQ.mmd">DIAG-REVIEW-SEQ.mmd</a>)</span></p><span class="fig-q"><strong>Question:</strong> How does review decide without being blind?</span><div class="fig-toolbar"><button type="button" data-act="zoom-out" aria-label="zoom out">−</button><button type="button" data-act="zoom-in" aria-label="zoom in">+</button><button type="button" data-act="reset" aria-label="reset">⟳</button><button type="button" data-act="fullscreen" aria-label="fullscreen">⛶</button><button type="button" data-act="svg" aria-label="download SVG">SVG</button></div></div><div class="fig-body"><pre class="mermaid">sequenceDiagram
+  participant H as Harness
+  participant R as Revisor (≠autor)
+  participant F as Forge
+  H-&gt;&gt;F: check_failures (CI)
+  H-&gt;&gt;F: pr_mergeable_state
+  H-&gt;&gt;H: verify_findings (code-intel)
+  H-&gt;&gt;R: diff + CI + conflito + convenções
+  R--&gt;&gt;H: Findings
+  H-&gt;&gt;H: gate injeta bloqueador (CI/conflito)</pre></div><figcaption class="fig-caption"><span class="legend-inline">The reviewer never decides blind: the harness supplies the real CI and conflict state and a deterministic gate injects the blocker. Review is logic/design; lint/type/test/secret is CI's job.</span><div class="fig-refs"><a class="id-chip" href="evidence-map.html#FLOW-003">FLOW-003</a> <a class="id-chip" href="evidence-map.html#AGENT-008">AGENT-008</a> <a class="id-chip" href="evidence-map.html#ADR-003">ADR-003</a> </div></figcaption></figure>
+<figure class="figure" data-id="DIAG-BREAKDOWN"><div class="fig-head"><p class="fig-title">Epic breakdown pipeline <span class="src-ref">(.mmd source: <a href="../assets/diagrams/source/DIAG-BREAKDOWN.mmd">DIAG-BREAKDOWN.mmd</a>)</span></p><span class="fig-q"><strong>Question:</strong> How does an epic become sub-issues with dependencies?</span><div class="fig-toolbar"><button type="button" data-act="zoom-out" aria-label="zoom out">−</button><button type="button" data-act="zoom-in" aria-label="zoom in">+</button><button type="button" data-act="reset" aria-label="reset">⟳</button><button type="button" data-act="fullscreen" aria-label="fullscreen">⛶</button><button type="button" data-act="svg" aria-label="download SVG">SVG</button></div></div><div class="fig-body"><pre class="mermaid">flowchart LR
+  epic([&quot;Épico&quot;]) --&gt; gate{&quot;é decomponível?&quot;}
+  gate --&gt;|átomo| stop[&quot;não quebra&quot;]
+  gate --&gt;|épico| llm[&quot;LLM: itens + DEPENDE&quot;]
+  llm --&gt; pipe[&quot;strip → fold DoD →\nnormaliza deps&quot;]
+  pipe --&gt; mat[&quot;materializa sub-issues\n(fan-in DAG)&quot;]</pre></div><figcaption class="fig-caption"><span class="legend-inline">The LLM only emits items/deps; the rest is deterministic (anti-ceremony, DoD/research folding, linear→fan-in DAG). The atom-vs-epic gate uses `is_single_deliverable`, borderline goes to Jev.</span><div class="fig-refs"><a class="id-chip" href="evidence-map.html#FLOW-004">FLOW-004</a> <a class="id-chip" href="evidence-map.html#AGENT-005">AGENT-005</a> </div></figcaption></figure>
+<figure class="figure" data-id="DIAG-DRIVER"><div class="fig-head"><p class="fig-title">Epic advance driver <span class="src-ref">(.mmd source: <a href="../assets/diagrams/source/DIAG-DRIVER.mmd">DIAG-DRIVER.mmd</a>)</span></p><span class="fig-q"><strong>Question:</strong> How does the fleet advance an epic on its own, with brakes?</span><div class="fig-toolbar"><button type="button" data-act="zoom-out" aria-label="zoom out">−</button><button type="button" data-act="zoom-in" aria-label="zoom in">+</button><button type="button" data-act="reset" aria-label="reset">⟳</button><button type="button" data-act="fullscreen" aria-label="fullscreen">⛶</button><button type="button" data-act="svg" aria-label="download SVG">SVG</button></div></div><div class="fig-body"><pre class="mermaid">flowchart LR
+  tick([&quot;tick 60s&quot;]) --&gt; au{&quot;autonomia\n+ budget + WIP&quot;}
+  au --&gt;|bloqueia| hold[&quot;não despacha&quot;]
+  au --&gt;|ok| child[&quot;por filho aberto&quot;]
+  child --&gt; rd{&quot;readiness?&quot;}
+  rd --&gt;|não| refine[&quot;run refine&quot;]
+  rd --&gt;|sim| impl[&quot;run impl&quot;]
+  child --&gt;|&gt; N falhas| human[&quot;needs human&quot;]</pre></div><figcaption class="fig-caption"><span class="legend-inline">Composed brakes: autonomy (careful/normal/free), budget kill-switch, WIP cap (counts only `running`) and backoff after N failures. The driver runs AFTER graph-doctor (sees already-healed deps).</span><div class="fig-refs"><a class="id-chip" href="evidence-map.html#FLOW-006">FLOW-006</a> <a class="id-chip" href="evidence-map.html#SEC-012">SEC-012</a> <a class="id-chip" href="evidence-map.html#CFG-006">CFG-006</a> </div></figcaption></figure>
+<figure class="figure" data-id="DIAG-GRAPH-DOCTOR"><div class="fig-head"><p class="fig-title">Graph doctor (graph cures) <span class="src-ref">(.mmd source: <a href="../assets/diagrams/source/DIAG-GRAPH-DOCTOR.mmd">DIAG-GRAPH-DOCTOR.mmd</a>)</span></p><span class="fig-q"><strong>Question:</strong> How does the dependency graph self-heal?</span><div class="fig-toolbar"><button type="button" data-act="zoom-out" aria-label="zoom out">−</button><button type="button" data-act="zoom-in" aria-label="zoom in">+</button><button type="button" data-act="reset" aria-label="reset">⟳</button><button type="button" data-act="fullscreen" aria-label="fullscreen">⛶</button><button type="button" data-act="svg" aria-label="download SVG">SVG</button></div></div><div class="fig-body"><pre class="mermaid">flowchart TB
+  tick([&quot;tick 90s&quot;]) --&gt; c1[&quot;bloqueio obsoleto\n(deps fechadas) → desbloqueia&quot;]
+  tick --&gt; c2[&quot;órfão de épico fechado\n→ re-ancora / needs-human&quot;]
+  tick --&gt; c3[&quot;failed espúrio\n→ limpa label&quot;]
+  tick --&gt; c4[&quot;ciclo de deps\n→ ESCALA (não apaga)&quot;]</pre></div><figcaption class="fig-caption"><span class="legend-inline">Four deterministic best-effort cures, before the driver. Never deletes cycle edges — it escalates (`needs-human:cycle`). Re-anchoring is check-before-create (idempotent).</span><div class="fig-refs"><a class="id-chip" href="evidence-map.html#FLOW-010">FLOW-010</a> <a class="id-chip" href="evidence-map.html#AGENT-013">AGENT-013</a> </div></figcaption></figure>
+<figure class="figure" data-id="DIAG-RUN-STATE"><div class="fig-head"><p class="fig-title">Run state machine <span class="src-ref">(.mmd source: <a href="../assets/diagrams/source/DIAG-RUN-STATE.mmd">DIAG-RUN-STATE.mmd</a>)</span></p><span class="fig-q"><strong>Question:</strong> Which states does an execution pass through, and what moves it?</span><div class="fig-toolbar"><button type="button" data-act="zoom-out" aria-label="zoom out">−</button><button type="button" data-act="zoom-in" aria-label="zoom in">+</button><button type="button" data-act="reset" aria-label="reset">⟳</button><button type="button" data-act="fullscreen" aria-label="fullscreen">⛶</button><button type="button" data-act="svg" aria-label="download SVG">SVG</button></div></div><div class="fig-body"><pre class="mermaid">stateDiagram-v2
+  [*] --&gt; queued
+  queued --&gt; running: claim
+  running --&gt; waiting: gate
+  waiting --&gt; queued: retomada
+  running --&gt; verifying: PR aprovado
+  running --&gt; done: noop/entregue
+  verifying --&gt; done: merged
+  verifying --&gt; abandoned: PR fechado
+  running --&gt; failed: terminal
+  running --&gt; queued: retry
+  failed --&gt; [*]
+  done --&gt; [*]</pre></div><figcaption class="fig-caption"><span class="legend-inline">`gate` = readiness/dependency/label not met. `retomada` = human answers an interaction. `verifying` awaits CI/merge; polling reconciliation closes the loop when there is no webhook.</span><div class="fig-refs"><a class="id-chip" href="evidence-map.html#ARCH-003">ARCH-003</a> <a class="id-chip" href="evidence-map.html#DATA-001">DATA-001</a> <a class="id-chip" href="evidence-map.html#FLOW-012">FLOW-012</a> </div></figcaption></figure>
+
+<h2>Operation, failures and data</h2>
+<figure class="figure" data-id="DIAG-TRIGGERS"><div class="fig-head"><p class="fig-title">Triggers: webhook + polling <span class="src-ref">(.mmd source: <a href="../assets/diagrams/source/DIAG-TRIGGERS.mmd">DIAG-TRIGGERS.mmd</a>)</span></p><span class="fig-q"><strong>Question:</strong> What starts the work — push or pull?</span><div class="fig-toolbar"><button type="button" data-act="zoom-out" aria-label="zoom out">−</button><button type="button" data-act="zoom-in" aria-label="zoom in">+</button><button type="button" data-act="reset" aria-label="reset">⟳</button><button type="button" data-act="fullscreen" aria-label="fullscreen">⛶</button><button type="button" data-act="svg" aria-label="download SVG">SVG</button></div></div><div class="fig-body"><pre class="mermaid">flowchart LR
+  gh([&quot;Forge&quot;]) --&gt;|webhook HMAC| norm[&quot;normaliza evento&quot;]
+  norm --&gt;|issue opened| triage[&quot;triage&quot;]
+  norm --&gt;|PR| review[&quot;review&quot;]
+  poll([&quot;polling&quot;]) --&gt;|PR novo SHA| correct[&quot;correct&quot;]
+  poll --&gt;|VERIFYING| rec[&quot;reconcile&quot;]</pre></div><figcaption class="fig-caption"><span class="legend-inline">Two complementary paths: webhook (push, HMAC/token-verified) and polling (fallback, debounced). Polling reconciles VERIFYING runs when there is no webhook and covers deadlocks.</span><div class="fig-refs"><a class="id-chip" href="evidence-map.html#FLOW-011">FLOW-011</a> <a class="id-chip" href="evidence-map.html#FLOW-012">FLOW-012</a> <a class="id-chip" href="evidence-map.html#SEC-003">SEC-003</a> </div></figcaption></figure>
+<figure class="figure" data-id="DIAG-RETRY"><div class="fig-head"><p class="fig-title">Retry, stall and escalation <span class="src-ref">(.mmd source: <a href="../assets/diagrams/source/DIAG-RETRY.mmd">DIAG-RETRY.mmd</a>)</span></p><span class="fig-q"><strong>Question:</strong> What happens when a run fails or stalls?</span><div class="fig-toolbar"><button type="button" data-act="zoom-out" aria-label="zoom out">−</button><button type="button" data-act="zoom-in" aria-label="zoom in">+</button><button type="button" data-act="reset" aria-label="reset">⟳</button><button type="button" data-act="fullscreen" aria-label="fullscreen">⛶</button><button type="button" data-act="svg" aria-label="download SVG">SVG</button></div></div><div class="fig-body"><pre class="mermaid">flowchart TB
+  fail([&quot;falha / silêncio&quot;]) --&gt; cls{&quot;classifica&quot;}
+  cls --&gt;|stall| r1[&quot;requeue 1x&quot;]
+  cls --&gt;|transiente| r3[&quot;requeue até 3x\n(backoff)&quot;]
+  cls --&gt;|terminal| ded[&quot;dead-letter&quot;]
+  r3 --&gt; mgr{&quot;gerente?&quot;}
+  mgr --&gt;|sim| rescue[&quot;resgate one-shot&quot;]
+  mgr --&gt;|não| ded</pre></div><figcaption class="fig-caption"><span class="legend-inline">Exponential backoff (30s→1h). `stall` = TimeoutError (1 retry). A zombie that already opened a PR → DONE, not retry. The manager (if configured) attempts a one-shot strong rescue before dead-letter.</span><div class="fig-refs"><a class="id-chip" href="evidence-map.html#FLOW-013">FLOW-013</a> <a class="id-chip" href="evidence-map.html#AGENT-011">AGENT-011</a> </div></figcaption></figure>
+<figure class="figure" data-id="DIAG-AUTOMERGE"><div class="fig-head"><p class="fig-title">Resilient auto-merge + conflict <span class="src-ref">(.mmd source: <a href="../assets/diagrams/source/DIAG-AUTOMERGE.mmd">DIAG-AUTOMERGE.mmd</a>)</span></p><span class="fig-q"><strong>Question:</strong> How does auto-merge survive CI/queue/conflict?</span><div class="fig-toolbar"><button type="button" data-act="zoom-out" aria-label="zoom out">−</button><button type="button" data-act="zoom-in" aria-label="zoom in">+</button><button type="button" data-act="reset" aria-label="reset">⟳</button><button type="button" data-act="fullscreen" aria-label="fullscreen">⛶</button><button type="button" data-act="svg" aria-label="download SVG">SVG</button></div></div><div class="fig-body"><pre class="mermaid">flowchart TB
+  tick([&quot;tick&quot;]) --&gt; apr{&quot;aprovado?&quot;}
+  apr --&gt;|não| skip[&quot;ignora&quot;]
+  apr --&gt;|sim| st{&quot;mergeable?&quot;}
+  st --&gt;|clean| merge[&quot;merge&quot;]
+  st --&gt;|behind/dirty| upd[&quot;update-branch&quot;]
+  st --&gt;|dirty+conflito| conf[&quot;run conflict\n(motor resolve)&quot;]
+  upd --&gt; wait[&quot;aguarda&quot;]
+  conf --&gt; rev[&quot;volta ao review&quot;]
+  tick --&gt;|&gt; 5 tentativas| esc[&quot;escala humano&quot;]</pre></div><figcaption class="fig-caption"><span class="legend-inline">Only touches PRs the fleet approved. A conflict is never a blind merge: a `conflict` run resolves markers (2 invariants) and re-enters review. After 5 tries, it escalates (comment + Telegram).</span><div class="fig-refs"><a class="id-chip" href="evidence-map.html#FLOW-005">FLOW-005</a> <a class="id-chip" href="evidence-map.html#SEC-011">SEC-011</a> </div></figcaption></figure>
+<figure class="figure" data-id="DIAG-OUTBOX"><div class="fig-head"><p class="fig-title">Transactional effect outbox <span class="src-ref">(.mmd source: <a href="../assets/diagrams/source/DIAG-OUTBOX.mmd">DIAG-OUTBOX.mmd</a>)</span></p><span class="fig-q"><strong>Question:</strong> How are external effects delivered exactly once?</span><div class="fig-toolbar"><button type="button" data-act="zoom-out" aria-label="zoom out">−</button><button type="button" data-act="zoom-in" aria-label="zoom in">+</button><button type="button" data-act="reset" aria-label="reset">⟳</button><button type="button" data-act="fullscreen" aria-label="fullscreen">⛶</button><button type="button" data-act="svg" aria-label="download SVG">SVG</button></div></div><div class="fig-body"><pre class="mermaid">flowchart LR
+  state[&quot;muda estado\n(tx)&quot;] --&gt; ob[(&quot;outbox&quot;)]
+  ob --&gt; pub[&quot;publish\n(cada item)&quot;]
+  pub --&gt;|ok| sent[&quot;sent&quot;]
+  pub --&gt;|falha| defer[&quot;defer\n(backoff)&quot;]
+  defer --&gt; pub
+  pub --&gt;|&gt; 5| dl[(&quot;dead_letter&quot;)]
+  dl -.-&gt;|replay humano| ob</pre></div><figcaption class="fig-caption"><span class="legend-inline">The effect is written in the SAME transaction as the state (idempotent by `dedup_key`), so there is never state without effect. One failure does not stall the batch; after 5 tries it dead-letters with manual replay.</span><div class="fig-refs"><a class="id-chip" href="evidence-map.html#ARCH-016">ARCH-016</a> <a class="id-chip" href="evidence-map.html#DATA-003">DATA-003</a> </div></figcaption></figure>
+<figure class="figure" data-id="DIAG-INTERACTION-SEQ"><div class="fig-head"><p class="fig-title">Human interaction (sequence) <span class="src-ref">(.mmd source: <a href="../assets/diagrams/source/DIAG-INTERACTION-SEQ.mmd">DIAG-INTERACTION-SEQ.mmd</a>)</span></p><span class="fig-q"><strong>Question:</strong> How does an approval request pause and resume the session?</span><div class="fig-toolbar"><button type="button" data-act="zoom-out" aria-label="zoom out">−</button><button type="button" data-act="zoom-in" aria-label="zoom in">+</button><button type="button" data-act="reset" aria-label="reset">⟳</button><button type="button" data-act="fullscreen" aria-label="fullscreen">⛶</button><button type="button" data-act="svg" aria-label="download SVG">SVG</button></div></div><div class="fig-body"><pre class="mermaid">sequenceDiagram
+  participant E as Motor
+  participant H as Harness
+  participant U as Humano (Telegram/console)
+  E--&gt;&gt;H: NEEDS_APPROVAL
+  H-&gt;&gt;H: cria interaction + WAITING
+  H--&gt;&gt;U: pergunta
+  U--&gt;&gt;H: resposta (reply_to)
+  H-&gt;&gt;E: start(resume_session_id)</pre></div><figcaption class="fig-caption"><span class="legend-inline">Resume is keyed strictly by `reply_to_message_id` (Telegram). Approval is shared between console and Telegram: first answer wins. `respond()` is a no-op — resuming = a fresh `start`.</span><div class="fig-refs"><a class="id-chip" href="evidence-map.html#FLOW-014">FLOW-014</a> <a class="id-chip" href="evidence-map.html#ARCH-014">ARCH-014</a> <a class="id-chip" href="evidence-map.html#DATA-002">DATA-002</a> </div></figcaption></figure>
+<figure class="figure" data-id="DIAG-DATAFLOW"><div class="fig-head"><p class="fig-title">Data flow (level-1 DFD) <span class="src-ref">(.mmd source: <a href="../assets/diagrams/source/DIAG-DATAFLOW.mmd">DIAG-DATAFLOW.mmd</a>)</span></p><span class="fig-q"><strong>Question:</strong> How does data flow between harness, forge and providers?</span><div class="fig-toolbar"><button type="button" data-act="zoom-out" aria-label="zoom out">−</button><button type="button" data-act="zoom-in" aria-label="zoom in">+</button><button type="button" data-act="reset" aria-label="reset">⟳</button><button type="button" data-act="fullscreen" aria-label="fullscreen">⛶</button><button type="button" data-act="svg" aria-label="download SVG">SVG</button></div></div><div class="fig-body"><pre class="mermaid">flowchart LR
+  forge([&quot;Forge&quot;]) --&gt;|issue/PR/CI| daemon[&quot;Daemon&quot;]
+  daemon --&gt; db[(&quot;Postgres&quot;)]
+  daemon --&gt;|prompt| engine[&quot;Motor&quot;]
+  engine --&gt;|diff/commit| forge
+  engine --&gt;|chat| llm([&quot;Provedores LLM&quot;])
+  daemon --&gt;|notifica| tg([&quot;Telegram&quot;])</pre></div><figcaption class="fig-caption"><span class="legend-inline">The daemon is the hub: reads the forge, persists to Postgres, drives the engine and notifies. The engine talks to LLM providers and returns diffs/PRs to the forge. No database data goes to the model directly.</span><div class="fig-refs"><a class="id-chip" href="evidence-map.html#INT-001">INT-001</a> <a class="id-chip" href="evidence-map.html#INT-003">INT-003</a> <a class="id-chip" href="evidence-map.html#INT-005">INT-005</a> <a class="id-chip" href="evidence-map.html#ARCH-001">ARCH-001</a> </div></figcaption></figure>
+
+<h2>Security</h2>
+<figure class="figure" data-id="DIAG-TRUST"><div class="fig-head"><p class="fig-title">Trust boundaries <span class="src-ref">(.mmd source: <a href="../assets/diagrams/source/DIAG-TRUST.mmd">DIAG-TRUST.mmd</a>)</span></p><span class="fig-q"><strong>Question:</strong> Who trusts whom, and where are the boundaries?</span><div class="fig-toolbar"><button type="button" data-act="zoom-out" aria-label="zoom out">−</button><button type="button" data-act="zoom-in" aria-label="zoom in">+</button><button type="button" data-act="reset" aria-label="reset">⟳</button><button type="button" data-act="fullscreen" aria-label="fullscreen">⛶</button><button type="button" data-act="svg" aria-label="download SVG">SVG</button></div></div><div class="fig-body"><pre class="mermaid">flowchart TB
+  subgraph untrusted[&quot;Não confiável&quot;]
+    net[&quot;Internet / provedores LLM&quot;]
+    agentcode[&quot;Código gerado por agente&quot;]
+  end
+  subgraph container[&quot;Container (roboto, não-root)&quot;]
+    daemon[&quot;Daemon&quot;]
+    engine[&quot;Motor&quot;]
+  end
+  subgraph hostb[&quot;Host&quot;]
+    sock{{&quot;docker.sock&quot;}}
+  end
+  net --&gt;|TLS| engine
+  agentcode --&gt;|executa| engine
+  engine -.-&gt;|controle ~root| sock
+  daemon --&gt;|bearer| user([&quot;Operador&quot;])</pre></div><figcaption class="fig-caption"><span class="legend-inline">Strong isolation is the CONTAINER/OS's, not the harness's. The engine runs agent-generated code and has host docker-socket access (`-.->` = sensitive boundary ≈ root). See Limitations.</span><div class="fig-refs"><a class="id-chip" href="evidence-map.html#SEC-001">SEC-001</a> <a class="id-chip" href="evidence-map.html#SEC-010">SEC-010</a> <a class="id-chip" href="evidence-map.html#SEC-013">SEC-013</a> <a class="id-chip" href="evidence-map.html#SEC-007">SEC-007</a> </div></figcaption></figure>
+<figure class="figure" data-id="DIAG-CRED-FLOW"><div class="fig-head"><p class="fig-title">Credentials &amp; secrets flow <span class="src-ref">(.mmd source: <a href="../assets/diagrams/source/DIAG-CRED-FLOW.mmd">DIAG-CRED-FLOW.mmd</a>)</span></p><span class="fig-q"><strong>Question:</strong> Where do secrets come from and how do they reach their user?</span><div class="fig-toolbar"><button type="button" data-act="zoom-out" aria-label="zoom out">−</button><button type="button" data-act="zoom-in" aria-label="zoom in">+</button><button type="button" data-act="reset" aria-label="reset">⟳</button><button type="button" data-act="fullscreen" aria-label="fullscreen">⛶</button><button type="button" data-act="svg" aria-label="download SVG">SVG</button></div></div><div class="fig-body"><pre class="mermaid">flowchart LR
+  env([&quot;.env&quot;]) --&gt;|semeia no boot| cfg[(&quot;app_config\n(Fernet opt-in)&quot;)]
+  setup([&quot;setup/console&quot;]) --&gt; cfg
+  cfg --&gt;|unseal| os[&quot;os.environ&quot;]
+  os --&gt;|per-run env| engine[&quot;motor&quot;]
+  os --&gt;|clone url| git[&quot;git (token redigido)&quot;]
+  cfg --&gt;|OAuth| seat[&quot;seat assinatura&quot;]</pre></div><figcaption class="fig-caption"><span class="legend-inline">`.env` only seeds; the truth is `app_config` (opt-in Fernet cipher via `ROBOTO_SECRET_KEY`). A secret is never mutated in the parent process — it goes via per-run `options.env`. Tokens are redacted in git errors.</span><div class="fig-refs"><a class="id-chip" href="evidence-map.html#SEC-004">SEC-004</a> <a class="id-chip" href="evidence-map.html#SEC-005">SEC-005</a> <a class="id-chip" href="evidence-map.html#SEC-009">SEC-009</a> <a class="id-chip" href="evidence-map.html#CFG-001">CFG-001</a> </div></figcaption></figure>
+
+      <nav class="page-nav"><a class="prev" href="persistence-observability.html"><span class="dir">Previous</span><span class="ttl">Persistence &amp; observability</span></a><a class="next" href="security-isolation.html"><span class="dir">Next</span><span class="ttl">Security &amp; isolation</span></a></nav>
+    </div>
+  </main>
+  <aside id="toc" class="toc" data-title="On this page" aria-label="On this page"></aside>
+</div>
+<footer class="site-footer">
+  <div class="foot-grid">
+    <div>Reverse-engineering documentation of the <strong>roboto</strong> harness (Potter). Produced by analysing the repository at <code>7589073</code>. No license declared in the repository — see <a href="limitations.html">Limitations</a>.</div>
+    <div><a href="https://github.com/CenturyBoys/roboto" target="_blank" rel="noopener">Repository ↗</a></div>
+  </div>
+</footer>
+<script src="../assets/js/main.js"></script>
+<script src="../assets/js/search.js"></script>
+<script src="https://cdn.jsdelivr.net/npm/mermaid@10.9.1/dist/mermaid.min.js"></script>
+<script src="../assets/js/diagrams.js"></script>
+</body>
+</html>

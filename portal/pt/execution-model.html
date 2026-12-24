@@ -1,0 +1,189 @@
+<!DOCTYPE html>
+<html lang="pt-BR" data-base="." data-root="execution-model">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Modelo de execução — Potter ⚡</title>
+<meta name="description" content="Onde e como a plataforma roda — do processo ao isolamento por worktree. As respostas abaixo vêm do Dockerfile , dos docker-compose*.yml , do docker/engine-">
+<link rel="icon" type="image/svg+xml" href="../assets/favicon.svg">
+<link rel="stylesheet" href="../assets/css/main.css">
+<link rel="stylesheet" href="../assets/css/layout.css">
+<link rel="stylesheet" href="../assets/css/components.css">
+<link rel="stylesheet" href="../assets/css/diagrams.css">
+<link rel="stylesheet" href="../assets/css/responsive.css">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&family=JetBrains+Mono:wght@400;600&display=swap" rel="stylesheet">
+</head>
+<body>
+<a class="skip-link" href="#main">Pular para o conteúdo</a>
+<header class="site-header">
+  <button id="nav-toggle" class="nav-toggle" aria-label="Menu" aria-expanded="false">☰</button>
+  <a class="brand" href="index.html"><span class="bolt">⚡</span> Potter</a>
+  <div class="header-spacer"></div>
+  <div class="header-actions">
+    <div class="lang-switch" role="group" aria-label="Language">
+      <a href="../pt/execution-model.html" class="active" hreflang="pt">PT</a>
+      <a href="../en/execution-model.html" class="" hreflang="en">EN</a>
+    </div>
+    <button id="theme-toggle" class="icon-btn" aria-label="Alternar tema">◐</button>
+    <a class="icon-btn" href="https://github.com/CenturyBoys/roboto" target="_blank" rel="noopener" aria-label="Repositório">↗</a>
+  </div>
+</header>
+<div id="sidebar-backdrop" class="sidebar-backdrop"></div>
+<div class="layout">
+  <nav id="sidebar" class="sidebar" aria-label="Potter">
+    <div class="nav-search">
+      <input id="nav-search-input" type="search" placeholder="Buscar…" aria-label="Buscar…" autocomplete="off">
+      <div id="nav-search-results" class="search-results" style="display:none"></div>
+    </div>
+    <div class="nav-section"><div class="nav-title">Início</div>
+<a class="nav-link" href="index.html">Visão do portal</a>
+<a class="nav-link" href="overview.html">Visão geral</a>
+</div>
+<div class="nav-section"><div class="nav-title">Arquitetura</div>
+<a class="nav-link" href="architecture.html">Arquitetura</a>
+<a class="nav-link active" href="execution-model.html">Modelo de execução</a>
+<a class="nav-link" href="persistence-observability.html">Persistência e observabilidade</a>
+<a class="nav-link" href="diagrams.html">Catálogo de diagramas</a>
+</div>
+<div class="nav-section"><div class="nav-title">Segurança e dados</div>
+<a class="nav-link" href="security-isolation.html">Segurança e isolamento</a>
+<a class="nav-link" href="credentials-data.html">Credenciais e dados</a>
+</div>
+<div class="nav-section"><div class="nav-title">Capacidades</div>
+<a class="nav-link" href="agents.html">Agentes</a>
+<a class="nav-link" href="tools.html">Ferramentas</a>
+<a class="nav-link" href="workflows.html">Fluxos de trabalho</a>
+<a class="nav-link" href="task-board.html">Board de tarefas</a>
+<a class="nav-link" href="git-integration.html">Integração com Git</a>
+<a class="nav-link" href="failure-recovery.html">Falhas e recuperação</a>
+</div>
+<div class="nav-section"><div class="nav-title">Operação</div>
+<a class="nav-link" href="configuration.html">Configuração</a>
+</div>
+<div class="nav-section"><div class="nav-title">Referência</div>
+<a class="nav-link" href="evidence-map.html">Architecture Evidence Map</a>
+<a class="nav-link" href="limitations.html">Limitações conhecidas</a>
+<a class="nav-link" href="evolution.html">Análise e evolução</a>
+<a class="nav-link" href="glossary.html">Glossário</a>
+</div>
+  </nav>
+  <main id="main" class="content">
+    <div class="content-inner">
+      <nav class="breadcrumbs" aria-label="breadcrumb"><a href="index.html">Início</a> <span class="sep">/</span><span>Arquitetura</span> <span class="sep">/</span><span>Modelo de execução</span></nav>
+      <h1>Modelo de execução</h1>
+<p>Onde e como a plataforma roda — do processo ao isolamento por worktree. As respostas abaixo vêm do
+<code>Dockerfile</code>, dos <code>docker-compose*.yml</code>, do <code>docker/engine-entrypoint.sh</code> e do
+código de boot.</p>
+
+<h2>Onde roda</h2>
+<ul>
+<li><strong>Container único.</strong> O daemon (<code>python -m roboto</code>) e o motor de coding rodam no mesmo
+container Docker, como usuário <strong>não-root</strong> <code>roboto</code>. <a class="id-chip" href="evidence-map.html#SEC-001">SEC-001</a> <a class="id-chip" href="evidence-map.html#ADR-009">ADR-009</a></li>
+<li><strong>Postgres</strong> é um serviço irmão (<code>postgres:16</code>). <a class="id-chip" href="evidence-map.html#INT-008">INT-008</a></li>
+<li><strong>VS Code web</strong> (code-server) é opcional, montando o mesmo volume <code>/work</code>. <a class="id-chip" href="evidence-map.html#ARCH-013">ARCH-013</a></li>
+<li><strong>Imagem completa por padrão</strong> (<code>WITH_ENGINE=1</code>): instala Node 24, o CLI do Claude Code,
+<code>claude-agent-sdk</code>, o <code>claude-code-router</code>, <code>@playwright/mcp</code> + Chromium, o
+<code>gh</code>, o CLI do <code>docker</code> e o <code>aider</code>. <a class="id-chip" href="evidence-map.html#CFG-003">CFG-003</a></li>
+</ul>
+
+<h2>Boot</h2>
+<p>O processo exige <code>DATABASE_URL</code>; conecta, migra (idempotente), instala um hook anti-coautor, semeia
+o <code>.env</code> no <code>app_config</code> e carrega a config do banco. Se falta config obrigatória, sobe um
+<strong>cockpit de setup</strong> em vez de morrer. <a class="id-chip" href="evidence-map.html#ARCH-001">ARCH-001</a> <a class="id-chip" href="evidence-map.html#CFG-002">CFG-002</a></p>
+<figure class="figure" data-id="DIAG-BOOT"><div class="fig-head"><p class="fig-title">Sequência de boot do daemon <span class="src-ref">(fonte .mmd: <a href="../assets/diagrams/source/DIAG-BOOT.mmd">DIAG-BOOT.mmd</a>)</span></p><span class="fig-q"><strong>Pergunta:</strong> O que acontece do start do processo até os laços rodarem?</span><div class="fig-toolbar"><button type="button" data-act="zoom-out" aria-label="zoom out">−</button><button type="button" data-act="zoom-in" aria-label="zoom in">+</button><button type="button" data-act="reset" aria-label="reset">⟳</button><button type="button" data-act="fullscreen" aria-label="fullscreen">⛶</button><button type="button" data-act="svg" aria-label="download SVG">SVG</button></div></div><div class="fig-body"><pre class="mermaid">flowchart LR
+  s([&quot;python -m roboto&quot;]) --&gt; db{&quot;DATABASE_URL?&quot;}
+  db --&gt;|não| die[&quot;aborta&quot;]
+  db --&gt;|sim| mig[&quot;migra + seed .env&quot;]
+  mig --&gt; cfg{&quot;config ok?&quot;}
+  cfg --&gt;|não| setup[&quot;modo setup\n(cockpit)&quot;]
+  setup --&gt;|salvou| cfg
+  cfg --&gt;|sim| loops[&quot;exporta env +\nsobe ~30 laços&quot;]</pre></div><figcaption class="fig-caption"><span class="legend-inline">`DATABASE_URL` e `CONSOLE_TOKEN` só vêm por env (bootstrap). Config incompleta NÃO mata o processo — sobe o cockpit de setup e recarrega quando salvo.</span><div class="fig-refs"><a class="id-chip" href="evidence-map.html#ARCH-001">ARCH-001</a> <a class="id-chip" href="evidence-map.html#CFG-002">CFG-002</a> <a class="id-chip" href="evidence-map.html#CFG-007">CFG-007</a> </div></figcaption></figure>
+
+<h2>Processos e laços</h2>
+<p>Após o boot, ~30 laços sobem via <code>run_periodic</code> (intervalo fixo por tarefa; um tick que estoura
+nunca mata o laço). Um <code>LoopWatchdog</code> dumpa stacks se o event loop congela. Os laços que reivindicam
+o motor só sobem se o CLI do motor está presente. <a class="id-chip" href="evidence-map.html#ARCH-002">ARCH-002</a></p>
+<div class="table-wrap"><table class="data">
+<thead><tr><th>Laço (fn)</th><th>Cadência</th><th>Papel</th></tr></thead>
+<tbody>
+<tr><td><code>process_pr_run_tick</code></td><td>5s</td><td>Ciclo impl→PR→review→correct</td></tr>
+<tr><td><code>process_refine_tick</code> / <code>process_scope_tick</code></td><td>5s</td><td>Refino / scope engine-scoped</td></tr>
+<tr><td><code>process_correct_tick</code> / <code>process_revert_tick</code></td><td>5s</td><td>Correção / revert</td></tr>
+<tr><td><code>process_driver_tick</code></td><td>60s</td><td>Avanço autônomo de épico</td></tr>
+<tr><td><code>process_automerge_tick</code></td><td>90s</td><td>Auto-merge resiliente (se ligado)</td></tr>
+<tr><td><code>process_conflict_tick</code></td><td>30s</td><td>Resolução de conflito pelo motor</td></tr>
+<tr><td><code>process_graph_doctor_tick</code></td><td>90s</td><td>Cura do grafo de dependências</td></tr>
+<tr><td><code>reconcile_verifying</code></td><td>15s</td><td>Reconcilia VERIFYING vs PR real</td></tr>
+<tr><td><code>process_stall_watchdog</code></td><td>60s</td><td>Mata run zumbi</td></tr>
+<tr><td><code>sweep</code> / <code>publish_outbox</code> / <code>poll_tick</code></td><td>30s / 1s / 2s</td><td>Recupera runs / drena efeitos / Telegram</td></tr>
+<tr><td>reapers, retention, hygiene, token-sync, budget-guard</td><td>vários</td><td>Manutenção e salvaguardas</td></tr>
+</tbody>
+</table></div>
+
+<h2>Como um run executa</h2>
+<p>O driver de turno monta o <code>RunSpec</code> (<code>workdir=/work/&lt;repo&gt;</code> ou o worktree isolado),
+chama <code>engine.start</code> sob <em>start-timeout</em>, cria a sessão e consome o stream de eventos sob
+<em>idle-timeout</em>. <a class="id-chip" href="evidence-map.html#ARCH-005">ARCH-005</a></p>
+<figure class="figure" data-id="DIAG-ENGINE-SEQ"><div class="fig-head"><p class="fig-title">Driver de turno do motor (sequência) <span class="src-ref">(fonte .mmd: <a href="../assets/diagrams/source/DIAG-ENGINE-SEQ.mmd">DIAG-ENGINE-SEQ.mmd</a>)</span></p><span class="fig-q"><strong>Pergunta:</strong> Como um turno do motor é dirigido e vigiado?</span><div class="fig-toolbar"><button type="button" data-act="zoom-out" aria-label="zoom out">−</button><button type="button" data-act="zoom-in" aria-label="zoom in">+</button><button type="button" data-act="reset" aria-label="reset">⟳</button><button type="button" data-act="fullscreen" aria-label="fullscreen">⛶</button><button type="button" data-act="svg" aria-label="download SVG">SVG</button></div></div><div class="fig-body"><pre class="mermaid">sequenceDiagram
+  participant T as drive_turn
+  participant E as CodingEngine
+  participant S as Store
+  T-&gt;&gt;E: start(RunSpec)  [start-timeout]
+  E--&gt;&gt;T: native_session_id
+  T-&gt;&gt;S: create_session + RUNNING
+  loop guarded_events (idle-timeout)
+    E--&gt;&gt;T: MESSAGE / TOOL_CALL
+    T-&gt;&gt;S: session_event
+  end
+  E--&gt;&gt;T: FINISHED
+  T-&gt;&gt;S: record_llm_call + VERIFYING</pre></div><figcaption class="fig-caption"><span class="legend-inline">`start-timeout` e `idle-timeout` lêem env em tempo de chamada (configuráveis ao vivo). NEEDS_INPUT/APPROVAL (não mostrado) → cria interação + WAITING; FAILED → grava o motivo + FAILED (invariante de visibilidade).</span><div class="fig-refs"><a class="id-chip" href="evidence-map.html#ARCH-005">ARCH-005</a> <a class="id-chip" href="evidence-map.html#ARCH-004">ARCH-004</a> <a class="id-chip" href="evidence-map.html#FLOW-013">FLOW-013</a> </div></figcaption></figure>
+
+<h2>Isolamento por worktree</h2>
+<p><code>/work</code> é um volume persistente. Cada run roda num <strong>worktree git isolado</strong>
+(<code>/work/.worktrees/&lt;repo&gt;/run-&lt;id&gt;</code>) no branch <code>roboto/run-&lt;id&gt;</code>, evitando
+colisão entre runs concorrentes no mesmo clone. Reapers removem worktrees e clones órfãos. <a class="id-chip" href="evidence-map.html#SEC-008">SEC-008</a> <a class="id-chip" href="evidence-map.html#ARCH-015">ARCH-015</a></p>
+<figure class="figure" data-id="DIAG-FS-MAP"><div class="fig-head"><p class="fig-title">Mapa de acesso ao filesystem <span class="src-ref">(fonte .mmd: <a href="../assets/diagrams/source/DIAG-FS-MAP.mmd">DIAG-FS-MAP.mmd</a>)</span></p><span class="fig-q"><strong>Pergunta:</strong> Quem lê e escreve onde no /work?</span><div class="fig-toolbar"><button type="button" data-act="zoom-out" aria-label="zoom out">−</button><button type="button" data-act="zoom-in" aria-label="zoom in">+</button><button type="button" data-act="reset" aria-label="reset">⟳</button><button type="button" data-act="fullscreen" aria-label="fullscreen">⛶</button><button type="button" data-act="svg" aria-label="download SVG">SVG</button></div></div><div class="fig-body"><pre class="mermaid">flowchart TB
+  clone[&quot;/work/owner/repo\n(clone full)&quot;] --&gt; wt[&quot;/work/.worktrees/repo/run-ID\n(worktree isolado)&quot;]
+  engine[&quot;motor&quot;] --&gt;|edita| wt
+  reaper[&quot;reapers&quot;] --&gt;|ceifa órfãos| wt
+  cache[&quot;/work/.roboto-oauth-cache.json&quot;]
+  conv[&quot;~/.claude/projects\n(conversas, volume)&quot;]</pre></div><figcaption class="fig-caption"><span class="legend-inline">`/work` é volume persistente. Cada run edita um worktree isolado em `roboto/run-<id>`; reapers removem worktrees/clones órfãos. Conversas do motor vivem num volume próprio (resume sobrevive a rebuild).</span><div class="fig-refs"><a class="id-chip" href="evidence-map.html#ARCH-015">ARCH-015</a> <a class="id-chip" href="evidence-map.html#SEC-008">SEC-008</a> </div></figcaption></figure>
+
+<h2>Roteamento de modelo e contas</h2>
+<p>O id de modelo tem o formato <code>&lt;conta&gt;,&lt;modelo&gt;</code>: o prefixo escolhe a conta/provedor.
+Sem prefixo, cai no caminho legado via <code>ccr</code> (claude-code-router) → OpenRouter. A assinatura (OAuth)
+só serve o motor. Um guard valida o id contra o ccr antes de rodar, com fallback e motivo gravado. <a class="id-chip" href="evidence-map.html#ARCH-008">ARCH-008</a> <a class="id-chip" href="evidence-map.html#ARCH-018">ARCH-018</a> <a class="id-chip" href="evidence-map.html#TOOL-004">TOOL-004</a></p>
+<figure class="figure" data-id="DIAG-MODEL-ROUTING"><div class="fig-head"><p class="fig-title">Roteamento e right-sizing de modelo <span class="src-ref">(fonte .mmd: <a href="../assets/diagrams/source/DIAG-MODEL-ROUTING.mmd">DIAG-MODEL-ROUTING.mmd</a>)</span></p><span class="fig-q"><strong>Pergunta:</strong> Como o harness escolhe o modelo e a conta para cada tarefa?</span><div class="fig-toolbar"><button type="button" data-act="zoom-out" aria-label="zoom out">−</button><button type="button" data-act="zoom-in" aria-label="zoom in">+</button><button type="button" data-act="reset" aria-label="reset">⟳</button><button type="button" data-act="fullscreen" aria-label="fullscreen">⛶</button><button type="button" data-act="svg" aria-label="download SVG">SVG</button></div></div><div class="fig-body"><pre class="mermaid">flowchart TB
+  task([&quot;Tarefa&quot;]) --&gt; det{&quot;classificador\ndeterminístico&quot;}
+  det --&gt;|forte| strong[&quot;tier forte&quot;]
+  det --&gt;|base| jev{&quot;Jev promove?&quot;}
+  jev --&gt;|sim &gt;=0.6| strong
+  jev --&gt;|não| base[&quot;tier base&quot;]
+  strong --&gt; ref{&quot;id tem prefixo\nde conta?&quot;}
+  base --&gt; ref
+  ref --&gt;|sim| acct[&quot;conta direta\n(API / OAuth)&quot;]
+  ref --&gt;|não| guard[&quot;guard ccr&quot;] --&gt; ccr[&quot;ccr → OpenRouter&quot;]</pre></div><figcaption class="fig-caption"><span class="legend-inline">Degrau-2: o determinístico decide primeiro; o Jev só PROMOVE (nunca rebaixa). Prefixo `conta,modelo` escolhe a conta; assinatura (OAuth) só serve o motor, nunca o gateway. O guard valida o id no ccr antes de rodar (fallback + motivo).</span><div class="fig-refs"><a class="id-chip" href="evidence-map.html#ARCH-008">ARCH-008</a> <a class="id-chip" href="evidence-map.html#ARCH-007">ARCH-007</a> <a class="id-chip" href="evidence-map.html#ARCH-018">ARCH-018</a> <a class="id-chip" href="evidence-map.html#AGENT-012">AGENT-012</a> </div></figcaption></figure>
+
+<h2>Acesso à internet e ao host</h2>
+<p>O motor fala com os provedores LLM por HTTPS e com o forge por git/API. Para rodar o CI do repo-alvo completo,
+o container monta o <strong>socket do Docker do host</strong> e sobe os serviços de teste (postgres/redis) como
+containers irmãos — uma propriedade de execução relevante para segurança, não um isolamento. <a class="id-chip" href="evidence-map.html#SEC-010">SEC-010</a> <a class="id-chip" href="evidence-map.html#INT-007">INT-007</a></p>
+
+      <nav class="page-nav"><a class="prev" href="architecture.html"><span class="dir">Anterior</span><span class="ttl">Arquitetura</span></a><a class="next" href="persistence-observability.html"><span class="dir">Próximo</span><span class="ttl">Persistência e observabilidade</span></a></nav>
+    </div>
+  </main>
+  <aside id="toc" class="toc" data-title="Nesta página" aria-label="Nesta página"></aside>
+</div>
+<footer class="site-footer">
+  <div class="foot-grid">
+    <div>Documentação de engenharia reversa do harness <strong>roboto</strong> (Potter). Gerada por análise do repositório em <code>7589073</code>. Sem licença declarada no repositório — ver <a href="limitations.html">Limitações</a>.</div>
+    <div><a href="https://github.com/CenturyBoys/roboto" target="_blank" rel="noopener">Repositório ↗</a></div>
+  </div>
+</footer>
+<script src="../assets/js/main.js"></script>
+<script src="../assets/js/search.js"></script>
+<script src="https://cdn.jsdelivr.net/npm/mermaid@10.9.1/dist/mermaid.min.js"></script>
+<script src="../assets/js/diagrams.js"></script>
+</body>
+</html>

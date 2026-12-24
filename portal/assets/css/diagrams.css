@@ -1,0 +1,54 @@
+/* ==========================================================================
+   Potter Portal — diagrams.css
+   Mermaid figure wrapper: title, caption, toolbar (zoom/pan/fullscreen/SVG),
+   consistent theming. Diagrams always paired with a textual explanation.
+   ========================================================================== */
+
+.figure {
+  margin: 1.6rem 0;
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  background: var(--surface);
+  overflow: hidden;
+}
+.figure .fig-head {
+  display: flex; align-items: baseline; gap: .6rem; flex-wrap: wrap;
+  padding: .7rem 1rem; border-bottom: 1px solid var(--border);
+  background: var(--bg-elevated);
+}
+.figure .fig-title { font-weight: 700; font-size: var(--fs-base); color: var(--fg); margin: 0; }
+.figure .fig-q { font-size: var(--fs-sm); color: var(--fg-dim); font-style: italic; }
+.figure .fig-toolbar { margin-left: auto; display: flex; gap: .3rem; }
+.figure .fig-toolbar button {
+  width: 30px; height: 30px; display: inline-flex; align-items: center; justify-content: center;
+  border: 1px solid var(--border); background: var(--surface); color: var(--fg-muted);
+  border-radius: var(--radius-sm); cursor: pointer; font-size: .85rem;
+}
+.figure .fig-toolbar button:hover { border-color: var(--accent); color: var(--fg); }
+
+.figure .fig-body {
+  position: relative; overflow: auto; padding: 1.2rem;
+  display: flex; justify-content: center; min-height: 80px;
+}
+.figure .mermaid { width: 100%; }
+.figure .mermaid svg { max-width: 100%; height: auto; display: block; margin: 0 auto; }
+
+.figure .fig-caption {
+  padding: .7rem 1rem 1rem; font-size: var(--fs-sm); color: var(--fg-muted);
+  border-top: 1px dashed var(--border);
+}
+.figure .fig-caption .legend-inline { color: var(--fg-dim); }
+.figure .fig-refs { margin-top: .5rem; font-size: var(--fs-xs); }
+.figure .fig-refs .id-chip { margin-right: .3rem; }
+
+/* Fullscreen overlay */
+.fig-fullscreen {
+  position: fixed; inset: 0; z-index: 200; background: var(--bg);
+  display: flex; flex-direction: column; padding: 1rem;
+}
+.fig-fullscreen .fs-close { align-self: flex-end; }
+.fig-fullscreen .fig-body { flex: 1; align-items: center; }
+
+/* Mermaid rendering fallback / loading */
+.mermaid:not([data-processed]) { color: var(--fg-dim); font-family: var(--font-mono); font-size: var(--fs-sm); white-space: pre-wrap; }
+.mermaid-error { color: var(--danger); font-family: var(--font-mono); font-size: var(--fs-sm); padding: 1rem; }

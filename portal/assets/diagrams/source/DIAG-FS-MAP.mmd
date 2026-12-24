@@ -1,0 +1,9 @@
+%% DIAG-FS-MAP — Filesystem access map
+%% Q: Who reads and writes where under /work?
+%% AEM: ARCH-015, SEC-008
+flowchart TB
+  clone["/work/owner/repo\n(clone full)"] --> wt["/work/.worktrees/repo/run-ID\n(worktree isolado)"]
+  engine["motor"] -->|edita| wt
+  reaper["reapers"] -->|ceifa órfãos| wt
+  cache["/work/.roboto-oauth-cache.json"]
+  conv["~/.claude/projects\n(conversas, volume)"]

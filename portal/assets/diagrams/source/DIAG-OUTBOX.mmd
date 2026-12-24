@@ -1,0 +1,11 @@
+%% DIAG-OUTBOX — Transactional effect outbox
+%% Q: How are external effects delivered exactly once?
+%% AEM: ARCH-016, DATA-003
+flowchart LR
+  state["muda estado\n(tx)"] --> ob[("outbox")]
+  ob --> pub["publish\n(cada item)"]
+  pub -->|ok| sent["sent"]
+  pub -->|falha| defer["defer\n(backoff)"]
+  defer --> pub
+  pub -->|> 5| dl[("dead_letter")]
+  dl -.->|replay humano| ob

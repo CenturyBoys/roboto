@@ -1,0 +1,16 @@
+%% DIAG-RUN-STATE — Run state machine
+%% Q: Which states does an execution pass through, and what moves it?
+%% AEM: ARCH-003, DATA-001, FLOW-012
+stateDiagram-v2
+  [*] --> queued
+  queued --> running: claim
+  running --> waiting: gate
+  waiting --> queued: retomada
+  running --> verifying: PR aprovado
+  running --> done: noop/entregue
+  verifying --> done: merged
+  verifying --> abandoned: PR fechado
+  running --> failed: terminal
+  running --> queued: retry
+  failed --> [*]
+  done --> [*]

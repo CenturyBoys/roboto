@@ -1,0 +1,11 @@
+%% DIAG-BOOT — Daemon boot sequence
+%% Q: What happens from process start to the loops running?
+%% AEM: ARCH-001, CFG-002, CFG-007
+flowchart LR
+  s(["python -m roboto"]) --> db{"DATABASE_URL?"}
+  db -->|não| die["aborta"]
+  db -->|sim| mig["migra + seed .env"]
+  mig --> cfg{"config ok?"}
+  cfg -->|não| setup["modo setup\n(cockpit)"]
+  setup -->|salvou| cfg
+  cfg -->|sim| loops["exporta env +\nsobe ~30 laços"]

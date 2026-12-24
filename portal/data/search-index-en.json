@@ -1,0 +1,116 @@
+[
+{
+"title": "Portal home",
+"url": "index.html",
+"summary": "\"Every PR is born with a scar.\"",
+"keywords": "index"
+},
+{
+"title": "Overview",
+"url": "overview.html",
+"summary": "Potter (repo roboto ) is a harness of LLMs, agents and development tools : a daemon that orchestrates coding engines (agentic CLIs such as Claude Code) to ",
+"keywords": "overview"
+},
+{
+"title": "Architecture",
+"url": "architecture.html",
+"summary": "This page reconstructs the logical architecture (components and responsibilities). The execution model covers the physical topology (container, processes) ",
+"keywords": "architecture"
+},
+{
+"title": "Execution model",
+"url": "execution-model.html",
+"summary": "Where and how the platform runs — from the process to worktree isolation. The answers below come from the Dockerfile , the docker-compose*.yml files, docke",
+"keywords": "execution model"
+},
+{
+"title": "Persistence & observability",
+"url": "persistence-observability.html",
+"summary": "The schema is the source of truth for the data model ( migrations/*.sql , applied idempotently at boot). Everything is scoped by tenant (one process = one ",
+"keywords": "persistence observability"
+},
+{
+"title": "Diagram catalog",
+"url": "diagrams.html",
+"summary": "The portal's 23 diagrams, each chosen by the technical question it answers (not to fill space). The Mermaid sources are versioned in portal/assets/diagrams",
+"keywords": "diagrams"
+},
+{
+"title": "Security & isolation",
+"url": "security-isolation.html",
+"summary": "This page describes the real security controls and trust boundaries , distinguishing what the harness controls from what depends on the container/OS/provid",
+"keywords": "security isolation"
+},
+{
+"title": "Credentials & data",
+"url": "credentials-data.html",
+"summary": "Lifecycle and logical location of credentials, configuration and data. No secret value is exposed — we document only variable names, mechanisms and locatio",
+"keywords": "credentials data"
+},
+{
+"title": "Agents",
+"url": "agents.html",
+"summary": "There are two agent layers : in-process LLM calls ( agents/* , via ModelGateway.complete at a tier) and agents that drive a coding engine (an agentic CLI) ",
+"keywords": "agents"
+},
+{
+"title": "Tools",
+"url": "tools.html",
+"summary": "The tools the harness uses or exposes to the engine. One principle runs through all of them: whatever is repeatable becomes a durable artifact (script/MCP/",
+"keywords": "tools"
+},
+{
+"title": "Workflows",
+"url": "workflows.html",
+"summary": "The workflows reconstructed from entry points to termination, with steps, decisions, conditions and failure handling. Each flow is a run agent driven by a ",
+"keywords": "workflows"
+},
+{
+"title": "Task board",
+"url": "task-board.html",
+"summary": "The integration with the task board and the task lifecycle. The central decision: the state truth lives in the daemon (the RunState of the issue's most rec",
+"keywords": "task board"
+},
+{
+"title": "Git integration",
+"url": "git-integration.html",
+"summary": "Git integration has two distinct halves: operations in the local repository ( git subprocess) and operations on the forge (PR/review/CI/merge via REST/Grap",
+"keywords": "git integration"
+},
+{
+"title": "Failure & recovery",
+"url": "failure-recovery.html",
+"summary": "The area the plan asks to investigate most deeply: retries, backoff, timeouts, fallbacks and recovery. We document the real behavior on failure and disting",
+"keywords": "failure recovery"
+},
+{
+"title": "Configuration",
+"url": "configuration.html",
+"summary": "Operational config lives in the DB ( app_config ), the single source. The .env only seeds at boot; the setup screen writes to the same place; keys are re-e",
+"keywords": "configuration"
+},
+{
+"title": "Architecture Evidence Map",
+"url": "evidence-map.html",
+"summary": "The AEM is the traceability core of the portal: a navigable catalog linking every architectural claim to its evidence in the code. Each record has a stable",
+"keywords": "evidence map"
+},
+{
+"title": "Known limitations",
+"url": "limitations.html",
+"summary": "Limitations, risks and points of attention proven or explicitly recorded in the code , separating fact from evidence gaps. Improvement opportunities (with ",
+"keywords": "limitations"
+},
+{
+"title": "Analysis & evolution",
+"url": "evolution.html",
+"summary": "A section separate from the descriptive documentation: critical architectural analysis and evolution opportunities. Each item distinguishes a proven observ",
+"keywords": "evolution"
+},
+{
+"title": "Glossary",
+"url": "glossary.html",
+"summary": "Consistent technical terminology used across the portal. API/code terms are kept as in the repository; the explanation is in English.",
+"keywords": "glossary"
+}
+]

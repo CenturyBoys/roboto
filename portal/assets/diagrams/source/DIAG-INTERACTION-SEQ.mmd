@@ -1,0 +1,12 @@
+%% DIAG-INTERACTION-SEQ — Human interaction (sequence)
+%% Q: How does an approval request pause and resume the session?
+%% AEM: FLOW-014, ARCH-014, DATA-002
+sequenceDiagram
+  participant E as Motor
+  participant H as Harness
+  participant U as Humano (Telegram/console)
+  E-->>H: NEEDS_APPROVAL
+  H->>H: cria interaction + WAITING
+  H-->>U: pergunta
+  U-->>H: resposta (reply_to)
+  H->>E: start(resume_session_id)

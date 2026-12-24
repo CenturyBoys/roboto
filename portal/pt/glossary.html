@@ -1,0 +1,118 @@
+<!DOCTYPE html>
+<html lang="pt-BR" data-base="." data-root="glossary">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Glossário — Potter ⚡</title>
+<meta name="description" content="Terminologia técnica consistente usada no portal. Os termos em inglês de API/código são mantidos como no repositório; a explicação é em português.">
+<link rel="icon" type="image/svg+xml" href="../assets/favicon.svg">
+<link rel="stylesheet" href="../assets/css/main.css">
+<link rel="stylesheet" href="../assets/css/layout.css">
+<link rel="stylesheet" href="../assets/css/components.css">
+<link rel="stylesheet" href="../assets/css/diagrams.css">
+<link rel="stylesheet" href="../assets/css/responsive.css">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&family=JetBrains+Mono:wght@400;600&display=swap" rel="stylesheet">
+</head>
+<body>
+<a class="skip-link" href="#main">Pular para o conteúdo</a>
+<header class="site-header">
+  <button id="nav-toggle" class="nav-toggle" aria-label="Menu" aria-expanded="false">☰</button>
+  <a class="brand" href="index.html"><span class="bolt">⚡</span> Potter</a>
+  <div class="header-spacer"></div>
+  <div class="header-actions">
+    <div class="lang-switch" role="group" aria-label="Language">
+      <a href="../pt/glossary.html" class="active" hreflang="pt">PT</a>
+      <a href="../en/glossary.html" class="" hreflang="en">EN</a>
+    </div>
+    <button id="theme-toggle" class="icon-btn" aria-label="Alternar tema">◐</button>
+    <a class="icon-btn" href="https://github.com/CenturyBoys/roboto" target="_blank" rel="noopener" aria-label="Repositório">↗</a>
+  </div>
+</header>
+<div id="sidebar-backdrop" class="sidebar-backdrop"></div>
+<div class="layout">
+  <nav id="sidebar" class="sidebar" aria-label="Potter">
+    <div class="nav-search">
+      <input id="nav-search-input" type="search" placeholder="Buscar…" aria-label="Buscar…" autocomplete="off">
+      <div id="nav-search-results" class="search-results" style="display:none"></div>
+    </div>
+    <div class="nav-section"><div class="nav-title">Início</div>
+<a class="nav-link" href="index.html">Visão do portal</a>
+<a class="nav-link" href="overview.html">Visão geral</a>
+</div>
+<div class="nav-section"><div class="nav-title">Arquitetura</div>
+<a class="nav-link" href="architecture.html">Arquitetura</a>
+<a class="nav-link" href="execution-model.html">Modelo de execução</a>
+<a class="nav-link" href="persistence-observability.html">Persistência e observabilidade</a>
+<a class="nav-link" href="diagrams.html">Catálogo de diagramas</a>
+</div>
+<div class="nav-section"><div class="nav-title">Segurança e dados</div>
+<a class="nav-link" href="security-isolation.html">Segurança e isolamento</a>
+<a class="nav-link" href="credentials-data.html">Credenciais e dados</a>
+</div>
+<div class="nav-section"><div class="nav-title">Capacidades</div>
+<a class="nav-link" href="agents.html">Agentes</a>
+<a class="nav-link" href="tools.html">Ferramentas</a>
+<a class="nav-link" href="workflows.html">Fluxos de trabalho</a>
+<a class="nav-link" href="task-board.html">Board de tarefas</a>
+<a class="nav-link" href="git-integration.html">Integração com Git</a>
+<a class="nav-link" href="failure-recovery.html">Falhas e recuperação</a>
+</div>
+<div class="nav-section"><div class="nav-title">Operação</div>
+<a class="nav-link" href="configuration.html">Configuração</a>
+</div>
+<div class="nav-section"><div class="nav-title">Referência</div>
+<a class="nav-link" href="evidence-map.html">Architecture Evidence Map</a>
+<a class="nav-link" href="limitations.html">Limitações conhecidas</a>
+<a class="nav-link" href="evolution.html">Análise e evolução</a>
+<a class="nav-link active" href="glossary.html">Glossário</a>
+</div>
+  </nav>
+  <main id="main" class="content">
+    <div class="content-inner">
+      <nav class="breadcrumbs" aria-label="breadcrumb"><a href="index.html">Início</a> <span class="sep">/</span><span>Referência</span> <span class="sep">/</span><span>Glossário</span></nav>
+      <h1>Glossário</h1>
+<p>Terminologia técnica consistente usada no portal. Os termos em inglês de API/código são mantidos como no
+repositório; a explicação é em português.</p>
+
+<dl class="aem-drawer" style="position:static;transform:none;width:auto;box-shadow:none;border:none;padding:0;height:auto;overflow:visible;display:grid;grid-template-columns:max-content 1fr;gap:.5rem 1.2rem">
+<dt><strong>Run</strong></dt><dd>Unidade de execução do orquestrador (tabela <code>run</code>), com um <code>agent</code> e uma máquina de estados. <a class="id-chip" href="evidence-map.html#DATA-001">DATA-001</a></dd>
+<dt><strong>Agent (papel)</strong></dt><dd>Comportamento especializado (refino, impl, review, gerente, juiz). Não confundir com <code>agent</code>, a coluna do run.</dd>
+<dt><strong>Motor (engine)</strong></dt><dd>Adapter de um CLI agêntico de coding por trás da porta <code>CodingEngine</code>.</dd>
+<dt><strong>Forge</strong></dt><dd>Plataforma de código (GitHub/GitLab). Duas portas: <code>IssueProvider</code> e <code>PullRequestProvider</code>.</dd>
+<dt><strong>DoR</strong></dt><dd>Definition of Ready: gate estrutural que a issue deve passar antes de codar (4 seções + critério verificável).</dd>
+<dt><strong>DoD</strong></dt><dd>Definition of Done: critérios de conclusão; parte das seções obrigatórias da issue.</dd>
+<dt><strong>Tier</strong></dt><dd>Faixa de modelo do gateway: <code>CHEAP</code>, <code>JUDGE</code>, <code>FRONTIER</code>.</dd>
+<dt><strong>Jev</strong></dt><dd>Decisor "System One" estruturado (decision/confidence/reason) usado em degrau-2: só promove. <a class="id-chip" href="evidence-map.html#AGENT-012">AGENT-012</a></dd>
+<dt><strong>ccr</strong></dt><dd>claude-code-router: router local que o CLI usa para falar com o OpenRouter. <a class="id-chip" href="evidence-map.html#TOOL-004">TOOL-004</a></dd>
+<dt><strong>Worktree</strong></dt><dd>Checkout git isolado por run (<code>roboto/run-&lt;id&gt;</code>) sob <code>/work/.worktrees</code>.</dd>
+<dt><strong>Right-sizing</strong></dt><dd>Escolher o menor modelo suficiente via escada determinístico → Jev → frontier. <a class="id-chip" href="evidence-map.html#ADR-008">ADR-008</a></dd>
+<dt><strong>Second brain</strong></dt><dd>Índice FTS de fatos/decisões (<code>memory_fact</code>) injetado no contexto do motor. <a class="id-chip" href="evidence-map.html#ARCH-017">ARCH-017</a></dd>
+<dt><strong>Outbox</strong></dt><dd>Padrão de efeitos exactly-once: escrito na mesma tx do estado, drenado com backoff. <a class="id-chip" href="evidence-map.html#ARCH-016">ARCH-016</a></dd>
+<dt><strong>Dead-letter</strong></dt><dd>Fila de itens que esgotaram as tentativas, para replay manual.</dd>
+<dt><strong>Lease / sweep</strong></dt><dd>Aluguel do run reivindicado; o sweep recupera runs com lease expirado.</dd>
+<dt><strong>Graph doctor</strong></dt><dd>Agente determinístico que cura o grafo de dependências de issues. <a class="id-chip" href="evidence-map.html#AGENT-013">AGENT-013</a></dd>
+<dt><strong>Driver</strong></dt><dd>Laço que avança épicos sozinho, com freios de autonomia/budget/WIP. <a class="id-chip" href="evidence-map.html#FLOW-006">FLOW-006</a></dd>
+<dt><strong>Gerente</strong></dt><dd>Motor forte que resgata uma falha de impl one-shot antes do FAILED. <a class="id-chip" href="evidence-map.html#AGENT-011">AGENT-011</a></dd>
+<dt><strong>Tenant</strong></dt><dd>Escopo de isolamento (uma empresa); um processo = um tenant. <a class="id-chip" href="evidence-map.html#SEC-007">SEC-007</a></dd>
+<dt><strong>Cockpit</strong></dt><dd>Console web (API + SPA React) para operar e observar a frota. <a class="id-chip" href="evidence-map.html#ARCH-012">ARCH-012</a></dd>
+<dt><strong>Status canônico</strong></dt><dd>Vocabulário de estado da issue projetado como label <code>status:*</code>. <a class="id-chip" href="evidence-map.html#ADR-007">ADR-007</a></dd>
+<dt><strong>AEM</strong></dt><dd>Architecture Evidence Map: o catálogo que liga afirmações ao código.</dd>
+</dl>
+
+      <nav class="page-nav"><a class="prev" href="evolution.html"><span class="dir">Anterior</span><span class="ttl">Análise e evolução</span></a></nav>
+    </div>
+  </main>
+  <aside id="toc" class="toc" data-title="Nesta página" aria-label="Nesta página"></aside>
+</div>
+<footer class="site-footer">
+  <div class="foot-grid">
+    <div>Documentação de engenharia reversa do harness <strong>roboto</strong> (Potter). Gerada por análise do repositório em <code>7589073</code>. Sem licença declarada no repositório — ver <a href="limitations.html">Limitações</a>.</div>
+    <div><a href="https://github.com/CenturyBoys/roboto" target="_blank" rel="noopener">Repositório ↗</a></div>
+  </div>
+</footer>
+<script src="../assets/js/main.js"></script>
+<script src="../assets/js/search.js"></script>
+
+</body>
+</html>

@@ -1,0 +1,10 @@
+%% DIAG-DATAFLOW — Data flow (level-1 DFD)
+%% Q: How does data flow between harness, forge and providers?
+%% AEM: INT-001, INT-003, INT-005, ARCH-001
+flowchart LR
+  forge(["Forge"]) -->|issue/PR/CI| daemon["Daemon"]
+  daemon --> db[("Postgres")]
+  daemon -->|prompt| engine["Motor"]
+  engine -->|diff/commit| forge
+  engine -->|chat| llm(["Provedores LLM"])
+  daemon -->|notifica| tg(["Telegram"])

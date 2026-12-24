@@ -1,0 +1,147 @@
+<!DOCTYPE html>
+<html lang="pt-BR" data-base="." data-root="git-integration">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Integração com Git — Potter ⚡</title>
+<meta name="description" content="A integração com Git tem duas metades distintas: operações no repositório local (subprocesso git ) e operações no forge (PR/review/CI/merge via REST/GraphQ">
+<link rel="icon" type="image/svg+xml" href="../assets/favicon.svg">
+<link rel="stylesheet" href="../assets/css/main.css">
+<link rel="stylesheet" href="../assets/css/layout.css">
+<link rel="stylesheet" href="../assets/css/components.css">
+<link rel="stylesheet" href="../assets/css/diagrams.css">
+<link rel="stylesheet" href="../assets/css/responsive.css">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&family=JetBrains+Mono:wght@400;600&display=swap" rel="stylesheet">
+</head>
+<body>
+<a class="skip-link" href="#main">Pular para o conteúdo</a>
+<header class="site-header">
+  <button id="nav-toggle" class="nav-toggle" aria-label="Menu" aria-expanded="false">☰</button>
+  <a class="brand" href="index.html"><span class="bolt">⚡</span> Potter</a>
+  <div class="header-spacer"></div>
+  <div class="header-actions">
+    <div class="lang-switch" role="group" aria-label="Language">
+      <a href="../pt/git-integration.html" class="active" hreflang="pt">PT</a>
+      <a href="../en/git-integration.html" class="" hreflang="en">EN</a>
+    </div>
+    <button id="theme-toggle" class="icon-btn" aria-label="Alternar tema">◐</button>
+    <a class="icon-btn" href="https://github.com/CenturyBoys/roboto" target="_blank" rel="noopener" aria-label="Repositório">↗</a>
+  </div>
+</header>
+<div id="sidebar-backdrop" class="sidebar-backdrop"></div>
+<div class="layout">
+  <nav id="sidebar" class="sidebar" aria-label="Potter">
+    <div class="nav-search">
+      <input id="nav-search-input" type="search" placeholder="Buscar…" aria-label="Buscar…" autocomplete="off">
+      <div id="nav-search-results" class="search-results" style="display:none"></div>
+    </div>
+    <div class="nav-section"><div class="nav-title">Início</div>
+<a class="nav-link" href="index.html">Visão do portal</a>
+<a class="nav-link" href="overview.html">Visão geral</a>
+</div>
+<div class="nav-section"><div class="nav-title">Arquitetura</div>
+<a class="nav-link" href="architecture.html">Arquitetura</a>
+<a class="nav-link" href="execution-model.html">Modelo de execução</a>
+<a class="nav-link" href="persistence-observability.html">Persistência e observabilidade</a>
+<a class="nav-link" href="diagrams.html">Catálogo de diagramas</a>
+</div>
+<div class="nav-section"><div class="nav-title">Segurança e dados</div>
+<a class="nav-link" href="security-isolation.html">Segurança e isolamento</a>
+<a class="nav-link" href="credentials-data.html">Credenciais e dados</a>
+</div>
+<div class="nav-section"><div class="nav-title">Capacidades</div>
+<a class="nav-link" href="agents.html">Agentes</a>
+<a class="nav-link" href="tools.html">Ferramentas</a>
+<a class="nav-link" href="workflows.html">Fluxos de trabalho</a>
+<a class="nav-link" href="task-board.html">Board de tarefas</a>
+<a class="nav-link active" href="git-integration.html">Integração com Git</a>
+<a class="nav-link" href="failure-recovery.html">Falhas e recuperação</a>
+</div>
+<div class="nav-section"><div class="nav-title">Operação</div>
+<a class="nav-link" href="configuration.html">Configuração</a>
+</div>
+<div class="nav-section"><div class="nav-title">Referência</div>
+<a class="nav-link" href="evidence-map.html">Architecture Evidence Map</a>
+<a class="nav-link" href="limitations.html">Limitações conhecidas</a>
+<a class="nav-link" href="evolution.html">Análise e evolução</a>
+<a class="nav-link" href="glossary.html">Glossário</a>
+</div>
+  </nav>
+  <main id="main" class="content">
+    <div class="content-inner">
+      <nav class="breadcrumbs" aria-label="breadcrumb"><a href="index.html">Início</a> <span class="sep">/</span><span>Capacidades</span> <span class="sep">/</span><span>Integração com Git</span></nav>
+      <h1>Integração com Git</h1>
+<p>A integração com Git tem duas metades distintas: operações <strong>no repositório local</strong>
+(subprocesso <code>git</code>) e operações <strong>no forge</strong> (PR/review/CI/merge via REST/GraphQL com
+<code>httpx</code> — não o <code>gh</code> CLI).</p>
+
+<h2>Operações locais (SubprocessGit)</h2>
+<p>Cada operação roda como subprocesso <code>git</code> com <code>cwd=workdir</code> e timeout
+(<code>ROBOTO_GIT_TIMEOUT</code>, 180s) que mata+ceifa o processo. <a class="id-chip" href="evidence-map.html#TOOL-001">TOOL-001</a></p>
+<div class="table-wrap"><table class="data">
+<thead><tr><th>Operação</th><th>Como</th></tr></thead>
+<tbody>
+<tr><td>Descoberta de base</td><td><code>git symbolic-ref refs/remotes/origin/HEAD</code> (sem token)</td></tr>
+<tr><td>Branch / reset</td><td><code>checkout -B</code>; <code>fetch</code> + <code>reset --hard origin/&lt;base&gt;</code> + <code>clean -fd</code></td></tr>
+<tr><td>Merge de base</td><td><code>merge --no-ff</code>; conflitos via <code>diff --diff-filter=U</code></td></tr>
+<tr><td>Commit</td><td><code>add -A</code> + commit com identidade da frota; <code>strip_coauthors</code> (filter-branch)</td></tr>
+<tr><td>Push</td><td><code>push -u origin &lt;branch&gt; --force</code></td></tr>
+<tr><td>Revert</td><td><code>revert --no-edit origin/&lt;base&gt;..origin/&lt;source&gt;</code></td></tr>
+</tbody>
+</table></div>
+
+<h2>Operações no forge (REST/GraphQL)</h2>
+<p>O <code>GithubAppClient</code> autentica como GitHub App (JWT RS256 → installation token, cacheado) e faz tudo
+por <code>httpx</code>: issues/labels, abrir PR (nasce draft), <code>submit_review</code> com comentários inline,
+<code>pr_mergeable_state</code>, leitura de CI (<code>check_failures</code> com fallback para a Actions API e
+extração do erro real ancorada em <code>##[error]</code>), e <code>merge_pr</code> (squash). <a class="id-chip" href="evidence-map.html#ARCH-010">ARCH-010</a> <a class="id-chip" href="evidence-map.html#INT-001">INT-001</a></p>
+<figure class="figure" data-id="DIAG-FORGE-PORTS"><div class="fig-head"><p class="fig-title">Portas de forge (issue ⊥ PR) <span class="src-ref">(fonte .mmd: <a href="../assets/diagrams/source/DIAG-FORGE-PORTS.mmd">DIAG-FORGE-PORTS.mmd</a>)</span></p><span class="fig-q"><strong>Pergunta:</strong> Como issues e PRs são desacoplados da plataforma?</span><div class="fig-toolbar"><button type="button" data-act="zoom-out" aria-label="zoom out">−</button><button type="button" data-act="zoom-in" aria-label="zoom in">+</button><button type="button" data-act="reset" aria-label="reset">⟳</button><button type="button" data-act="fullscreen" aria-label="fullscreen">⛶</button><button type="button" data-act="svg" aria-label="download SVG">SVG</button></div></div><div class="fig-body"><pre class="mermaid">flowchart TB
+  core([&quot;Núcleo&quot;]) --&gt; ip[&quot;IssueProvider&quot;]
+  core --&gt; pp[&quot;PullRequestProvider&quot;]
+  ip --&gt; gh1[&quot;GitHub&quot;]
+  ip --&gt; nat[&quot;Nativo (pg)&quot;]
+  ip --&gt; saas[&quot;Jira / Monday / Trello&quot;]
+  pp --&gt; gh2[&quot;GitHub&quot;]
+  pp --&gt; gl[&quot;GitLab&quot;]</pre></div><figcaption class="fig-caption"><span class="legend-inline">Duas portas ORTOGONAIS: PR/CI pertence ao forge, não ao backend de issue. `CompositeForge` combina um issue-provider + um forge; invariante: github+github = `GithubForge` byte-idêntico. Credencial faltando → fail-fast no boot.</span><div class="fig-refs"><a class="id-chip" href="evidence-map.html#ARCH-009">ARCH-009</a> <a class="id-chip" href="evidence-map.html#ADR-005">ADR-005</a> <a class="id-chip" href="evidence-map.html#INT-002">INT-002</a> <a class="id-chip" href="evidence-map.html#INT-006">INT-006</a> </div></figcaption></figure>
+
+<h2>Tarefa ↔ branch ↔ PR</h2>
+<p>Um run = um branch <code>roboto/run-&lt;id&gt;</code> = um worktree isolado. O PR referencia a issue
+(<code>Closes #N</code>) e nasce <strong>draft</strong>, virando ready só na aprovação do review. A correção
+force-pusha o mesmo branch, reusando o PR (idempotente: <code>find_open_pr</code>, 422 "já existe" tratado como
+sucesso). <a class="id-chip" href="evidence-map.html#FLOW-002">FLOW-002</a> <a class="id-chip" href="evidence-map.html#SEC-008">SEC-008</a></p>
+
+<h2>Resolução de conflito</h2>
+<p>Conflito nunca é merge cego: um run <code>conflict</code> faz checkout do branch do PR, merge da base e deixa
+o motor editar os markers; dois invariantes duros (todo arquivo em conflito existe no disco <em>e</em> nenhum
+marker restante) senão <code>merge --abort</code> + escala. A resolução zera <code>approved</code> no claim para
+re-entrar no review. <a class="id-chip" href="evidence-map.html#FLOW-005">FLOW-005</a></p>
+
+<h2>Multi-forge</h2>
+<p>GitHub é o default; GitLab é um <code>PullRequestProvider</code> (PR→MR, pipeline→CI) selecionável por
+<code>ROBOTO_FORGE=gitlab</code>. O invariante github+github mantém o caminho padrão byte-idêntico. <a class="id-chip" href="evidence-map.html#INT-002">INT-002</a> <a class="id-chip" href="evidence-map.html#ADR-005">ADR-005</a></p>
+
+<div class="admonition warn">
+  <div class="adm-title">⚠ Cobertura contra forge real</div>
+  <p>As operações REST são exercitadas via <code>httpx.MockTransport</code>; a troca real de JWT/token e o IO de
+  git contra um forge vivo <strong>não</strong> são testados em CI (docstrings dos módulos). A validação ao vivo
+  do GitLab é um passo humano. Confiança <span class="badge cf cf-partial">PARTIAL</span> para esses caminhos.</p>
+</div>
+
+      <nav class="page-nav"><a class="prev" href="task-board.html"><span class="dir">Anterior</span><span class="ttl">Board de tarefas</span></a><a class="next" href="failure-recovery.html"><span class="dir">Próximo</span><span class="ttl">Falhas e recuperação</span></a></nav>
+    </div>
+  </main>
+  <aside id="toc" class="toc" data-title="Nesta página" aria-label="Nesta página"></aside>
+</div>
+<footer class="site-footer">
+  <div class="foot-grid">
+    <div>Documentação de engenharia reversa do harness <strong>roboto</strong> (Potter). Gerada por análise do repositório em <code>7589073</code>. Sem licença declarada no repositório — ver <a href="limitations.html">Limitações</a>.</div>
+    <div><a href="https://github.com/CenturyBoys/roboto" target="_blank" rel="noopener">Repositório ↗</a></div>
+  </div>
+</footer>
+<script src="../assets/js/main.js"></script>
+<script src="../assets/js/search.js"></script>
+<script src="https://cdn.jsdelivr.net/npm/mermaid@10.9.1/dist/mermaid.min.js"></script>
+<script src="../assets/js/diagrams.js"></script>
+</body>
+</html>

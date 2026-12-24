@@ -1,0 +1,28 @@
+<h1>Glossary</h1>
+<p>Consistent technical terminology used across the portal. API/code terms are kept as in the repository; the
+explanation is in English.</p>
+
+<dl class="aem-drawer" style="position:static;transform:none;width:auto;box-shadow:none;border:none;padding:0;height:auto;overflow:visible;display:grid;grid-template-columns:max-content 1fr;gap:.5rem 1.2rem">
+<dt><strong>Run</strong></dt><dd>The orchestrator's unit of execution (<code>run</code> table), with an <code>agent</code> and a state machine. {{AEM:DATA-001}}</dd>
+<dt><strong>Agent (role)</strong></dt><dd>A specialized behavior (refine, impl, review, manager, judge). Not to be confused with <code>agent</code>, the run column.</dd>
+<dt><strong>Engine</strong></dt><dd>An adapter for an agentic coding CLI behind the <code>CodingEngine</code> port.</dd>
+<dt><strong>Forge</strong></dt><dd>Code platform (GitHub/GitLab). Two ports: <code>IssueProvider</code> and <code>PullRequestProvider</code>.</dd>
+<dt><strong>DoR</strong></dt><dd>Definition of Ready: structural gate the issue must pass before coding (4 sections + a verifiable criterion).</dd>
+<dt><strong>DoD</strong></dt><dd>Definition of Done: completion criteria; part of the issue's required sections.</dd>
+<dt><strong>Tier</strong></dt><dd>Gateway model band: <code>CHEAP</code>, <code>JUDGE</code>, <code>FRONTIER</code>.</dd>
+<dt><strong>Jev</strong></dt><dd>Structured "System One" decider (decision/confidence/reason) used in step-2: only promotes. {{AEM:AGENT-012}}</dd>
+<dt><strong>ccr</strong></dt><dd>claude-code-router: local router the CLI uses to talk to OpenRouter. {{AEM:TOOL-004}}</dd>
+<dt><strong>Worktree</strong></dt><dd>Per-run isolated git checkout (<code>roboto/run-&lt;id&gt;</code>) under <code>/work/.worktrees</code>.</dd>
+<dt><strong>Right-sizing</strong></dt><dd>Choosing the smallest sufficient model via a deterministic → Jev → frontier ladder. {{AEM:ADR-008}}</dd>
+<dt><strong>Second brain</strong></dt><dd>FTS index of facts/decisions (<code>memory_fact</code>) injected into the engine context. {{AEM:ARCH-017}}</dd>
+<dt><strong>Outbox</strong></dt><dd>Exactly-once effect pattern: written in the same tx as state, drained with backoff. {{AEM:ARCH-016}}</dd>
+<dt><strong>Dead-letter</strong></dt><dd>Queue of items that exhausted retries, for manual replay.</dd>
+<dt><strong>Lease / sweep</strong></dt><dd>Lease on a claimed run; sweep recovers runs with an expired lease.</dd>
+<dt><strong>Graph doctor</strong></dt><dd>Deterministic agent that heals the issue dependency graph. {{AEM:AGENT-013}}</dd>
+<dt><strong>Driver</strong></dt><dd>Loop that advances epics on its own, with autonomy/budget/WIP brakes. {{AEM:FLOW-006}}</dd>
+<dt><strong>Manager</strong></dt><dd>Strong engine that rescues an impl failure one-shot before FAILED. {{AEM:AGENT-011}}</dd>
+<dt><strong>Tenant</strong></dt><dd>Isolation scope (one company); one process = one tenant. {{AEM:SEC-007}}</dd>
+<dt><strong>Cockpit</strong></dt><dd>Web console (API + React SPA) to operate and observe the fleet. {{AEM:ARCH-012}}</dd>
+<dt><strong>Canonical status</strong></dt><dd>Issue state vocabulary projected as a <code>status:*</code> label. {{AEM:ADR-007}}</dd>
+<dt><strong>AEM</strong></dt><dd>Architecture Evidence Map: the catalog linking claims to the code.</dd>
+</dl>

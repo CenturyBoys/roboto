@@ -1,0 +1,11 @@
+%% DIAG-REFINE-FLOW — Refinement flow (DoR)
+%% Q: How does an idea become a ready-to-code issue?
+%% AEM: FLOW-001, AGENT-006, AGENT-007
+flowchart LR
+  idea(["Ideia / issue crua"]) --> eng["motor lê o repo\n+ pesquisa"]
+  eng --> body["reescreve 4 seções"]
+  body --> dor{"DoR estrutural?"}
+  dor -->|não| eng
+  dor -->|sim| judge{"juiz semântico"}
+  judge -->|baixa conf| front["FRONTIER"]
+  judge -->|ok| ready(["pronta"])

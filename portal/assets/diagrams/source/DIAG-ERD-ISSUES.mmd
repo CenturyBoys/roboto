@@ -1,0 +1,9 @@
+%% DIAG-ERD-ISSUES — Data model — native issues (ER)
+%% Q: How are native issues and their graph persisted?
+%% AEM: DATA-006, ARCH-011
+erDiagram
+  issue ||--o{ issue_label : tagged
+  issue ||--o{ issue_assignee : assigned
+  issue ||--o{ issue_comment : discussed
+  issue ||--o{ issue_edge : depends
+  issue_seq ||--|| issue : numbers

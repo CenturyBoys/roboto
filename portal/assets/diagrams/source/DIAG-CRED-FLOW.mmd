@@ -1,0 +1,10 @@
+%% DIAG-CRED-FLOW — Credentials & secrets flow
+%% Q: Where do secrets come from and how do they reach their user?
+%% AEM: SEC-004, SEC-005, SEC-009, CFG-001
+flowchart LR
+  env([".env"]) -->|semeia no boot| cfg[("app_config\n(Fernet opt-in)")]
+  setup(["setup/console"]) --> cfg
+  cfg -->|unseal| os["os.environ"]
+  os -->|per-run env| engine["motor"]
+  os -->|clone url| git["git (token redigido)"]
+  cfg -->|OAuth| seat["seat assinatura"]

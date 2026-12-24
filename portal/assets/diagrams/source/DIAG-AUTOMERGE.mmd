@@ -1,0 +1,13 @@
+%% DIAG-AUTOMERGE — Resilient auto-merge + conflict
+%% Q: How does auto-merge survive CI/queue/conflict?
+%% AEM: FLOW-005, SEC-011
+flowchart TB
+  tick(["tick"]) --> apr{"aprovado?"}
+  apr -->|não| skip["ignora"]
+  apr -->|sim| st{"mergeable?"}
+  st -->|clean| merge["merge"]
+  st -->|behind/dirty| upd["update-branch"]
+  st -->|dirty+conflito| conf["run conflict\n(motor resolve)"]
+  upd --> wait["aguarda"]
+  conf --> rev["volta ao review"]
+  tick -->|> 5 tentativas| esc["escala humano"]

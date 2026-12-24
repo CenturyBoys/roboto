@@ -1,0 +1,9 @@
+%% DIAG-TRIGGERS — Triggers: webhook + polling
+%% Q: What starts the work — push or pull?
+%% AEM: FLOW-011, FLOW-012, SEC-003
+flowchart LR
+  gh(["Forge"]) -->|webhook HMAC| norm["normaliza evento"]
+  norm -->|issue opened| triage["triage"]
+  norm -->|PR| review["review"]
+  poll(["polling"]) -->|PR novo SHA| correct["correct"]
+  poll -->|VERIFYING| rec["reconcile"]

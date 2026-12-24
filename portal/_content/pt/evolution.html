@@ -1,0 +1,51 @@
+<h1>Análise e evolução</h1>
+<p>Seção separada da documentação descritiva: análise arquitetural crítica e oportunidades de evolução. Cada item
+distingue <strong>observação comprovada</strong>, <strong>hipótese</strong> e <strong>recomendação</strong>, com o
+componente afetado, o impacto e um grau de certeza. <strong>Nada é implementado aqui</strong> (plano §11).</p>
+
+<h2>Pontos fortes (observados)</h2>
+<ul>
+<li><strong>Determinismo no núcleo</strong>: o orquestrador não chama LLM; o LLM é empurrado para os adapters.
+Reduz não-determinismo e facilita teste. {{AEM:ADR-001}}</li>
+<li><strong>Ports &amp; adapters consistentes</strong>: issue ⊥ PR, forge-agnóstico com invariante byte-idêntico.
+Extensibilidade real. {{AEM:ADR-005}}</li>
+<li><strong>Salvaguardas em camadas</strong>: timeouts, watchdogs, backoff, dead-letter, kill-switch de budget,
+guard de modelo — a frota degrada em vez de morrer muda. {{AEM:FLOW-013}}</li>
+</ul>
+
+<h2>Oportunidades de evolução</h2>
+<div class="table-wrap"><table class="data">
+<thead><tr><th>ID</th><th>Oportunidade</th><th>Componente</th><th>Abordagem possível</th><th>Certeza</th></tr></thead>
+<tbody>
+<tr><td>OPP-01</td><td><span class="badge st-proposal">PROPOSAL</span> Reduzir a superfície do socket Docker do host</td><td>Execução {{AEM:SEC-010}}</td><td>Rootless Docker, proxy de socket com allowlist, ou runner dedicado por-run.</td><td>Hipótese</td></tr>
+<tr><td>OPP-02</td><td><span class="badge st-proposal">PROPOSAL</span> Sandbox real para código de agente</td><td>Motor {{AEM:SEC-013}}</td><td>Gate por-ação também em codex/aider; seccomp/gVisor/microVM por run.</td><td>Recomendação</td></tr>
+<tr><td>OPP-03</td><td><span class="badge st-proposal">PROPOSAL</span> Custo real por modelo/conta</td><td>Observabilidade {{AEM:DATA-004}}</td><td>Tabela de preço por modelo e provider real na gravação do <code>llm_call</code> do motor.</td><td>Observação</td></tr>
+<tr><td>OPP-04</td><td><span class="badge st-proposal">PROPOSAL</span> Tracing/métricas exportáveis</td><td>Observabilidade</td><td>OpenTelemetry nos ticks e nas chamadas de modelo; correlação run↔execuções.</td><td>Recomendação</td></tr>
+<tr><td>OPP-05</td><td><span class="badge st-proposal">PROPOSAL</span> Política de retenção explícita</td><td>Persistência {{AEM:DATA-010}}</td><td>TTL/arquivamento para <code>run</code>, <code>llm_call</code>, <code>outbox</code> além do pruning atual.</td><td>Observação</td></tr>
+<tr><td>OPP-06</td><td><span class="badge st-planned">PLANNED</span> GitLab ao vivo (pipeline push→CI, opt-in)</td><td>Forge {{AEM:INT-002}}</td><td>Já marcado como TODO no código; completar o Pipeline Hook e a filtragem.</td><td>Observação</td></tr>
+</tbody>
+</table></div>
+
+<h2>Riscos e fragilidades (com evidência)</h2>
+<ul>
+<li><strong>Ponto de atenção de segurança</strong> — a combinação "código de agente + socket do host" concentra
+risco no container. Observação comprovada; mitigação é proposta (OPP-01/02). {{AEM:SEC-010}} {{AEM:SEC-013}}</li>
+<li><strong>Acoplamento ao caminho do motor na auditoria de custo</strong> — o custo aproximado pode distorcer o
+kill-switch de budget em cenários multi-modelo. Hipótese. {{AEM:DATA-004}} {{AEM:SEC-012}}</li>
+<li><strong>Cobertura contra serviços vivos</strong> — a confiança em caminhos de forge/OAuth é PARTIAL; um teste
+de contrato/ao-vivo fecharia a lacuna. Observação. {{AEM:INT-001}} {{AEM:SEC-009}}</li>
+</ul>
+
+<h2>O que NÃO é problema (esclarecimentos)</h2>
+<ul>
+<li>A ausência de tabela de "steps/workflow" é <em>desenho</em>, não lacuna: steps são <code>agent</code> de run. {{AEM:ARCH-003}}</li>
+<li>O espelho markdown das issues tolerar erro é <em>desenho</em>: o Postgres é a verdade. {{AEM:DATA-006}}</li>
+<li>Contar só <code>running</code> no WIP foi correção deliberada de um deadlock. {{AEM:CFG-006}}</li>
+</ul>
+
+<div class="admonition note">
+  <div class="adm-title">ℹ️ Método</div>
+  <p>Esta análise parte das evidências do Evidence Map. "Observação" = sustentada por código; "Hipótese" = leitura
+  plausível a verificar; "Recomendação" = sugestão de melhoria. Nenhuma mudança de produto foi feita nesta
+  atividade.</p>
+</div>

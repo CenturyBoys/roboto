@@ -1,0 +1,58 @@
+<h1>Segurança e isolamento</h1>
+<p>Esta página descreve os <strong>controles reais</strong> de segurança e as <strong>fronteiras de confiança</strong>,
+distinguindo o que o harness controla do que depende do container/OS/provedor. Seguindo o princípio 3.3 do plano,
+não declaramos "sandbox seguro" sem mostrar quais controles existem e quais ameaças mitigam — e apontamos os
+riscos conhecidos.</p>
+
+<h2>Fronteiras de confiança</h2>
+{{DIAG:DIAG-TRUST}}
+<p>A conclusão central: <strong>o isolamento forte é do container/OS, não do harness</strong>. O motor executa
+código gerado por agente e tem acesso a <code>/work</code>, à rede e ao socket do Docker do host. O harness
+contribui com gates e redução de superfície (não-root, redação de token, gate de segredos, gate humano), mas não
+substitui um sandbox de container.</p>
+
+<h2>Controles implementados</h2>
+<div class="table-wrap"><table class="data">
+<thead><tr><th>Controle</th><th>O que faz</th><th>Status</th><th>AEM</th></tr></thead>
+<tbody>
+<tr><td>Usuário não-root</td><td>Daemon e motor rodam como <code>roboto</code>; browsers em path world-readable.</td><td><span class="badge st-implemented">IMPL</span></td><td>{{AEM:SEC-001}}</td></tr>
+<tr><td>Auth do console</td><td>API exige <code>Bearer CONSOLE_TOKEN</code>; <code>/healthz</code> público.</td><td><span class="badge st-implemented">IMPL</span></td><td>{{AEM:SEC-002}}</td></tr>
+<tr><td>Verificação de webhook</td><td>HMAC-SHA256 (GitHub) / token plano (GitLab), comparação constante.</td><td><span class="badge st-implemented">IMPL</span></td><td>{{AEM:SEC-003}}</td></tr>
+<tr><td>Cifra de config</td><td>Fernet opt-in sobre as chaves sensíveis do <code>app_config</code>.</td><td><span class="badge st-configurable">CFG</span></td><td>{{AEM:SEC-004}}</td></tr>
+<tr><td>Redação de token</td><td>Remove o token da URL em qualquer erro de git antes de logar.</td><td><span class="badge st-implemented">IMPL</span></td><td>{{AEM:SEC-005}}</td></tr>
+<tr><td>Gate de secret-scan</td><td>Varre o diff antes do push; vazamento bloqueia (override humano auditado).</td><td><span class="badge st-implemented">IMPL</span></td><td>{{AEM:SEC-006}}</td></tr>
+<tr><td>Isolamento por tenant</td><td><code>tenant</code> em toda tabela; vem do servidor, nunca do payload.</td><td><span class="badge st-implemented">IMPL</span></td><td>{{AEM:SEC-007}}</td></tr>
+<tr><td>Isolamento por worktree</td><td>Cada run num worktree/branch próprio.</td><td><span class="badge st-implemented">IMPL</span></td><td>{{AEM:SEC-008}}</td></tr>
+<tr><td>Seat OAuth isolado</td><td>Assinatura barrada do gateway; volume próprio; um seat só.</td><td><span class="badge st-implemented">IMPL</span></td><td>{{AEM:SEC-009}}</td></tr>
+<tr><td>Gate humano de merge</td><td>Merge/deploy/destrutivo nunca sem humano; PR nasce draft.</td><td><span class="badge st-implemented">IMPL</span></td><td>{{AEM:SEC-011}}</td></tr>
+<tr><td>Autonomia + budget</td><td>Réguas careful/normal/free; kill-switch por gasto.</td><td><span class="badge st-configurable">CFG</span></td><td>{{AEM:SEC-012}}</td></tr>
+</tbody>
+</table></div>
+
+<h2>Isolamento entre…</h2>
+<ul>
+<li><strong>Projetos/repos:</strong> clones e worktrees separados por repo sob <code>/work</code>; o daemon
+filtra por <code>config.repos</code>. {{AEM:ARCH-015}}</li>
+<li><strong>Tenants:</strong> um processo = um tenant; <code>tenant</code> em toda tabela e no filtro do console
+(<code>_owned_run</code>). {{AEM:SEC-007}}</li>
+<li><strong>Runs:</strong> worktree git por run; claim com advisory lock serializa a mesma issue. {{AEM:SEC-008}}</li>
+<li><strong>Sessões/agentes:</strong> cada run tem sua própria sessão de motor; o env de credencial é aplicado
+<em>por-run</em> (<code>options.env</code>), nunca mutando o processo pai. {{AEM:ARCH-005}}</li>
+<li><strong>Processos/containers:</strong> um container; serviços de CI do alvo são containers irmãos via socket
+do host — <em>sem</em> fronteira de segurança entre eles e o host. {{AEM:SEC-010}}</li>
+</ul>
+
+<h2>Riscos conhecidos (pontos de atenção)</h2>
+<div class="admonition danger">
+  <div class="adm-title">⚠ Socket do Docker do host</div>
+  <p>Montar <code>/var/run/docker.sock</code> dá, na prática, controle equivalente a root no host. É deliberado
+  (subir o CI do alvo completo), mas é a fronteira de confiança mais sensível. {{AEM:SEC-010}}</p>
+</div>
+<div class="admonition danger">
+  <div class="adm-title">⚠ Execução de código de agente com permissões amplas</div>
+  <p>O motor executa código gerado por LLM. No <code>claude_code</code> há gate por-ação; nos modos
+  <code>codex</code>/<code>aider</code> a execução é full-auto (sem aprovação por ação). O limite efetivo é o
+  container/OS. {{AEM:SEC-013}}</p>
+</div>
+<p>Ambos estão catalogados também em <a href="limitations.html">Limitações</a> e
+<a href="evolution.html">Evolução</a> com uma possível abordagem de melhoria.</p>

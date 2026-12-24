@@ -1,0 +1,127 @@
+<!DOCTYPE html>
+<html lang="pt-BR" data-base="." data-root="configuration">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Configuração — Potter ⚡</title>
+<meta name="description" content="A config operacional vive no banco ( app_config ), fonte única. O .env só semeia no boot; a tela de setup grava no mesmo lugar; as chaves são re-exportadas">
+<link rel="icon" type="image/svg+xml" href="../assets/favicon.svg">
+<link rel="stylesheet" href="../assets/css/main.css">
+<link rel="stylesheet" href="../assets/css/layout.css">
+<link rel="stylesheet" href="../assets/css/components.css">
+<link rel="stylesheet" href="../assets/css/diagrams.css">
+<link rel="stylesheet" href="../assets/css/responsive.css">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&family=JetBrains+Mono:wght@400;600&display=swap" rel="stylesheet">
+</head>
+<body>
+<a class="skip-link" href="#main">Pular para o conteúdo</a>
+<header class="site-header">
+  <button id="nav-toggle" class="nav-toggle" aria-label="Menu" aria-expanded="false">☰</button>
+  <a class="brand" href="index.html"><span class="bolt">⚡</span> Potter</a>
+  <div class="header-spacer"></div>
+  <div class="header-actions">
+    <div class="lang-switch" role="group" aria-label="Language">
+      <a href="../pt/configuration.html" class="active" hreflang="pt">PT</a>
+      <a href="../en/configuration.html" class="" hreflang="en">EN</a>
+    </div>
+    <button id="theme-toggle" class="icon-btn" aria-label="Alternar tema">◐</button>
+    <a class="icon-btn" href="https://github.com/CenturyBoys/roboto" target="_blank" rel="noopener" aria-label="Repositório">↗</a>
+  </div>
+</header>
+<div id="sidebar-backdrop" class="sidebar-backdrop"></div>
+<div class="layout">
+  <nav id="sidebar" class="sidebar" aria-label="Potter">
+    <div class="nav-search">
+      <input id="nav-search-input" type="search" placeholder="Buscar…" aria-label="Buscar…" autocomplete="off">
+      <div id="nav-search-results" class="search-results" style="display:none"></div>
+    </div>
+    <div class="nav-section"><div class="nav-title">Início</div>
+<a class="nav-link" href="index.html">Visão do portal</a>
+<a class="nav-link" href="overview.html">Visão geral</a>
+</div>
+<div class="nav-section"><div class="nav-title">Arquitetura</div>
+<a class="nav-link" href="architecture.html">Arquitetura</a>
+<a class="nav-link" href="execution-model.html">Modelo de execução</a>
+<a class="nav-link" href="persistence-observability.html">Persistência e observabilidade</a>
+<a class="nav-link" href="diagrams.html">Catálogo de diagramas</a>
+</div>
+<div class="nav-section"><div class="nav-title">Segurança e dados</div>
+<a class="nav-link" href="security-isolation.html">Segurança e isolamento</a>
+<a class="nav-link" href="credentials-data.html">Credenciais e dados</a>
+</div>
+<div class="nav-section"><div class="nav-title">Capacidades</div>
+<a class="nav-link" href="agents.html">Agentes</a>
+<a class="nav-link" href="tools.html">Ferramentas</a>
+<a class="nav-link" href="workflows.html">Fluxos de trabalho</a>
+<a class="nav-link" href="task-board.html">Board de tarefas</a>
+<a class="nav-link" href="git-integration.html">Integração com Git</a>
+<a class="nav-link" href="failure-recovery.html">Falhas e recuperação</a>
+</div>
+<div class="nav-section"><div class="nav-title">Operação</div>
+<a class="nav-link active" href="configuration.html">Configuração</a>
+</div>
+<div class="nav-section"><div class="nav-title">Referência</div>
+<a class="nav-link" href="evidence-map.html">Architecture Evidence Map</a>
+<a class="nav-link" href="limitations.html">Limitações conhecidas</a>
+<a class="nav-link" href="evolution.html">Análise e evolução</a>
+<a class="nav-link" href="glossary.html">Glossário</a>
+</div>
+  </nav>
+  <main id="main" class="content">
+    <div class="content-inner">
+      <nav class="breadcrumbs" aria-label="breadcrumb"><a href="index.html">Início</a> <span class="sep">/</span><span>Operação</span> <span class="sep">/</span><span>Configuração</span></nav>
+      <h1>Configuração</h1>
+<p>A config operacional vive no banco (<code>app_config</code>), fonte única. O <code>.env</code> só
+<strong>semeia</strong> no boot; a tela de setup grava no mesmo lugar; as chaves são re-exportadas para
+<code>os.environ</code> (os laços leem env vivo). Exceção: <code>DATABASE_URL</code> e <code>CONSOLE_TOKEN</code>
+são bootstrap só por env. <a class="id-chip" href="evidence-map.html#CFG-001">CFG-001</a> <a class="id-chip" href="evidence-map.html#CFG-007">CFG-007</a></p>
+
+<h2>Modo setup</h2>
+<p>Se falta config obrigatória (<code>ROBOTO_TENANT</code>, <code>DATABASE_URL</code>,
+<code>ROBOTO_DEFAULT_REPO</code>, <code>TELEGRAM_BOT_TOKEN</code>, <code>OPENROUTER_API_KEY</code> + auth do GitHub),
+o daemon sobe um cockpit de setup em vez de morrer e recarrega quando salvo. <a class="id-chip" href="evidence-map.html#CFG-002">CFG-002</a></p>
+
+<h2>Variáveis por área</h2>
+<div class="table-wrap"><table class="data">
+<thead><tr><th>Área</th><th>Variáveis (nomes)</th><th>AEM</th></tr></thead>
+<tbody>
+<tr><td>Bootstrap</td><td><code>DATABASE_URL</code>, <code>CONSOLE_TOKEN</code>, <code>ROBOTO_SECRET_KEY</code></td><td><a class="id-chip" href="evidence-map.html#CFG-007">CFG-007</a></td></tr>
+<tr><td>Obrigatórias</td><td><code>ROBOTO_TENANT</code>, <code>ROBOTO_DEFAULT_REPO</code>, <code>TELEGRAM_BOT_TOKEN</code>, <code>OPENROUTER_API_KEY</code></td><td><a class="id-chip" href="evidence-map.html#CFG-002">CFG-002</a></td></tr>
+<tr><td>Motor</td><td><code>ROBOTO_ENGINE</code>, <code>ROBOTO_ENGINE_MODEL</code>, <code>ROBOTO_STRONG_MODEL</code>, <code>COPILOT_MODE</code></td><td><a class="id-chip" href="evidence-map.html#CFG-003">CFG-003</a></td></tr>
+<tr><td>Modelo</td><td><code>CHEAP_MODEL</code>, <code>JUDGE_MODEL</code>, <code>FRONTIER_MODEL</code>, <code>REFINE_MODEL</code>, <code>JEV_MODEL</code>, <code>ROBOTO_TIER_FILES</code></td><td><a class="id-chip" href="evidence-map.html#CFG-005">CFG-005</a></td></tr>
+<tr><td>Forge/board</td><td><code>ROBOTO_FORGE</code>, <code>ROBOTO_ISSUE_PROVIDER</code>, <code>ROBOTO_FORGE_HOST</code>, <code>ROBOTO_GIT_TRANSPORT</code></td><td><a class="id-chip" href="evidence-map.html#CFG-004">CFG-004</a></td></tr>
+<tr><td>Autonomia</td><td><code>ROBOTO_AUTONOMY</code>, <code>ROBOTO_WIP_LIMIT</code>, <code>ROBOTO_BUDGET_USD</code>, <code>ROBOTO_APPROVAL</code>, <code>ROBOTO_AUTO_MERGE</code>, <code>ROBOTO_MANAGER_MODEL</code></td><td><a class="id-chip" href="evidence-map.html#CFG-006">CFG-006</a></td></tr>
+<tr><td>Timeouts</td><td><code>ROBOTO_ENGINE_IDLE_TIMEOUT</code>, <code>ROBOTO_ZOMBIE_TIMEOUT</code>, <code>ROBOTO_GIT_TIMEOUT</code></td><td><a class="id-chip" href="evidence-map.html#FLOW-013">FLOW-013</a></td></tr>
+<tr><td>Retenção</td><td><code>ROBOTO_RETENTION_DAYS</code></td><td><a class="id-chip" href="evidence-map.html#DATA-010">DATA-010</a></td></tr>
+</tbody>
+</table></div>
+<p>Esta é uma seleção; a lista completa com defaults está no <code>.env.example</code> e no <code>config.py</code>
+do repositório. <strong>Nenhum valor</strong> é reproduzido aqui.</p>
+
+<h2>Troca de modelo ao vivo</h2>
+<p><code>LiveModels</code> troca o modelo por estágio (refine/engine/strong/tiers do gateway) sem restart,
+persistindo no <code>app_config</code>, e valida que só estágios de motor podem carregar o prefixo de conta
+<code>&lt;conta&gt;,&lt;modelo&gt;</code>. <a class="id-chip" href="evidence-map.html#CFG-005">CFG-005</a></p>
+
+<h2>Autonomia e freios</h2>
+<p>Três réguas (<code>careful</code>/<code>normal</code>/<code>free</code>), cap de WIP (conta só <code>running</code>,
+ao vivo) e kill-switch de budget governam quanto a frota despacha sozinha. O gate por-ação (pede ao humano) e o
+gerente (auto-resgate) são mecanismos distintos; o merge é sempre humano. <a class="id-chip" href="evidence-map.html#CFG-006">CFG-006</a> <a class="id-chip" href="evidence-map.html#SEC-012">SEC-012</a></p>
+
+      <nav class="page-nav"><a class="prev" href="failure-recovery.html"><span class="dir">Anterior</span><span class="ttl">Falhas e recuperação</span></a><a class="next" href="evidence-map.html"><span class="dir">Próximo</span><span class="ttl">Architecture Evidence Map</span></a></nav>
+    </div>
+  </main>
+  <aside id="toc" class="toc" data-title="Nesta página" aria-label="Nesta página"></aside>
+</div>
+<footer class="site-footer">
+  <div class="foot-grid">
+    <div>Documentação de engenharia reversa do harness <strong>roboto</strong> (Potter). Gerada por análise do repositório em <code>7589073</code>. Sem licença declarada no repositório — ver <a href="limitations.html">Limitações</a>.</div>
+    <div><a href="https://github.com/CenturyBoys/roboto" target="_blank" rel="noopener">Repositório ↗</a></div>
+  </div>
+</footer>
+<script src="../assets/js/main.js"></script>
+<script src="../assets/js/search.js"></script>
+
+</body>
+</html>
