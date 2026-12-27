@@ -1,0 +1,11 @@
+%% DIAG-FORGE-PORTS — Forge ports (issue ⊥ PR)
+%% Q: How are issues and PRs decoupled from the platform?
+%% AEM: ARCH-009, ADR-005, INT-002, INT-006
+flowchart TB
+  core(["Núcleo"]) --> ip["IssueProvider"]
+  core --> pp["PullRequestProvider"]
+  ip --> gh1["GitHub"]
+  ip --> nat["Nativo (pg)"]
+  ip --> saas["Jira / Monday / Trello"]
+  pp --> gh2["GitHub"]
+  pp --> gl["GitLab"]

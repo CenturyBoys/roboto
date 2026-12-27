@@ -1,0 +1,72 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "title": "Potter Architecture Evidence Map",
+  "description": "Catalog connecting documentation claims to real repository evidence. Status = implementation maturity; confidence = evidence strength (independent axes).",
+  "type": "object",
+  "required": ["meta", "categories", "records"],
+  "properties": {
+    "meta": {
+      "type": "object",
+      "required": ["repo", "commit", "verified_on"],
+      "properties": {
+        "repo": { "type": "string", "description": "owner/name on GitHub" },
+        "commit": { "type": "string", "description": "short SHA analysed; source links pin to it" },
+        "verified_on": { "type": "string", "description": "ISO date of verification" },
+        "schema": { "type": "string" },
+        "note": { "type": "string" }
+      }
+    },
+    "categories": {
+      "type": "object",
+      "description": "Prefix → human label for the ten record categories."
+    },
+    "records": {
+      "type": "array",
+      "items": { "$ref": "#/definitions/record" }
+    }
+  },
+  "definitions": {
+    "record": {
+      "type": "object",
+      "required": ["id", "name", "description", "status", "confidence"],
+      "properties": {
+        "id": {
+          "type": "string",
+          "pattern": "^(ARCH|FLOW|AGENT|TOOL|SEC|DATA|INT|CFG|TEST|ADR)-[0-9]{3}$",
+          "description": "Stable, unique identifier. Prefix encodes category. Never reused."
+        },
+        "name": { "type": "string" },
+        "description": { "type": "string", "description": "What the element really does, from code." },
+        "status": {
+          "type": "string",
+          "enum": ["IMPLEMENTED", "CONFIGURABLE", "PLANNED", "PROPOSAL"],
+          "description": "Implementation maturity."
+        },
+        "confidence": {
+          "type": "string",
+          "enum": ["CONFIRMED", "PARTIAL", "UNVERIFIED"],
+          "description": "Strength of the evidence examined (not the same as status)."
+        },
+        "files": { "type": "array", "items": { "type": "string" }, "description": "Repo-relative paths. Must exist." },
+        "symbols": { "type": "array", "items": { "type": "string" }, "description": "Exact class/function/constant names. No line numbers." },
+        "config": { "type": "array", "items": { "type": "string" }, "description": "Related env vars / config keys (names only)." },
+        "tests": { "type": "array", "items": { "type": "string" }, "description": "Repo-relative test paths. Must exist. Absence ≠ absence of implementation." },
+        "diagrams": { "type": "array", "items": { "type": "string" }, "description": "IDs of related diagrams (.mmd stems)." },
+        "pages": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "required": ["label", "href"],
+            "properties": { "label": { "type": "string" }, "href": { "type": "string" } }
+          },
+          "description": "Related documentation pages (same-language relative hrefs)."
+        },
+        "depends_on": { "type": "array", "items": { "type": "string" }, "description": "IDs this element depends on (proven relations only)." },
+        "related": { "type": "array", "items": { "type": "string" }, "description": "IDs of related elements." },
+        "notes": { "type": "string", "description": "Observations / limitations / confidence caveats." },
+        "verified_on": { "type": "string" }
+      },
+      "additionalProperties": false
+    }
+  }
+}

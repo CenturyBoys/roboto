@@ -1,0 +1,127 @@
+<!DOCTYPE html>
+<html lang="en" data-base="." data-root="configuration">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Configuration — Potter ⚡</title>
+<meta name="description" content="Operational config lives in the DB ( app_config ), the single source. The .env only seeds at boot; the setup screen writes to the same place; keys are re-e">
+<link rel="icon" type="image/svg+xml" href="../assets/favicon.svg">
+<link rel="stylesheet" href="../assets/css/main.css">
+<link rel="stylesheet" href="../assets/css/layout.css">
+<link rel="stylesheet" href="../assets/css/components.css">
+<link rel="stylesheet" href="../assets/css/diagrams.css">
+<link rel="stylesheet" href="../assets/css/responsive.css">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&family=JetBrains+Mono:wght@400;600&display=swap" rel="stylesheet">
+</head>
+<body>
+<a class="skip-link" href="#main">Skip to content</a>
+<header class="site-header">
+  <button id="nav-toggle" class="nav-toggle" aria-label="Menu" aria-expanded="false">☰</button>
+  <a class="brand" href="index.html"><span class="bolt">⚡</span> Potter</a>
+  <div class="header-spacer"></div>
+  <div class="header-actions">
+    <div class="lang-switch" role="group" aria-label="Language">
+      <a href="../pt/configuration.html" class="" hreflang="pt">PT</a>
+      <a href="../en/configuration.html" class="active" hreflang="en">EN</a>
+    </div>
+    <button id="theme-toggle" class="icon-btn" aria-label="Toggle theme">◐</button>
+    <a class="icon-btn" href="https://github.com/CenturyBoys/roboto" target="_blank" rel="noopener" aria-label="Repository">↗</a>
+  </div>
+</header>
+<div id="sidebar-backdrop" class="sidebar-backdrop"></div>
+<div class="layout">
+  <nav id="sidebar" class="sidebar" aria-label="Potter">
+    <div class="nav-search">
+      <input id="nav-search-input" type="search" placeholder="Search…" aria-label="Search…" autocomplete="off">
+      <div id="nav-search-results" class="search-results" style="display:none"></div>
+    </div>
+    <div class="nav-section"><div class="nav-title">Start</div>
+<a class="nav-link" href="index.html">Portal home</a>
+<a class="nav-link" href="overview.html">Overview</a>
+</div>
+<div class="nav-section"><div class="nav-title">Architecture</div>
+<a class="nav-link" href="architecture.html">Architecture</a>
+<a class="nav-link" href="execution-model.html">Execution model</a>
+<a class="nav-link" href="persistence-observability.html">Persistence &amp; observability</a>
+<a class="nav-link" href="diagrams.html">Diagram catalog</a>
+</div>
+<div class="nav-section"><div class="nav-title">Security &amp; data</div>
+<a class="nav-link" href="security-isolation.html">Security &amp; isolation</a>
+<a class="nav-link" href="credentials-data.html">Credentials &amp; data</a>
+</div>
+<div class="nav-section"><div class="nav-title">Capabilities</div>
+<a class="nav-link" href="agents.html">Agents</a>
+<a class="nav-link" href="tools.html">Tools</a>
+<a class="nav-link" href="workflows.html">Workflows</a>
+<a class="nav-link" href="task-board.html">Task board</a>
+<a class="nav-link" href="git-integration.html">Git integration</a>
+<a class="nav-link" href="failure-recovery.html">Failure &amp; recovery</a>
+</div>
+<div class="nav-section"><div class="nav-title">Operations</div>
+<a class="nav-link active" href="configuration.html">Configuration</a>
+</div>
+<div class="nav-section"><div class="nav-title">Reference</div>
+<a class="nav-link" href="evidence-map.html">Architecture Evidence Map</a>
+<a class="nav-link" href="limitations.html">Known limitations</a>
+<a class="nav-link" href="evolution.html">Analysis &amp; evolution</a>
+<a class="nav-link" href="glossary.html">Glossary</a>
+</div>
+  </nav>
+  <main id="main" class="content">
+    <div class="content-inner">
+      <nav class="breadcrumbs" aria-label="breadcrumb"><a href="index.html">Home</a> <span class="sep">/</span><span>Operations</span> <span class="sep">/</span><span>Configuration</span></nav>
+      <h1>Configuration</h1>
+<p>Operational config lives in the DB (<code>app_config</code>), the single source. The <code>.env</code> only
+<strong>seeds</strong> at boot; the setup screen writes to the same place; keys are re-exported to
+<code>os.environ</code> (loops read live env). Exception: <code>DATABASE_URL</code> and <code>CONSOLE_TOKEN</code>
+are env-only bootstrap. <a class="id-chip" href="evidence-map.html#CFG-001">CFG-001</a> <a class="id-chip" href="evidence-map.html#CFG-007">CFG-007</a></p>
+
+<h2>Setup mode</h2>
+<p>If required config is missing (<code>ROBOTO_TENANT</code>, <code>DATABASE_URL</code>,
+<code>ROBOTO_DEFAULT_REPO</code>, <code>TELEGRAM_BOT_TOKEN</code>, <code>OPENROUTER_API_KEY</code> + GitHub auth),
+the daemon serves a setup cockpit instead of dying and reloads when saved. <a class="id-chip" href="evidence-map.html#CFG-002">CFG-002</a></p>
+
+<h2>Variables by area</h2>
+<div class="table-wrap"><table class="data">
+<thead><tr><th>Area</th><th>Variables (names)</th><th>AEM</th></tr></thead>
+<tbody>
+<tr><td>Bootstrap</td><td><code>DATABASE_URL</code>, <code>CONSOLE_TOKEN</code>, <code>ROBOTO_SECRET_KEY</code></td><td><a class="id-chip" href="evidence-map.html#CFG-007">CFG-007</a></td></tr>
+<tr><td>Required</td><td><code>ROBOTO_TENANT</code>, <code>ROBOTO_DEFAULT_REPO</code>, <code>TELEGRAM_BOT_TOKEN</code>, <code>OPENROUTER_API_KEY</code></td><td><a class="id-chip" href="evidence-map.html#CFG-002">CFG-002</a></td></tr>
+<tr><td>Engine</td><td><code>ROBOTO_ENGINE</code>, <code>ROBOTO_ENGINE_MODEL</code>, <code>ROBOTO_STRONG_MODEL</code>, <code>COPILOT_MODE</code></td><td><a class="id-chip" href="evidence-map.html#CFG-003">CFG-003</a></td></tr>
+<tr><td>Model</td><td><code>CHEAP_MODEL</code>, <code>JUDGE_MODEL</code>, <code>FRONTIER_MODEL</code>, <code>REFINE_MODEL</code>, <code>JEV_MODEL</code>, <code>ROBOTO_TIER_FILES</code></td><td><a class="id-chip" href="evidence-map.html#CFG-005">CFG-005</a></td></tr>
+<tr><td>Forge/board</td><td><code>ROBOTO_FORGE</code>, <code>ROBOTO_ISSUE_PROVIDER</code>, <code>ROBOTO_FORGE_HOST</code>, <code>ROBOTO_GIT_TRANSPORT</code></td><td><a class="id-chip" href="evidence-map.html#CFG-004">CFG-004</a></td></tr>
+<tr><td>Autonomy</td><td><code>ROBOTO_AUTONOMY</code>, <code>ROBOTO_WIP_LIMIT</code>, <code>ROBOTO_BUDGET_USD</code>, <code>ROBOTO_APPROVAL</code>, <code>ROBOTO_AUTO_MERGE</code>, <code>ROBOTO_MANAGER_MODEL</code></td><td><a class="id-chip" href="evidence-map.html#CFG-006">CFG-006</a></td></tr>
+<tr><td>Timeouts</td><td><code>ROBOTO_ENGINE_IDLE_TIMEOUT</code>, <code>ROBOTO_ZOMBIE_TIMEOUT</code>, <code>ROBOTO_GIT_TIMEOUT</code></td><td><a class="id-chip" href="evidence-map.html#FLOW-013">FLOW-013</a></td></tr>
+<tr><td>Retention</td><td><code>ROBOTO_RETENTION_DAYS</code></td><td><a class="id-chip" href="evidence-map.html#DATA-010">DATA-010</a></td></tr>
+</tbody>
+</table></div>
+<p>This is a selection; the full list with defaults is in the repository's <code>.env.example</code> and
+<code>config.py</code>. <strong>No value</strong> is reproduced here.</p>
+
+<h2>Live model switching</h2>
+<p><code>LiveModels</code> switches the model per stage (refine/engine/strong/gateway tiers) without a restart,
+persisting to <code>app_config</code>, and validates that only engine stages may carry the account prefix
+<code>&lt;account&gt;,&lt;model&gt;</code>. <a class="id-chip" href="evidence-map.html#CFG-005">CFG-005</a></p>
+
+<h2>Autonomy and brakes</h2>
+<p>Three dials (<code>careful</code>/<code>normal</code>/<code>free</code>), a WIP cap (counts only
+<code>running</code>, live) and a budget kill-switch govern how much the fleet dispatches on its own. The
+per-action gate (asks the human) and the manager (auto-rescue) are distinct mechanisms; merge is always human. <a class="id-chip" href="evidence-map.html#CFG-006">CFG-006</a> <a class="id-chip" href="evidence-map.html#SEC-012">SEC-012</a></p>
+
+      <nav class="page-nav"><a class="prev" href="failure-recovery.html"><span class="dir">Previous</span><span class="ttl">Failure &amp; recovery</span></a><a class="next" href="evidence-map.html"><span class="dir">Next</span><span class="ttl">Architecture Evidence Map</span></a></nav>
+    </div>
+  </main>
+  <aside id="toc" class="toc" data-title="On this page" aria-label="On this page"></aside>
+</div>
+<footer class="site-footer">
+  <div class="foot-grid">
+    <div>Reverse-engineering documentation of the <strong>roboto</strong> harness (Potter). Produced by analysing the repository at <code>7589073</code>. No license declared in the repository — see <a href="limitations.html">Limitations</a>.</div>
+    <div><a href="https://github.com/CenturyBoys/roboto" target="_blank" rel="noopener">Repository ↗</a></div>
+  </div>
+</footer>
+<script src="../assets/js/main.js"></script>
+<script src="../assets/js/search.js"></script>
+
+</body>
+</html>

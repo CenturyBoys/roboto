@@ -1,0 +1,152 @@
+<!DOCTYPE html>
+<html lang="en" data-base="." data-root="overview">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Overview — Potter ⚡</title>
+<meta name="description" content="Potter (repo roboto ) is a harness of LLMs, agents and development tools : a daemon that orchestrates coding engines (agentic CLIs such as Claude Code) to ">
+<link rel="icon" type="image/svg+xml" href="../assets/favicon.svg">
+<link rel="stylesheet" href="../assets/css/main.css">
+<link rel="stylesheet" href="../assets/css/layout.css">
+<link rel="stylesheet" href="../assets/css/components.css">
+<link rel="stylesheet" href="../assets/css/diagrams.css">
+<link rel="stylesheet" href="../assets/css/responsive.css">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&family=JetBrains+Mono:wght@400;600&display=swap" rel="stylesheet">
+</head>
+<body>
+<a class="skip-link" href="#main">Skip to content</a>
+<header class="site-header">
+  <button id="nav-toggle" class="nav-toggle" aria-label="Menu" aria-expanded="false">☰</button>
+  <a class="brand" href="index.html"><span class="bolt">⚡</span> Potter</a>
+  <div class="header-spacer"></div>
+  <div class="header-actions">
+    <div class="lang-switch" role="group" aria-label="Language">
+      <a href="../pt/overview.html" class="" hreflang="pt">PT</a>
+      <a href="../en/overview.html" class="active" hreflang="en">EN</a>
+    </div>
+    <button id="theme-toggle" class="icon-btn" aria-label="Toggle theme">◐</button>
+    <a class="icon-btn" href="https://github.com/CenturyBoys/roboto" target="_blank" rel="noopener" aria-label="Repository">↗</a>
+  </div>
+</header>
+<div id="sidebar-backdrop" class="sidebar-backdrop"></div>
+<div class="layout">
+  <nav id="sidebar" class="sidebar" aria-label="Potter">
+    <div class="nav-search">
+      <input id="nav-search-input" type="search" placeholder="Search…" aria-label="Search…" autocomplete="off">
+      <div id="nav-search-results" class="search-results" style="display:none"></div>
+    </div>
+    <div class="nav-section"><div class="nav-title">Start</div>
+<a class="nav-link" href="index.html">Portal home</a>
+<a class="nav-link active" href="overview.html">Overview</a>
+</div>
+<div class="nav-section"><div class="nav-title">Architecture</div>
+<a class="nav-link" href="architecture.html">Architecture</a>
+<a class="nav-link" href="execution-model.html">Execution model</a>
+<a class="nav-link" href="persistence-observability.html">Persistence &amp; observability</a>
+<a class="nav-link" href="diagrams.html">Diagram catalog</a>
+</div>
+<div class="nav-section"><div class="nav-title">Security &amp; data</div>
+<a class="nav-link" href="security-isolation.html">Security &amp; isolation</a>
+<a class="nav-link" href="credentials-data.html">Credentials &amp; data</a>
+</div>
+<div class="nav-section"><div class="nav-title">Capabilities</div>
+<a class="nav-link" href="agents.html">Agents</a>
+<a class="nav-link" href="tools.html">Tools</a>
+<a class="nav-link" href="workflows.html">Workflows</a>
+<a class="nav-link" href="task-board.html">Task board</a>
+<a class="nav-link" href="git-integration.html">Git integration</a>
+<a class="nav-link" href="failure-recovery.html">Failure &amp; recovery</a>
+</div>
+<div class="nav-section"><div class="nav-title">Operations</div>
+<a class="nav-link" href="configuration.html">Configuration</a>
+</div>
+<div class="nav-section"><div class="nav-title">Reference</div>
+<a class="nav-link" href="evidence-map.html">Architecture Evidence Map</a>
+<a class="nav-link" href="limitations.html">Known limitations</a>
+<a class="nav-link" href="evolution.html">Analysis &amp; evolution</a>
+<a class="nav-link" href="glossary.html">Glossary</a>
+</div>
+  </nav>
+  <main id="main" class="content">
+    <div class="content-inner">
+      <nav class="breadcrumbs" aria-label="breadcrumb"><a href="index.html">Home</a> <span class="sep">/</span><span>Start</span> <span class="sep">/</span><span>Overview</span></nav>
+      <h1>Overview</h1>
+<p>Potter (repo <code>roboto</code>) is a <strong>harness of LLMs, agents and development tools</strong>: a daemon
+that orchestrates coding engines (agentic CLIs such as Claude Code) to run the software lifecycle end to end, with
+the <strong>forge</strong> as substrate and <strong>Postgres</strong> as the durable core. This page orients a
+newcomer; the following pages go deep on each part with evidence.</p>
+
+<h2>What problem it solves</h2>
+<p>Automating the SDLC (refine issue → implement → open PR → review → correct → prepare merge) with two
+first-class goals, stated in <code>AGENTS.md</code> and <code>README.md</code> and proven in the code:
+<strong>token economy</strong> (short sessions, model right-sizing, tool-ifying what is repeatable) and
+<strong>determinism</strong> (prefer code to LLM decisions; CI is the judge of "done").</p>
+
+<h2>Core concepts</h2>
+<div class="table-wrap"><table class="data">
+<thead><tr><th>Concept</th><th>What it is (in code)</th><th>Reference</th></tr></thead>
+<tbody>
+<tr><td><strong>Run</strong></td><td>The unit of execution (<code>run</code> table). It has an <code>agent</code> (impl, refine, scope, correct, revert, conflict, epic-review) and a state machine.</td><td><a class="id-chip" href="evidence-map.html#ARCH-003">ARCH-003</a> <a class="id-chip" href="evidence-map.html#DATA-001">DATA-001</a></td></tr>
+<tr><td><strong>Engine</strong></td><td>An adapter for an agentic coding CLI behind the <code>CodingEngine</code> port (Claude Code, Codex, Aider, Stub).</td><td><a class="id-chip" href="evidence-map.html#ARCH-004">ARCH-004</a></td></tr>
+<tr><td><strong>Agent / role</strong></td><td>A specialized behavior: refiner, implementer, reviewer, manager, judge. Some are in-process LLM calls; others drive the engine.</td><td><a class="id-chip" href="evidence-map.html#AGENT-004">AGENT-004</a> <a class="id-chip" href="evidence-map.html#AGENT-008">AGENT-008</a></td></tr>
+<tr><td><strong>Forge</strong></td><td>The code platform (GitHub/GitLab). Two orthogonal ports: <code>IssueProvider</code> and <code>PullRequestProvider</code>.</td><td><a class="id-chip" href="evidence-map.html#ARCH-009">ARCH-009</a></td></tr>
+<tr><td><strong>Issue / board</strong></td><td>The task. Canonical state lives in the daemon; the board's <code>status:*</code> is a reconciled projection.</td><td><a class="id-chip" href="evidence-map.html#ADR-007">ADR-007</a></td></tr>
+<tr><td><strong>Cockpit</strong></td><td>Web console (Starlette + React SPA) to operate and observe the fleet.</td><td><a class="id-chip" href="evidence-map.html#ARCH-012">ARCH-012</a></td></tr>
+<tr><td><strong>Second brain</strong></td><td>FTS index of facts/decisions (<code>memory_fact</code>) injected into the engine context.</td><td><a class="id-chip" href="evidence-map.html#ARCH-017">ARCH-017</a></td></tr>
+</tbody>
+</table></div>
+
+<h2>Available capabilities</h2>
+<ul>
+<li><strong>Issue refinement</strong> — conversational and engine-driven (the engine reads the repo + searches). <a class="id-chip" href="evidence-map.html#FLOW-001">FLOW-001</a></li>
+<li><strong>Epic breakdown</strong> → sub-issues with a dependency graph. <a class="id-chip" href="evidence-map.html#FLOW-004">FLOW-004</a></li>
+<li><strong>Implementation</strong> in an isolated worktree → draft PR. <a class="id-chip" href="evidence-map.html#FLOW-002">FLOW-002</a></li>
+<li><strong>Code review</strong> structured (reviewer ≠ author), with CI/conflict evidence. <a class="id-chip" href="evidence-map.html#FLOW-003">FLOW-003</a></li>
+<li><strong>Correction</strong> driven by the review, capped by error signature. <a class="id-chip" href="evidence-map.html#AGENT-009">AGENT-009</a></li>
+<li><strong>Resilient auto-merge</strong> + engine-driven conflict resolution. <a class="id-chip" href="evidence-map.html#FLOW-005">FLOW-005</a></li>
+<li><strong>Autonomous driver</strong> of epics, with autonomy/budget/WIP brakes. <a class="id-chip" href="evidence-map.html#FLOW-006">FLOW-006</a></li>
+<li><strong>Graph doctor</strong> that heals the dependency graph on its own. <a class="id-chip" href="evidence-map.html#FLOW-010">FLOW-010</a></li>
+<li><strong>Human interaction</strong> via Telegram and cockpit (approval, resume). <a class="id-chip" href="evidence-map.html#FLOW-014">FLOW-014</a></li>
+</ul>
+
+<h2>Technologies and languages</h2>
+<ul>
+<li><strong>Backend:</strong> Python ≥ 3.11, <code>async</code> by default, <code>mypy --strict</code>. Lean deps: <code>asyncpg</code>, <code>httpx</code>, <code>starlette</code>, <code>uvicorn</code>, <code>pyjwt</code>, <code>cryptography</code>, <code>pyyaml</code>. <a class="id-chip" href="evidence-map.html#ADR-009">ADR-009</a></li>
+<li><strong>Persistence:</strong> PostgreSQL 16 (schema = migrations). <a class="id-chip" href="evidence-map.html#INT-008">INT-008</a></li>
+<li><strong>Front (cockpit):</strong> React 19 + TypeScript (strict) + Vite, built into the backend. <a class="id-chip" href="evidence-map.html#ARCH-013">ARCH-013</a></li>
+<li><strong>Engines:</strong> Claude Code (via <code>claude-agent-sdk</code>/CLI), Codex, Aider; routing via ccr/OpenRouter. <a class="id-chip" href="evidence-map.html#ARCH-004">ARCH-004</a> <a class="id-chip" href="evidence-map.html#TOOL-004">TOOL-004</a></li>
+<li><strong>Packaging:</strong> Docker (full image by default, with the engine CLIs and browsers). <a class="id-chip" href="evidence-map.html#ADR-009">ADR-009</a></li>
+</ul>
+
+<h2>Responsibility boundaries</h2>
+<p>What <strong>belongs to the harness</strong>: deterministic orchestration, model routing, gates (readiness,
+review, secrets, human merge), forge/board/git integration, persistence and observability, and injecting
+context/evidence for the agents. What is <strong>delegated</strong>: code generation itself (external engines),
+the models (LLM providers), strong isolation (container/OS), and the issue/forge platforms. The harness does
+<strong>not</strong> provide a security sandbox on its own — see
+<a href="security-isolation.html">Security &amp; isolation</a>.</p>
+
+<div class="admonition evidence">
+  <div class="adm-title">⚡ Traceability</div>
+  <p>Every concept above has a record in the <a href="evidence-map.html">Evidence Map</a> with file and symbol.
+  When a behavior could not be confirmed against a live service (e.g. real OAuth token exchange, real forge CI),
+  it is marked <span class="badge cf cf-partial">PARTIAL</span> and explained.</p>
+</div>
+
+      <nav class="page-nav"><a class="prev" href="index.html"><span class="dir">Previous</span><span class="ttl">Portal home</span></a><a class="next" href="architecture.html"><span class="dir">Next</span><span class="ttl">Architecture</span></a></nav>
+    </div>
+  </main>
+  <aside id="toc" class="toc" data-title="On this page" aria-label="On this page"></aside>
+</div>
+<footer class="site-footer">
+  <div class="foot-grid">
+    <div>Reverse-engineering documentation of the <strong>roboto</strong> harness (Potter). Produced by analysing the repository at <code>7589073</code>. No license declared in the repository — see <a href="limitations.html">Limitations</a>.</div>
+    <div><a href="https://github.com/CenturyBoys/roboto" target="_blank" rel="noopener">Repository ↗</a></div>
+  </div>
+</footer>
+<script src="../assets/js/main.js"></script>
+<script src="../assets/js/search.js"></script>
+
+</body>
+</html>

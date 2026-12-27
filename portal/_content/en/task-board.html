@@ -1,0 +1,50 @@
+<h1>Task board</h1>
+<p>The integration with the task board and the task lifecycle. The central decision: the <strong>state truth</strong>
+lives in the daemon (the <code>RunState</code> of the issue's most recent run); the board's <code>status:*</code> is
+a <strong>projection</strong> reconciled every tick, which self-corrects and re-syncs on restart.</p>
+
+<h2>Source of truth and projection</h2>
+<p>A tick (<code>project_issue_labels_tick</code>) computes the <code>StatusCanonico</code> per issue from the run
+and only calls <code>provider.set_status</code> when it changes. The label swap <strong>preserves</strong> human
+blocks (<code>status:blocked</code>) — a WAITING run never overwrites a legitimate block. {{AEM:ADR-007}}</p>
+
+<h2>State vocabulary</h2>
+<p><code>StatusCanonico</code> ∈ backlog, to-do, in-progress, in-review, blocked, waiting, done, failed → on GitHub
+they become <code>status:&lt;value&gt;</code> labels. Invariants: <strong>WAITING ≠ BLOCKED</strong> and
+<strong>FAILED ≠ BLOCKED</strong> (only a human/refine/graph-doctor block sets <code>blocked</code>). {{AEM:ADR-007}}</p>
+
+<h2>Issue model and dependencies</h2>
+<p>The <code>Issue</code> has a provider-qualified id (<code>gh:org/app#442</code>, <code>jira:PROJ-123</code>),
+title, body, state (open/closed), status, labels, assignees, url, author. Dependencies are parsed from prose in
+the body: <code>blocked by #N</code> / <code>depends on #N</code> / <code>part of epic #N</code>. The edges
+(<code>issue_edge.kind</code> ∈ depends_on | child_of | epic) form the graph. {{AEM:DATA-006}} {{AEM:FLOW-010}}</p>
+{{DIAG:DIAG-ERD-ISSUES}}
+
+<h2>Issue providers</h2>
+<p>The <code>IssueProvider</code> port has adapters for GitHub, native (Postgres), Jira, Monday and Trello —
+selectable via <code>ROBOTO_ISSUE_PROVIDER</code>; a missing credential fails at boot naming the env var. PR/CI
+stay on the forge (separate port). {{AEM:ARCH-009}} {{AEM:INT-006}}</p>
+
+<h2>Task lifecycle</h2>
+<ol>
+<li><strong>Discovery/selection</strong> — manual (<code>pick N</code>) or autonomous (the driver walks the epics).</li>
+<li><strong>Preparation</strong> — readiness gate (DoR); not-ready → <code>refine</code>, ready → <code>impl</code>.</li>
+<li><strong>Execution</strong> — isolated worktree, engine implements, draft PR.</li>
+<li><strong>Validation</strong> — review (≠ author) with CI/conflict evidence; correction if rejected.</li>
+<li><strong>Closure</strong> — human merge → reconcile marks DONE and closes the issue.</li>
+</ol>
+
+<h2>When it fails / blocks / is interrupted</h2>
+<ul>
+<li><strong>Failure</strong> (FAILED → <code>status:failed</code>) does not block the gate; the driver re-dispatches
+when the cause clears, and stops after N failures ('needs human').</li>
+<li><strong>Block</strong> by dependency (open <code>#N</code>) or human label → WAITING/blocked; graph-doctor
+unblocks when the deps close. {{AEM:FLOW-010}}</li>
+<li><strong>Interruption/zombie</strong> → the stall-watchdog recovers or kills with a reason. {{AEM:FLOW-013}}</li>
+<li><strong>Reopen</strong> → the revert flow reopens the issue for a retry. {{AEM:FLOW-008}}</li>
+</ul>
+
+<h2>Board ↔ execution inconsistencies</h2>
+<p>Since the truth is the daemon and the board is a projection reconciled every tick, drift self-corrects.
+Graph-doctor reconciles label↔reality mismatches (deps closed but still <code>blocked</code>; <code>failed</code>
+with no failing run; orphans/cycles). The native-issue markdown mirror tolerates errors (Postgres is the truth). {{AEM:AGENT-013}}</p>

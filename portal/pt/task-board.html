@@ -1,0 +1,146 @@
+<!DOCTYPE html>
+<html lang="pt-BR" data-base="." data-root="task-board">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Board de tarefas — Potter ⚡</title>
+<meta name="description" content="A integração com o board de tarefas e o ciclo de vida da tarefa. A decisão central: a verdade do estado vive no daemon (o RunState do run mais recente da i">
+<link rel="icon" type="image/svg+xml" href="../assets/favicon.svg">
+<link rel="stylesheet" href="../assets/css/main.css">
+<link rel="stylesheet" href="../assets/css/layout.css">
+<link rel="stylesheet" href="../assets/css/components.css">
+<link rel="stylesheet" href="../assets/css/diagrams.css">
+<link rel="stylesheet" href="../assets/css/responsive.css">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&family=JetBrains+Mono:wght@400;600&display=swap" rel="stylesheet">
+</head>
+<body>
+<a class="skip-link" href="#main">Pular para o conteúdo</a>
+<header class="site-header">
+  <button id="nav-toggle" class="nav-toggle" aria-label="Menu" aria-expanded="false">☰</button>
+  <a class="brand" href="index.html"><span class="bolt">⚡</span> Potter</a>
+  <div class="header-spacer"></div>
+  <div class="header-actions">
+    <div class="lang-switch" role="group" aria-label="Language">
+      <a href="../pt/task-board.html" class="active" hreflang="pt">PT</a>
+      <a href="../en/task-board.html" class="" hreflang="en">EN</a>
+    </div>
+    <button id="theme-toggle" class="icon-btn" aria-label="Alternar tema">◐</button>
+    <a class="icon-btn" href="https://github.com/CenturyBoys/roboto" target="_blank" rel="noopener" aria-label="Repositório">↗</a>
+  </div>
+</header>
+<div id="sidebar-backdrop" class="sidebar-backdrop"></div>
+<div class="layout">
+  <nav id="sidebar" class="sidebar" aria-label="Potter">
+    <div class="nav-search">
+      <input id="nav-search-input" type="search" placeholder="Buscar…" aria-label="Buscar…" autocomplete="off">
+      <div id="nav-search-results" class="search-results" style="display:none"></div>
+    </div>
+    <div class="nav-section"><div class="nav-title">Início</div>
+<a class="nav-link" href="index.html">Visão do portal</a>
+<a class="nav-link" href="overview.html">Visão geral</a>
+</div>
+<div class="nav-section"><div class="nav-title">Arquitetura</div>
+<a class="nav-link" href="architecture.html">Arquitetura</a>
+<a class="nav-link" href="execution-model.html">Modelo de execução</a>
+<a class="nav-link" href="persistence-observability.html">Persistência e observabilidade</a>
+<a class="nav-link" href="diagrams.html">Catálogo de diagramas</a>
+</div>
+<div class="nav-section"><div class="nav-title">Segurança e dados</div>
+<a class="nav-link" href="security-isolation.html">Segurança e isolamento</a>
+<a class="nav-link" href="credentials-data.html">Credenciais e dados</a>
+</div>
+<div class="nav-section"><div class="nav-title">Capacidades</div>
+<a class="nav-link" href="agents.html">Agentes</a>
+<a class="nav-link" href="tools.html">Ferramentas</a>
+<a class="nav-link" href="workflows.html">Fluxos de trabalho</a>
+<a class="nav-link active" href="task-board.html">Board de tarefas</a>
+<a class="nav-link" href="git-integration.html">Integração com Git</a>
+<a class="nav-link" href="failure-recovery.html">Falhas e recuperação</a>
+</div>
+<div class="nav-section"><div class="nav-title">Operação</div>
+<a class="nav-link" href="configuration.html">Configuração</a>
+</div>
+<div class="nav-section"><div class="nav-title">Referência</div>
+<a class="nav-link" href="evidence-map.html">Architecture Evidence Map</a>
+<a class="nav-link" href="limitations.html">Limitações conhecidas</a>
+<a class="nav-link" href="evolution.html">Análise e evolução</a>
+<a class="nav-link" href="glossary.html">Glossário</a>
+</div>
+  </nav>
+  <main id="main" class="content">
+    <div class="content-inner">
+      <nav class="breadcrumbs" aria-label="breadcrumb"><a href="index.html">Início</a> <span class="sep">/</span><span>Capacidades</span> <span class="sep">/</span><span>Board de tarefas</span></nav>
+      <h1>Board de tarefas</h1>
+<p>A integração com o board de tarefas e o ciclo de vida da tarefa. A decisão central: a <strong>verdade do
+estado</strong> vive no daemon (o <code>RunState</code> do run mais recente da issue); o <code>status:*</code> no
+board é uma <strong>projeção</strong> reconciliada a cada tick, que se auto-corrige e re-sincroniza no restart.</p>
+
+<h2>Fonte da verdade e projeção</h2>
+<p>Um tick (<code>project_issue_labels_tick</code>) calcula o <code>StatusCanonico</code> por issue a partir do
+run e só chama <code>provider.set_status</code> quando muda. A troca de label <strong>preserva</strong> blocks
+humanos (<code>status:blocked</code>) — um run em WAITING nunca sobrescreve um bloqueio legítimo. <a class="id-chip" href="evidence-map.html#ADR-007">ADR-007</a></p>
+
+<h2>Vocabulário de estado</h2>
+<p><code>StatusCanonico</code> ∈ backlog, to-do, in-progress, in-review, blocked, waiting, done, failed → no
+GitHub viram labels <code>status:&lt;valor&gt;</code>. Invariantes: <strong>WAITING ≠ BLOCKED</strong> e
+<strong>FAILED ≠ BLOCKED</strong> (só bloqueio humano/refino/graph-doctor marca <code>blocked</code>). <a class="id-chip" href="evidence-map.html#ADR-007">ADR-007</a></p>
+
+<h2>Modelo de issue e dependências</h2>
+<p>A <code>Issue</code> tem id (qualificado por provider: <code>gh:org/app#442</code>, <code>jira:PROJ-123</code>),
+título, corpo, state (open/closed), status, labels, assignees, url, author. As dependências são parseadas do corpo
+em prosa: <code>blocked by #N</code> / <code>depende de #N</code> / <code>Parte do épico #N</code>. As arestas
+(<code>issue_edge.kind</code> ∈ depends_on | child_of | epic) formam o grafo. <a class="id-chip" href="evidence-map.html#DATA-006">DATA-006</a> <a class="id-chip" href="evidence-map.html#FLOW-010">FLOW-010</a></p>
+<figure class="figure" data-id="DIAG-ERD-ISSUES"><div class="fig-head"><p class="fig-title">Modelo de dados — issues nativas (ER) <span class="src-ref">(fonte .mmd: <a href="../assets/diagrams/source/DIAG-ERD-ISSUES.mmd">DIAG-ERD-ISSUES.mmd</a>)</span></p><span class="fig-q"><strong>Pergunta:</strong> Como as issues nativas e seu grafo são persistidos?</span><div class="fig-toolbar"><button type="button" data-act="zoom-out" aria-label="zoom out">−</button><button type="button" data-act="zoom-in" aria-label="zoom in">+</button><button type="button" data-act="reset" aria-label="reset">⟳</button><button type="button" data-act="fullscreen" aria-label="fullscreen">⛶</button><button type="button" data-act="svg" aria-label="download SVG">SVG</button></div></div><div class="fig-body"><pre class="mermaid">erDiagram
+  issue ||--o{ issue_label : tagged
+  issue ||--o{ issue_assignee : assigned
+  issue ||--o{ issue_comment : discussed
+  issue ||--o{ issue_edge : depends
+  issue_seq ||--|| issue : numbers</pre></div><figcaption class="fig-caption"><span class="legend-inline">Postgres é a fonte da verdade; um espelho markdown (`.roboto/issues/NNNN.md`) é write-through best-effort. `issue_edge.kind` ∈ depends_on | child_of | epic. Chave `(tenant, repo, number)`.</span><div class="fig-refs"><a class="id-chip" href="evidence-map.html#DATA-006">DATA-006</a> <a class="id-chip" href="evidence-map.html#ARCH-011">ARCH-011</a> </div></figcaption></figure>
+
+<h2>Providers de issue</h2>
+<p>A porta <code>IssueProvider</code> tem adapters para GitHub, nativo (Postgres), Jira, Monday e Trello —
+selecionáveis por <code>ROBOTO_ISSUE_PROVIDER</code>; credencial faltando falha no boot nomeando a env. PR/CI
+ficam no forge (porta separada). <a class="id-chip" href="evidence-map.html#ARCH-009">ARCH-009</a> <a class="id-chip" href="evidence-map.html#INT-006">INT-006</a></p>
+
+<h2>Ciclo de vida da tarefa</h2>
+<ol>
+<li><strong>Descoberta/seleção</strong> — manual (<code>pick N</code>) ou autônoma (o driver caminha os épicos).</li>
+<li><strong>Preparo</strong> — gate de readiness (DoR); não-pronta → <code>refine</code>, pronta → <code>impl</code>.</li>
+<li><strong>Execução</strong> — worktree isolado, motor implementa, PR draft.</li>
+<li><strong>Validação</strong> — review (≠ autor) com evidência de CI/conflito; correção se reprova.</li>
+<li><strong>Encerramento</strong> — merge humano → reconcile marca DONE e fecha a issue.</li>
+</ol>
+
+<h2>Quando falha / bloqueia / é interrompida</h2>
+<ul>
+<li><strong>Falha</strong> (FAILED → <code>status:failed</code>) não bloqueia o gate; o driver re-despacha quando
+a causa passa, e para após N falhas ('needs human').</li>
+<li><strong>Bloqueio</strong> por dependência (<code>#N</code> aberta) ou label humano → WAITING/blocked; o
+graph-doctor desbloqueia quando as deps fecham. <a class="id-chip" href="evidence-map.html#FLOW-010">FLOW-010</a></li>
+<li><strong>Interrupção/zumbi</strong> → o stall-watchdog recupera ou mata com motivo. <a class="id-chip" href="evidence-map.html#FLOW-013">FLOW-013</a></li>
+<li><strong>Reabertura</strong> → o fluxo de revert reabre a issue para nova tentativa. <a class="id-chip" href="evidence-map.html#FLOW-008">FLOW-008</a></li>
+</ul>
+
+<h2>Inconsistências board ↔ execução</h2>
+<p>Como a verdade é o daemon e o board é projeção reconciliada a cada tick, o drift se auto-corrige. O graph-doctor
+reconcilia divergências label↔realidade (deps fechadas mas ainda <code>blocked</code>; <code>failed</code> sem run
+falho; órfãos/ciclos). O espelho markdown das issues nativas tolera erro (o Postgres é a verdade). <a class="id-chip" href="evidence-map.html#AGENT-013">AGENT-013</a></p>
+
+      <nav class="page-nav"><a class="prev" href="workflows.html"><span class="dir">Anterior</span><span class="ttl">Fluxos de trabalho</span></a><a class="next" href="git-integration.html"><span class="dir">Próximo</span><span class="ttl">Integração com Git</span></a></nav>
+    </div>
+  </main>
+  <aside id="toc" class="toc" data-title="Nesta página" aria-label="Nesta página"></aside>
+</div>
+<footer class="site-footer">
+  <div class="foot-grid">
+    <div>Documentação de engenharia reversa do harness <strong>roboto</strong> (Potter). Gerada por análise do repositório em <code>7589073</code>. Sem licença declarada no repositório — ver <a href="limitations.html">Limitações</a>.</div>
+    <div><a href="https://github.com/CenturyBoys/roboto" target="_blank" rel="noopener">Repositório ↗</a></div>
+  </div>
+</footer>
+<script src="../assets/js/main.js"></script>
+<script src="../assets/js/search.js"></script>
+<script src="https://cdn.jsdelivr.net/npm/mermaid@10.9.1/dist/mermaid.min.js"></script>
+<script src="../assets/js/diagrams.js"></script>
+</body>
+</html>

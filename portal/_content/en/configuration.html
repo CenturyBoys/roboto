@@ -1,0 +1,37 @@
+<h1>Configuration</h1>
+<p>Operational config lives in the DB (<code>app_config</code>), the single source. The <code>.env</code> only
+<strong>seeds</strong> at boot; the setup screen writes to the same place; keys are re-exported to
+<code>os.environ</code> (loops read live env). Exception: <code>DATABASE_URL</code> and <code>CONSOLE_TOKEN</code>
+are env-only bootstrap. {{AEM:CFG-001}} {{AEM:CFG-007}}</p>
+
+<h2>Setup mode</h2>
+<p>If required config is missing (<code>ROBOTO_TENANT</code>, <code>DATABASE_URL</code>,
+<code>ROBOTO_DEFAULT_REPO</code>, <code>TELEGRAM_BOT_TOKEN</code>, <code>OPENROUTER_API_KEY</code> + GitHub auth),
+the daemon serves a setup cockpit instead of dying and reloads when saved. {{AEM:CFG-002}}</p>
+
+<h2>Variables by area</h2>
+<div class="table-wrap"><table class="data">
+<thead><tr><th>Area</th><th>Variables (names)</th><th>AEM</th></tr></thead>
+<tbody>
+<tr><td>Bootstrap</td><td><code>DATABASE_URL</code>, <code>CONSOLE_TOKEN</code>, <code>ROBOTO_SECRET_KEY</code></td><td>{{AEM:CFG-007}}</td></tr>
+<tr><td>Required</td><td><code>ROBOTO_TENANT</code>, <code>ROBOTO_DEFAULT_REPO</code>, <code>TELEGRAM_BOT_TOKEN</code>, <code>OPENROUTER_API_KEY</code></td><td>{{AEM:CFG-002}}</td></tr>
+<tr><td>Engine</td><td><code>ROBOTO_ENGINE</code>, <code>ROBOTO_ENGINE_MODEL</code>, <code>ROBOTO_STRONG_MODEL</code>, <code>COPILOT_MODE</code></td><td>{{AEM:CFG-003}}</td></tr>
+<tr><td>Model</td><td><code>CHEAP_MODEL</code>, <code>JUDGE_MODEL</code>, <code>FRONTIER_MODEL</code>, <code>REFINE_MODEL</code>, <code>JEV_MODEL</code>, <code>ROBOTO_TIER_FILES</code></td><td>{{AEM:CFG-005}}</td></tr>
+<tr><td>Forge/board</td><td><code>ROBOTO_FORGE</code>, <code>ROBOTO_ISSUE_PROVIDER</code>, <code>ROBOTO_FORGE_HOST</code>, <code>ROBOTO_GIT_TRANSPORT</code></td><td>{{AEM:CFG-004}}</td></tr>
+<tr><td>Autonomy</td><td><code>ROBOTO_AUTONOMY</code>, <code>ROBOTO_WIP_LIMIT</code>, <code>ROBOTO_BUDGET_USD</code>, <code>ROBOTO_APPROVAL</code>, <code>ROBOTO_AUTO_MERGE</code>, <code>ROBOTO_MANAGER_MODEL</code></td><td>{{AEM:CFG-006}}</td></tr>
+<tr><td>Timeouts</td><td><code>ROBOTO_ENGINE_IDLE_TIMEOUT</code>, <code>ROBOTO_ZOMBIE_TIMEOUT</code>, <code>ROBOTO_GIT_TIMEOUT</code></td><td>{{AEM:FLOW-013}}</td></tr>
+<tr><td>Retention</td><td><code>ROBOTO_RETENTION_DAYS</code></td><td>{{AEM:DATA-010}}</td></tr>
+</tbody>
+</table></div>
+<p>This is a selection; the full list with defaults is in the repository's <code>.env.example</code> and
+<code>config.py</code>. <strong>No value</strong> is reproduced here.</p>
+
+<h2>Live model switching</h2>
+<p><code>LiveModels</code> switches the model per stage (refine/engine/strong/gateway tiers) without a restart,
+persisting to <code>app_config</code>, and validates that only engine stages may carry the account prefix
+<code>&lt;account&gt;,&lt;model&gt;</code>. {{AEM:CFG-005}}</p>
+
+<h2>Autonomy and brakes</h2>
+<p>Three dials (<code>careful</code>/<code>normal</code>/<code>free</code>), a WIP cap (counts only
+<code>running</code>, live) and a budget kill-switch govern how much the fleet dispatches on its own. The
+per-action gate (asks the human) and the manager (auto-rescue) are distinct mechanisms; merge is always human. {{AEM:CFG-006}} {{AEM:SEC-012}}</p>

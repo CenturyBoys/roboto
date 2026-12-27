@@ -1,0 +1,58 @@
+<h1>Security &amp; isolation</h1>
+<p>This page describes the <strong>real</strong> security controls and <strong>trust boundaries</strong>,
+distinguishing what the harness controls from what depends on the container/OS/provider. Following plan §3.3, we
+do not claim a "secure sandbox" without showing which controls exist and which threats they mitigate — and we
+point out the known risks.</p>
+
+<h2>Trust boundaries</h2>
+{{DIAG:DIAG-TRUST}}
+<p>The central conclusion: <strong>strong isolation is the container/OS's, not the harness's</strong>. The engine
+runs agent-generated code and has access to <code>/work</code>, the network and the host Docker socket. The
+harness contributes gates and surface reduction (non-root, token redaction, secret gate, human gate), but does
+not replace a container sandbox.</p>
+
+<h2>Implemented controls</h2>
+<div class="table-wrap"><table class="data">
+<thead><tr><th>Control</th><th>What it does</th><th>Status</th><th>AEM</th></tr></thead>
+<tbody>
+<tr><td>Non-root user</td><td>Daemon and engine run as <code>roboto</code>; browsers in a world-readable path.</td><td><span class="badge st-implemented">IMPL</span></td><td>{{AEM:SEC-001}}</td></tr>
+<tr><td>Console auth</td><td>API requires <code>Bearer CONSOLE_TOKEN</code>; <code>/healthz</code> is public.</td><td><span class="badge st-implemented">IMPL</span></td><td>{{AEM:SEC-002}}</td></tr>
+<tr><td>Webhook verification</td><td>HMAC-SHA256 (GitHub) / flat token (GitLab), constant-time compare.</td><td><span class="badge st-implemented">IMPL</span></td><td>{{AEM:SEC-003}}</td></tr>
+<tr><td>Config cipher</td><td>Opt-in Fernet over the sensitive <code>app_config</code> keys.</td><td><span class="badge st-configurable">CFG</span></td><td>{{AEM:SEC-004}}</td></tr>
+<tr><td>Token redaction</td><td>Strips the token from the URL in any git error before logging.</td><td><span class="badge st-implemented">IMPL</span></td><td>{{AEM:SEC-005}}</td></tr>
+<tr><td>Secret-scan gate</td><td>Scans the diff before push; a leak blocks (audited human override).</td><td><span class="badge st-implemented">IMPL</span></td><td>{{AEM:SEC-006}}</td></tr>
+<tr><td>Tenant isolation</td><td><code>tenant</code> in every table; comes from the server, never the payload.</td><td><span class="badge st-implemented">IMPL</span></td><td>{{AEM:SEC-007}}</td></tr>
+<tr><td>Worktree isolation</td><td>Each run on its own worktree/branch.</td><td><span class="badge st-implemented">IMPL</span></td><td>{{AEM:SEC-008}}</td></tr>
+<tr><td>Isolated OAuth seat</td><td>Subscription barred from the gateway; own volume; a single seat.</td><td><span class="badge st-implemented">IMPL</span></td><td>{{AEM:SEC-009}}</td></tr>
+<tr><td>Human merge gate</td><td>Merge/deploy/destructive never without a human; PR born draft.</td><td><span class="badge st-implemented">IMPL</span></td><td>{{AEM:SEC-011}}</td></tr>
+<tr><td>Autonomy + budget</td><td>careful/normal/free dials; spend kill-switch.</td><td><span class="badge st-configurable">CFG</span></td><td>{{AEM:SEC-012}}</td></tr>
+</tbody>
+</table></div>
+
+<h2>Isolation between…</h2>
+<ul>
+<li><strong>Projects/repos:</strong> separate clones and worktrees per repo under <code>/work</code>; the daemon
+filters by <code>config.repos</code>. {{AEM:ARCH-015}}</li>
+<li><strong>Tenants:</strong> one process = one tenant; <code>tenant</code> in every table and in the console
+filter (<code>_owned_run</code>). {{AEM:SEC-007}}</li>
+<li><strong>Runs:</strong> a git worktree per run; a claim with an advisory lock serializes the same issue. {{AEM:SEC-008}}</li>
+<li><strong>Sessions/agents:</strong> each run has its own engine session; credential env is applied
+<em>per-run</em> (<code>options.env</code>), never mutating the parent process. {{AEM:ARCH-005}}</li>
+<li><strong>Processes/containers:</strong> one container; the target's CI services are sibling containers via the
+host socket — <em>no</em> security boundary between them and the host. {{AEM:SEC-010}}</li>
+</ul>
+
+<h2>Known risks (points of attention)</h2>
+<div class="admonition danger">
+  <div class="adm-title">⚠ Host Docker socket</div>
+  <p>Mounting <code>/var/run/docker.sock</code> effectively grants root-equivalent control over the host. It is
+  deliberate (running the target's full CI), but it is the most sensitive trust boundary. {{AEM:SEC-010}}</p>
+</div>
+<div class="admonition danger">
+  <div class="adm-title">⚠ Agent code execution with broad permissions</div>
+  <p>The engine runs LLM-generated code. In <code>claude_code</code> there is a per-action gate; in
+  <code>codex</code>/<code>aider</code> execution is full-auto (no per-action approval). The effective boundary is
+  the container/OS. {{AEM:SEC-013}}</p>
+</div>
+<p>Both are also catalogued in <a href="limitations.html">Limitations</a> and
+<a href="evolution.html">Evolution</a> with a possible improvement approach.</p>

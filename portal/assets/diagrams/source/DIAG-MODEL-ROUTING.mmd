@@ -1,0 +1,13 @@
+%% DIAG-MODEL-ROUTING — Model routing & right-sizing
+%% Q: How does the harness pick the model and account for each task?
+%% AEM: ARCH-008, ARCH-007, ARCH-018, AGENT-012
+flowchart TB
+  task(["Tarefa"]) --> det{"classificador\ndeterminístico"}
+  det -->|forte| strong["tier forte"]
+  det -->|base| jev{"Jev promove?"}
+  jev -->|sim >=0.6| strong
+  jev -->|não| base["tier base"]
+  strong --> ref{"id tem prefixo\nde conta?"}
+  base --> ref
+  ref -->|sim| acct["conta direta\n(API / OAuth)"]
+  ref -->|não| guard["guard ccr"] --> ccr["ccr → OpenRouter"]

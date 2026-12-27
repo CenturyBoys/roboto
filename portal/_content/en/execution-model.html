@@ -1,0 +1,66 @@
+<h1>Execution model</h1>
+<p>Where and how the platform runs — from the process to worktree isolation. The answers below come from the
+<code>Dockerfile</code>, the <code>docker-compose*.yml</code> files, <code>docker/engine-entrypoint.sh</code> and
+the boot code.</p>
+
+<h2>Where it runs</h2>
+<ul>
+<li><strong>Single container.</strong> The daemon (<code>python -m roboto</code>) and the coding engine run in the
+same Docker container, as the <strong>non-root</strong> user <code>roboto</code>. {{AEM:SEC-001}} {{AEM:ADR-009}}</li>
+<li><strong>Postgres</strong> is a sibling service (<code>postgres:16</code>). {{AEM:INT-008}}</li>
+<li><strong>Web VS Code</strong> (code-server) is optional, mounting the same <code>/work</code> volume. {{AEM:ARCH-013}}</li>
+<li><strong>Full image by default</strong> (<code>WITH_ENGINE=1</code>): installs Node 24, the Claude Code CLI,
+<code>claude-agent-sdk</code>, the <code>claude-code-router</code>, <code>@playwright/mcp</code> + Chromium, the
+<code>gh</code> CLI, the <code>docker</code> CLI and <code>aider</code>. {{AEM:CFG-003}}</li>
+</ul>
+
+<h2>Boot</h2>
+<p>The process requires <code>DATABASE_URL</code>; it connects, migrates (idempotent), installs an anti-co-author
+hook, seeds the <code>.env</code> into <code>app_config</code> and loads config from the DB. If required config is
+missing, it serves a <strong>setup cockpit</strong> instead of dying. {{AEM:ARCH-001}} {{AEM:CFG-002}}</p>
+{{DIAG:DIAG-BOOT}}
+
+<h2>Processes and loops</h2>
+<p>After boot, ~30 loops start via <code>run_periodic</code> (fixed interval per task; a tick that throws never
+kills its loop). A <code>LoopWatchdog</code> dumps stacks if the event loop freezes. Engine-claiming loops only
+start if the engine CLI is present. {{AEM:ARCH-002}}</p>
+<div class="table-wrap"><table class="data">
+<thead><tr><th>Loop (fn)</th><th>Cadence</th><th>Role</th></tr></thead>
+<tbody>
+<tr><td><code>process_pr_run_tick</code></td><td>5s</td><td>impl→PR→review→correct cycle</td></tr>
+<tr><td><code>process_refine_tick</code> / <code>process_scope_tick</code></td><td>5s</td><td>Engine-scoped refine / scope</td></tr>
+<tr><td><code>process_correct_tick</code> / <code>process_revert_tick</code></td><td>5s</td><td>Correction / revert</td></tr>
+<tr><td><code>process_driver_tick</code></td><td>60s</td><td>Autonomous epic advance</td></tr>
+<tr><td><code>process_automerge_tick</code></td><td>90s</td><td>Resilient auto-merge (if enabled)</td></tr>
+<tr><td><code>process_conflict_tick</code></td><td>30s</td><td>Engine-driven conflict resolution</td></tr>
+<tr><td><code>process_graph_doctor_tick</code></td><td>90s</td><td>Dependency-graph healing</td></tr>
+<tr><td><code>reconcile_verifying</code></td><td>15s</td><td>Reconcile VERIFYING vs real PR</td></tr>
+<tr><td><code>process_stall_watchdog</code></td><td>60s</td><td>Kill zombie runs</td></tr>
+<tr><td><code>sweep</code> / <code>publish_outbox</code> / <code>poll_tick</code></td><td>30s / 1s / 2s</td><td>Recover runs / drain effects / Telegram</td></tr>
+<tr><td>reapers, retention, hygiene, token-sync, budget-guard</td><td>various</td><td>Maintenance and safeguards</td></tr>
+</tbody>
+</table></div>
+
+<h2>How a run executes</h2>
+<p>The turn driver builds the <code>RunSpec</code> (<code>workdir=/work/&lt;repo&gt;</code> or the isolated
+worktree), calls <code>engine.start</code> under <em>start-timeout</em>, creates the session and consumes the
+event stream under <em>idle-timeout</em>. {{AEM:ARCH-005}}</p>
+{{DIAG:DIAG-ENGINE-SEQ}}
+
+<h2>Worktree isolation</h2>
+<p><code>/work</code> is a persistent volume. Each run executes in an <strong>isolated git worktree</strong>
+(<code>/work/.worktrees/&lt;repo&gt;/run-&lt;id&gt;</code>) on branch <code>roboto/run-&lt;id&gt;</code>, avoiding
+collisions between concurrent runs in the same clone. Reapers remove orphan worktrees and clones. {{AEM:SEC-008}} {{AEM:ARCH-015}}</p>
+{{DIAG:DIAG-FS-MAP}}
+
+<h2>Model routing and accounts</h2>
+<p>The model id has the form <code>&lt;account&gt;,&lt;model&gt;</code>: the prefix selects the account/provider.
+With no prefix it falls back to the legacy path via <code>ccr</code> (claude-code-router) → OpenRouter. The
+subscription (OAuth) serves only the engine. A guard validates the id against the ccr before running, with a
+fallback and a recorded reason. {{AEM:ARCH-008}} {{AEM:ARCH-018}} {{AEM:TOOL-004}}</p>
+{{DIAG:DIAG-MODEL-ROUTING}}
+
+<h2>Internet and host access</h2>
+<p>The engine talks to LLM providers over HTTPS and to the forge over git/API. To run the target repo's full CI,
+the container mounts the <strong>host Docker socket</strong> and brings up the test services (postgres/redis) as
+sibling containers — an execution property that is security-relevant, not an isolation boundary. {{AEM:SEC-010}} {{AEM:INT-007}}</p>

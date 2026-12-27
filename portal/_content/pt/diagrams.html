@@ -1,0 +1,45 @@
+<h1>Catálogo de diagramas</h1>
+<p>Os 23 diagramas do portal, cada um escolhido pela pergunta técnica que responde (não para preencher espaço).
+As fontes Mermaid são versionadas em <code>portal/assets/diagrams/source/*.mmd</code> e seguem a convenção do
+próprio repositório (<code>docs/convencao-diagramas.md</code>): labels de aresta curtas, detalhe na legenda em
+prosa, ≤ ~8 nós, quebrar quando cresce. Cada figura traz zoom, tela cheia e download em SVG.</p>
+
+<div class="admonition note">
+  <div class="adm-title">ℹ️ Rastreabilidade</div>
+  <p>Cada diagrama lista os IDs do <a href="evidence-map.html">Evidence Map</a> que representa (chips abaixo da
+  figura) e aparece também na página temática correspondente. Assim, do desenho se navega ao registro e do
+  registro ao código.</p>
+</div>
+
+<h2>Arquitetura e componentes</h2>
+{{DIAG:DIAG-CONTAINER}}
+{{DIAG:DIAG-FORGE-PORTS}}
+{{DIAG:DIAG-ERD-CORE}}
+{{DIAG:DIAG-ERD-ISSUES}}
+
+<h2>Execução e boot</h2>
+{{DIAG:DIAG-BOOT}}
+{{DIAG:DIAG-ENGINE-SEQ}}
+{{DIAG:DIAG-MODEL-ROUTING}}
+{{DIAG:DIAG-FS-MAP}}
+
+<h2>Processos e workflows</h2>
+{{DIAG:DIAG-REFINE-FLOW}}
+{{DIAG:DIAG-IMPL-FLOW}}
+{{DIAG:DIAG-REVIEW-SEQ}}
+{{DIAG:DIAG-BREAKDOWN}}
+{{DIAG:DIAG-DRIVER}}
+{{DIAG:DIAG-GRAPH-DOCTOR}}
+{{DIAG:DIAG-RUN-STATE}}
+
+<h2>Operação, falhas e dados</h2>
+{{DIAG:DIAG-TRIGGERS}}
+{{DIAG:DIAG-RETRY}}
+{{DIAG:DIAG-AUTOMERGE}}
+{{DIAG:DIAG-OUTBOX}}
+{{DIAG:DIAG-INTERACTION-SEQ}}
+{{DIAG:DIAG-DATAFLOW}}
+
+<h2>Segurança</h2>
+{{DIAG:DIAG-TRUST}}
+{{DIAG:DIAG-CRED-FLOW}}

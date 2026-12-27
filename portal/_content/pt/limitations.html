@@ -1,0 +1,63 @@
+<h1>Limitações conhecidas</h1>
+<p>Limitações, riscos e pontos de atenção <strong>comprovados ou explicitamente registrados no código</strong>,
+separando o que é fato do que é lacuna de evidência. Oportunidades de melhoria (com abordagem) estão em
+<a href="evolution.html">Análise e evolução</a>.</p>
+
+<h2>Segurança</h2>
+<ul>
+<li><strong>Socket do Docker do host</strong> montado no container dá controle ≈ root no host. Fronteira de
+confiança sensível, deliberada para rodar o CI do alvo. {{AEM:SEC-010}}</li>
+<li><strong>Execução de código de agente</strong> com permissões amplas; gate por-ação só no motor
+<code>claude_code</code> (codex/aider são full-auto). O isolamento é do container/OS, não do harness. {{AEM:SEC-013}}</li>
+</ul>
+
+<h2>Cobertura de teste contra serviços vivos</h2>
+<ul>
+<li>As operações GitHub REST são testadas via <code>httpx.MockTransport</code>; a troca real de JWT/token e o IO
+de git contra um forge vivo <strong>não</strong> rodam em CI. {{AEM:ARCH-010}} {{AEM:INT-001}}</li>
+<li>A validação ao vivo do <strong>GitLab</strong> é um passo humano; o <em>Pipeline Hook</em> (push→CI) é um TODO
+e a filtragem opt-in do webhook está fora de escopo. {{AEM:INT-002}}</li>
+<li>A rotação real do <strong>OAuth</strong> da assinatura contra o endpoint vivo é passo humano (testada com
+<code>fetch</code> injetado). {{AEM:SEC-009}}</li>
+</ul>
+
+<h2>Custo e observabilidade</h2>
+<ul>
+<li>O custo gravado no caminho do motor usa um valor por-token <strong>fixo</strong> (<code>_COST_PER_MTOK=0.4</code>)
+e provider literal <code>"openrouter"</code>, independentemente do modelo/conta roteados — a auditoria de custo do
+motor é aproximada. {{AEM:DATA-004}}</li>
+<li>Não há store externo de logs, tracing distribuído nem métricas exportadas no escopo inspecionado. {{AEM:DATA-004}}</li>
+<li>Retenção automática existe <strong>só</strong> para o texto de <code>session_event</code> de issues fechadas;
+demais tabelas crescem sem TTL observado. {{AEM:DATA-010}}</li>
+</ul>
+
+<h2>Motores e capacidades</h2>
+<ul>
+<li>A matriz de capacidades (<code>capabilities.py</code>) documenta mecanismos de pesquisa que <strong>nem todos
+estão wired</strong> nos adapters; <code>respond()</code> é no-op (retomada = novo <code>start</code>). {{AEM:ARCH-004}}</li>
+<li>O co-piloto interativo (sdk/tmux) é auto-rotulado <strong>PoC</strong> e não está no laço batch padrão. {{AEM:ARCH-004}}</li>
+<li>Gate por-ação e escada de gerente só valem para <code>claude_code</code>. {{AEM:SEC-013}}</li>
+</ul>
+
+<h2>Providers SaaS</h2>
+<ul>
+<li>A existência e seleção dos providers Jira/Monday/Trello estão confirmadas, mas o mapeamento
+termo-nativo↔canônico de cada adapter não foi inspecionado em profundidade. {{AEM:INT-006}}</li>
+</ul>
+
+<h2>Lacunas de evidência (não confirmado)</h2>
+<ul>
+<li>Deleção do <code>breakdown_draft</code> ao materializar/descartar é afirmada por comentário; o call site não
+foi lido. {{AEM:DATA-009}}</li>
+<li>Constantes exatas de URL da API do Telegram não verificadas em detalhe. {{AEM:INT-005}}</li>
+<li>Login de assinatura do Codex (<code>CODEX_HOME</code>) não inspecionado no código. {{AEM:INT-004}}</li>
+<li>Cobertura automatizada do front (vitest) não roda no tier-1 do backend. {{AEM:ARCH-013}}</li>
+</ul>
+
+<h2>Licenciamento (pendência)</h2>
+<div class="admonition warn">
+  <div class="adm-title">⚠ Sem licença declarada</div>
+  <p>O repositório não tem arquivo <code>LICENSE</code> nem campo de licença no <code>pyproject.toml</code>.
+  Portanto não há informação suficiente para determinar a licença aplicável ao código ou a esta documentação.
+  Registra-se como <strong>pendência</strong>, sem inventar titular nem declaração (plano §9).</p>
+</div>

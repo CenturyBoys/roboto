@@ -1,0 +1,59 @@
+<h1>Falhas e recuperação</h1>
+<p>A área que o plano pede investigar com mais profundidade: retries, backoff, timeouts, fallbacks e recuperação.
+Documentamos o comportamento <strong>real</strong> em falha e diferenciamos o que é implementado de ausências.</p>
+
+<h2>Classificação de retry e backoff</h2>
+<p>O backoff é exponencial (<code>_BACKOFF_BASE_S=30</code> → ×2 → cap 1h). O classificador distingue:
+<strong>stall</strong> (<code>TimeoutError</code> do idle-timeout) → 1 retry; <strong>transiente</strong>
+(402/429/5xx/overloaded) → até 3 (com backoff); <strong>terminal</strong> → FAILED. {{AEM:FLOW-013}}</p>
+{{DIAG:DIAG-RETRY}}
+
+<h2>Timeouts e watchdogs (em camadas)</h2>
+<div class="table-wrap"><table class="data">
+<thead><tr><th>Camada</th><th>Mecanismo</th><th>Config</th></tr></thead>
+<tbody>
+<tr><td>Bash do motor</td><td>teto de timeout abaixo do idle-watchdog</td><td><code>ROBOTO_BASH_MAX_TIMEOUT_MS</code></td></tr>
+<tr><td>Motor (stream)</td><td>idle-timeout fecha o stream (<code>it.aclose()</code> termina o subprocesso)</td><td><code>ROBOTO_ENGINE_IDLE_TIMEOUT</code> (300s)</td></tr>
+<tr><td>Start do motor</td><td><code>asyncio.wait_for</code> no <code>engine.start</code></td><td><code>ROBOTO_ENGINE_START_TIMEOUT</code> (180s)</td></tr>
+<tr><td>Zumbi (daemon)</td><td>RUNNING mudo além do teto → FAILED (ou DONE se já tem PR)</td><td><code>ROBOTO_ZOMBIE_TIMEOUT</code></td></tr>
+<tr><td>Git</td><td>mata+ceifa o processo no timeout</td><td><code>ROBOTO_GIT_TIMEOUT</code> (180s)</td></tr>
+<tr><td>Event loop</td><td><code>LoopWatchdog</code> dumpa stacks se congela</td><td><code>ROBOTO_LOOP_STALL_SECONDS</code> (20s)</td></tr>
+</tbody>
+</table></div>
+<p>Invariante de visibilidade: todo caminho de falha grava o <strong>motivo</strong> antes de marcar FAILED
+(<code>_fail_logged</code>) — a frota nunca morre muda. {{AEM:ARCH-005}}</p>
+
+<h2>Lease, sweep e dead-letter</h2>
+<p>Um run RUNNING com <code>lease_until</code> expirado é "abandonado"; o <code>sweep</code> re-enfileira com
+backoff até <code>max_attempts</code> (3) e então manda pro dead-letter (→ FAILED). O sweep <strong>pula</strong>
+runs sob intervenção humana viva. O outbox de efeitos tem o mesmo padrão (defer → dead-letter aos 5). {{AEM:FLOW-013}} {{AEM:ARCH-016}}</p>
+{{DIAG:DIAG-OUTBOX}}
+
+<h2>Cap de correção (reset por assinatura)</h2>
+<p>A correção escala ao modelo forte na 2ª rodada e tem cap de tentativas — mas o cap conta <strong>só a sequência
+final de falhas com a MESMA assinatura de erro</strong>: um erro novo a cada rodada = progresso → reseta. Falhas
+de infra/escalada não contam; a correção humana bypassa o cap. {{AEM:AGENT-009}}</p>
+
+<h2>Escalada: worker → gerente → humano</h2>
+<p>Se os retries determinísticos se esgotam, o gerente (motor forte, se configurado) tenta um resgate one-shot
+antes do FAILED; se nem ele resolve, escala ao humano (alerta no feed + Telegram). {{AEM:AGENT-011}}</p>
+
+<h2>Recuperação após restart</h2>
+<p>Os runs são chaveados no banco; no restart o lease expira → o sweep re-enfileira → reprocessa (force-push do
+branch, PR reusado via <code>find_open_pr</code>). Reapers de worktree/clone limpam órfãos de rebuilds. A
+reconciliação por polling fecha o laço de runs em VERIFYING quando não há webhook. {{AEM:FLOW-012}}</p>
+
+<h2>Salvaguardas globais</h2>
+<ul>
+<li><strong>Kill-switch de budget</strong> — gasto do mês ≥ teto → autonomia vira <code>careful</code> (sem novos
+despachos). {{AEM:SEC-012}}</li>
+<li><strong>Guard de modelo (ccr)</strong> — valida o id antes de rodar; fallback + motivo gravado em vez de morte
+muda. {{AEM:ARCH-018}}</li>
+<li><strong>Refresh de token pré-spawn</strong> — renova o OAuth antes de rodar para não morrer de 401 no meio. {{AEM:SEC-009}}</li>
+</ul>
+
+<div class="admonition note">
+  <div class="adm-title">ℹ️ Compensações / rollback</div>
+  <p>Não há um mecanismo genérico de saga/compensação. O "rollback" de produto é o fluxo de
+  <strong>revert → reopen</strong> (git-first), não uma transação distribuída. {{AEM:FLOW-008}}</p>
+</div>

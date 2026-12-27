@@ -1,0 +1,166 @@
+<!DOCTYPE html>
+<html lang="pt-BR" data-base="." data-root="architecture">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Arquitetura — Potter ⚡</title>
+<meta name="description" content="Esta página reconstrói a arquitetura lógica (componentes e responsabilidades). O modelo de execução cobre a topologia física (container, processos) e a per">
+<link rel="icon" type="image/svg+xml" href="../assets/favicon.svg">
+<link rel="stylesheet" href="../assets/css/main.css">
+<link rel="stylesheet" href="../assets/css/layout.css">
+<link rel="stylesheet" href="../assets/css/components.css">
+<link rel="stylesheet" href="../assets/css/diagrams.css">
+<link rel="stylesheet" href="../assets/css/responsive.css">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&family=JetBrains+Mono:wght@400;600&display=swap" rel="stylesheet">
+</head>
+<body>
+<a class="skip-link" href="#main">Pular para o conteúdo</a>
+<header class="site-header">
+  <button id="nav-toggle" class="nav-toggle" aria-label="Menu" aria-expanded="false">☰</button>
+  <a class="brand" href="index.html"><span class="bolt">⚡</span> Potter</a>
+  <div class="header-spacer"></div>
+  <div class="header-actions">
+    <div class="lang-switch" role="group" aria-label="Language">
+      <a href="../pt/architecture.html" class="active" hreflang="pt">PT</a>
+      <a href="../en/architecture.html" class="" hreflang="en">EN</a>
+    </div>
+    <button id="theme-toggle" class="icon-btn" aria-label="Alternar tema">◐</button>
+    <a class="icon-btn" href="https://github.com/CenturyBoys/roboto" target="_blank" rel="noopener" aria-label="Repositório">↗</a>
+  </div>
+</header>
+<div id="sidebar-backdrop" class="sidebar-backdrop"></div>
+<div class="layout">
+  <nav id="sidebar" class="sidebar" aria-label="Potter">
+    <div class="nav-search">
+      <input id="nav-search-input" type="search" placeholder="Buscar…" aria-label="Buscar…" autocomplete="off">
+      <div id="nav-search-results" class="search-results" style="display:none"></div>
+    </div>
+    <div class="nav-section"><div class="nav-title">Início</div>
+<a class="nav-link" href="index.html">Visão do portal</a>
+<a class="nav-link" href="overview.html">Visão geral</a>
+</div>
+<div class="nav-section"><div class="nav-title">Arquitetura</div>
+<a class="nav-link active" href="architecture.html">Arquitetura</a>
+<a class="nav-link" href="execution-model.html">Modelo de execução</a>
+<a class="nav-link" href="persistence-observability.html">Persistência e observabilidade</a>
+<a class="nav-link" href="diagrams.html">Catálogo de diagramas</a>
+</div>
+<div class="nav-section"><div class="nav-title">Segurança e dados</div>
+<a class="nav-link" href="security-isolation.html">Segurança e isolamento</a>
+<a class="nav-link" href="credentials-data.html">Credenciais e dados</a>
+</div>
+<div class="nav-section"><div class="nav-title">Capacidades</div>
+<a class="nav-link" href="agents.html">Agentes</a>
+<a class="nav-link" href="tools.html">Ferramentas</a>
+<a class="nav-link" href="workflows.html">Fluxos de trabalho</a>
+<a class="nav-link" href="task-board.html">Board de tarefas</a>
+<a class="nav-link" href="git-integration.html">Integração com Git</a>
+<a class="nav-link" href="failure-recovery.html">Falhas e recuperação</a>
+</div>
+<div class="nav-section"><div class="nav-title">Operação</div>
+<a class="nav-link" href="configuration.html">Configuração</a>
+</div>
+<div class="nav-section"><div class="nav-title">Referência</div>
+<a class="nav-link" href="evidence-map.html">Architecture Evidence Map</a>
+<a class="nav-link" href="limitations.html">Limitações conhecidas</a>
+<a class="nav-link" href="evolution.html">Análise e evolução</a>
+<a class="nav-link" href="glossary.html">Glossário</a>
+</div>
+  </nav>
+  <main id="main" class="content">
+    <div class="content-inner">
+      <nav class="breadcrumbs" aria-label="breadcrumb"><a href="index.html">Início</a> <span class="sep">/</span><span>Arquitetura</span> <span class="sep">/</span><span>Arquitetura</span></nav>
+      <h1>Arquitetura</h1>
+<p>Esta página reconstrói a arquitetura <strong>lógica</strong> (componentes e responsabilidades). O
+<a href="execution-model.html">modelo de execução</a> cobre a topologia física (container, processos) e a
+<a href="persistence-observability.html">persistência</a> cobre os dados. Distinguir as três visões é deliberado
+(princípio 3.2 do plano): o mesmo sistema tem uma decomposição lógica, uma de execução e uma de implantação.</p>
+
+<h2>Visão de container (C4)</h2>
+<p>Em produção tudo roda num único container Docker (mais o Postgres e, opcionalmente, um VS Code web). O daemon
+e o motor de coding convivem no mesmo container, como usuário não-root <code>roboto</code>.</p>
+<figure class="figure" data-id="DIAG-CONTAINER"><div class="fig-head"><p class="fig-title">Topologia de containers (C4-Container) <span class="src-ref">(fonte .mmd: <a href="../assets/diagrams/source/DIAG-CONTAINER.mmd">DIAG-CONTAINER.mmd</a>)</span></p><span class="fig-q"><strong>Pergunta:</strong> Quais processos existem, onde rodam e como se comunicam?</span><div class="fig-toolbar"><button type="button" data-act="zoom-out" aria-label="zoom out">−</button><button type="button" data-act="zoom-in" aria-label="zoom in">+</button><button type="button" data-act="reset" aria-label="reset">⟳</button><button type="button" data-act="fullscreen" aria-label="fullscreen">⛶</button><button type="button" data-act="svg" aria-label="download SVG">SVG</button></div></div><div class="fig-body"><pre class="mermaid">flowchart TB
+  subgraph host[&quot;Host (Docker)&quot;]
+    subgraph app[&quot;Container app (user: roboto)&quot;]
+      daemon[&quot;Daemon ASGI\n(cockpit + webhook + laços)&quot;]
+      engine[&quot;Motor de coding\n(Claude Code / Codex / Aider)&quot;]
+      ccr[&quot;ccr :3456&quot;]
+    end
+    db[(&quot;Postgres 16&quot;)]
+    vscode[&quot;code-server :8089&quot;]
+    sock{{&quot;/var/run/docker.sock&quot;}}
+  end
+  user([&quot;Operador&quot;]) --&gt;|8088 bearer| daemon
+  daemon --&gt; db
+  engine --&gt;|git/CLI| forge[&quot;GitHub / GitLab&quot;]
+  engine --&gt;|HTTP| ccr --&gt; or[&quot;OpenRouter&quot;]
+  daemon --&gt;|webhook| forge
+  engine -.-&gt;|serviços CI irmãos| sock
+  vscode --- app</pre></div><figcaption class="fig-caption"><span class="legend-inline">Síncrono = seta cheia; `-.->` = acesso ao socket do host (containers irmãos). O daemon e o motor vivem no MESMO container, como usuário não-root `roboto`. Portas no host: 8088 cockpit, 8089 VS Code.</span><div class="fig-refs"><a class="id-chip" href="evidence-map.html#ARCH-001">ARCH-001</a> <a class="id-chip" href="evidence-map.html#ARCH-004">ARCH-004</a> <a class="id-chip" href="evidence-map.html#SEC-010">SEC-010</a> <a class="id-chip" href="evidence-map.html#INT-008">INT-008</a> </div></figcaption></figure>
+
+<h2>Componentes e responsabilidades</h2>
+<div class="table-wrap"><table class="data">
+<thead><tr><th>Componente</th><th>Responsabilidade</th><th>Onde</th><th>Status</th><th>AEM</th></tr></thead>
+<tbody>
+<tr><td><strong>Daemon runtime</strong></td><td>Boot, migração, carga de config do banco, subida dos ~30 laços e do servidor ASGI.</td><td><code>runtime.py</code></td><td><span class="badge st-implemented">IMPL</span></td><td><a class="id-chip" href="evidence-map.html#ARCH-001">ARCH-001</a></td></tr>
+<tr><td><strong>Scheduler de laços</strong></td><td><code>run_periodic</code> roda cada tick num intervalo fixo e engole exceções; watchdog de loop.</td><td><code>app/loops.py</code></td><td><span class="badge st-implemented">IMPL</span></td><td><a class="id-chip" href="evidence-map.html#ARCH-002">ARCH-002</a></td></tr>
+<tr><td><strong>Núcleo orquestrador</strong></td><td>Modelo <code>Run</code> + <code>Store</code>; claim com advisory lock; máquina de estados. Nunca chama LLM.</td><td><code>orchestrator/</code></td><td><span class="badge st-implemented">IMPL</span></td><td><a class="id-chip" href="evidence-map.html#ARCH-003">ARCH-003</a></td></tr>
+<tr><td><strong>Driver de turno</strong></td><td>Monta o <code>RunSpec</code>, chama o motor sob timeout, consome eventos com watchdog.</td><td><code>app/engine_loop.py</code></td><td><span class="badge st-implemented">IMPL</span></td><td><a class="id-chip" href="evidence-map.html#ARCH-005">ARCH-005</a></td></tr>
+<tr><td><strong>Motor de coding</strong></td><td>Porta <code>CodingEngine</code> + adapters (Claude Code/Codex/Aider/Stub).</td><td><code>engines/</code></td><td><span class="badge st-configurable">CFG</span></td><td><a class="id-chip" href="evidence-map.html#ARCH-004">ARCH-004</a></td></tr>
+<tr><td><strong>Gateway de modelos</strong></td><td>Chamadas HTTP de chat (refino/review/juiz); multi-conta; assinatura barrada do gateway.</td><td><code>llm/</code></td><td><span class="badge st-implemented">IMPL</span></td><td><a class="id-chip" href="evidence-map.html#ARCH-007">ARCH-007</a></td></tr>
+<tr><td><strong>Forge / board</strong></td><td>Portas <code>IssueProvider</code> ⊥ <code>PullRequestProvider</code>; adapters GitHub/GitLab/SaaS.</td><td><code>issues/</code>, <code>github/</code></td><td><span class="badge st-configurable">CFG</span></td><td><a class="id-chip" href="evidence-map.html#ARCH-009">ARCH-009</a> <a class="id-chip" href="evidence-map.html#ARCH-010">ARCH-010</a></td></tr>
+<tr><td><strong>Workspace Git</strong></td><td>Clone, worktrees por-run, reapers; redação de token.</td><td><code>app/workspace.py</code>, <code>app/git_ops.py</code></td><td><span class="badge st-implemented">IMPL</span></td><td><a class="id-chip" href="evidence-map.html#ARCH-015">ARCH-015</a> <a class="id-chip" href="evidence-map.html#TOOL-001">TOOL-001</a></td></tr>
+<tr><td><strong>Console web / SPA</strong></td><td>API JSON/SSE + webhook; auth bearer; serve o cockpit React + PWA.</td><td><code>web/</code>, <code>web/ui/</code></td><td><span class="badge st-implemented">IMPL</span></td><td><a class="id-chip" href="evidence-map.html#ARCH-012">ARCH-012</a> <a class="id-chip" href="evidence-map.html#ARCH-013">ARCH-013</a></td></tr>
+<tr><td><strong>Canal Telegram</strong></td><td>Conversa ↔ issue; aprovação/retomada; allowlist.</td><td><code>channels/</code></td><td><span class="badge st-configurable">CFG</span></td><td><a class="id-chip" href="evidence-map.html#ARCH-014">ARCH-014</a></td></tr>
+<tr><td><strong>Outbox de efeitos</strong></td><td>Efeitos exactly-once na mesma tx do estado; backoff; dead-letter.</td><td><code>orchestrator/core.py</code></td><td><span class="badge st-implemented">IMPL</span></td><td><a class="id-chip" href="evidence-map.html#ARCH-016">ARCH-016</a></td></tr>
+<tr><td><strong>Second brain</strong></td><td>Índice FTS de fatos/decisões, recuperado no contexto do motor.</td><td><code>memory_fact</code></td><td><span class="badge st-implemented">IMPL</span></td><td><a class="id-chip" href="evidence-map.html#ARCH-017">ARCH-017</a></td></tr>
+</tbody>
+</table></div>
+
+<h2>Camadas e dependências</h2>
+<p>A arquitetura é em camadas com <strong>ports &amp; adapters</strong> (arquitetura hexagonal) no perímetro. O
+núcleo determinístico (<code>orchestrator/</code>) não conhece nem GitHub, nem Telegram, nem o modelo — depende de
+<em>Protocols</em> (<code>Store</code>, <code>CodingEngine</code>, <code>IssueProvider</code>,
+<code>PullRequestProvider</code>, <code>ModelGateway</code>, <code>Decider</code>). Os <code>app/*_tick</code> são os
+orquestradores de fluxo que costuram núcleo + adapters. As operações que podem falhar retornam
+<code>Result&lt;Ok,&nbsp;Error&gt;</code> em vez de lançar exceção <a class="id-chip" href="evidence-map.html#ADR-006">ADR-006</a>.</p>
+
+<div class="admonition note">
+  <div class="adm-title">ℹ️ "Step" não é uma tabela</div>
+  <p>Não existe um motor genérico de workflow com tabela de steps. Um "step" é o valor <code>agent</code> de um
+  <code>run</code> (impl, refine, scope, correct, revert, conflict, epic-review). A ordem dos passos emerge das
+  transições de estado e dos laços — ver <a href="workflows.html">Fluxos</a> e <a class="id-chip" href="evidence-map.html#ARCH-003">ARCH-003</a>.</p>
+</div>
+
+<h2>Agnosticismo de plataforma</h2>
+<p>O desacoplamento issue ⊥ PR é a decisão arquitetural central da extensibilidade: PR/CI pertencem ao
+<em>forge</em>, não ao backend de issue, então pode-se usar Jira para issues e GitHub para PRs. O invariante
+<em>github+github → <code>GithubForge</code> byte-idêntico</em> garante que o caminho padrão não paga imposto de
+composição. <a class="id-chip" href="evidence-map.html#ADR-005">ADR-005</a></p>
+<figure class="figure" data-id="DIAG-FORGE-PORTS"><div class="fig-head"><p class="fig-title">Portas de forge (issue ⊥ PR) <span class="src-ref">(fonte .mmd: <a href="../assets/diagrams/source/DIAG-FORGE-PORTS.mmd">DIAG-FORGE-PORTS.mmd</a>)</span></p><span class="fig-q"><strong>Pergunta:</strong> Como issues e PRs são desacoplados da plataforma?</span><div class="fig-toolbar"><button type="button" data-act="zoom-out" aria-label="zoom out">−</button><button type="button" data-act="zoom-in" aria-label="zoom in">+</button><button type="button" data-act="reset" aria-label="reset">⟳</button><button type="button" data-act="fullscreen" aria-label="fullscreen">⛶</button><button type="button" data-act="svg" aria-label="download SVG">SVG</button></div></div><div class="fig-body"><pre class="mermaid">flowchart TB
+  core([&quot;Núcleo&quot;]) --&gt; ip[&quot;IssueProvider&quot;]
+  core --&gt; pp[&quot;PullRequestProvider&quot;]
+  ip --&gt; gh1[&quot;GitHub&quot;]
+  ip --&gt; nat[&quot;Nativo (pg)&quot;]
+  ip --&gt; saas[&quot;Jira / Monday / Trello&quot;]
+  pp --&gt; gh2[&quot;GitHub&quot;]
+  pp --&gt; gl[&quot;GitLab&quot;]</pre></div><figcaption class="fig-caption"><span class="legend-inline">Duas portas ORTOGONAIS: PR/CI pertence ao forge, não ao backend de issue. `CompositeForge` combina um issue-provider + um forge; invariante: github+github = `GithubForge` byte-idêntico. Credencial faltando → fail-fast no boot.</span><div class="fig-refs"><a class="id-chip" href="evidence-map.html#ARCH-009">ARCH-009</a> <a class="id-chip" href="evidence-map.html#ADR-005">ADR-005</a> <a class="id-chip" href="evidence-map.html#INT-002">INT-002</a> <a class="id-chip" href="evidence-map.html#INT-006">INT-006</a> </div></figcaption></figure>
+
+      <nav class="page-nav"><a class="prev" href="overview.html"><span class="dir">Anterior</span><span class="ttl">Visão geral</span></a><a class="next" href="execution-model.html"><span class="dir">Próximo</span><span class="ttl">Modelo de execução</span></a></nav>
+    </div>
+  </main>
+  <aside id="toc" class="toc" data-title="Nesta página" aria-label="Nesta página"></aside>
+</div>
+<footer class="site-footer">
+  <div class="foot-grid">
+    <div>Documentação de engenharia reversa do harness <strong>roboto</strong> (Potter). Gerada por análise do repositório em <code>7589073</code>. Sem licença declarada no repositório — ver <a href="limitations.html">Limitações</a>.</div>
+    <div><a href="https://github.com/CenturyBoys/roboto" target="_blank" rel="noopener">Repositório ↗</a></div>
+  </div>
+</footer>
+<script src="../assets/js/main.js"></script>
+<script src="../assets/js/search.js"></script>
+<script src="https://cdn.jsdelivr.net/npm/mermaid@10.9.1/dist/mermaid.min.js"></script>
+<script src="../assets/js/diagrams.js"></script>
+</body>
+</html>

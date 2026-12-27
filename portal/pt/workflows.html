@@ -1,0 +1,203 @@
+<!DOCTYPE html>
+<html lang="pt-BR" data-base="." data-root="workflows">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Fluxos de trabalho — Potter ⚡</title>
+<meta name="description" content="Os workflows reconstruídos a partir dos pontos de entrada até o encerramento, com steps, decisões, condições e tratamento de falha. Cada fluxo é um agent d">
+<link rel="icon" type="image/svg+xml" href="../assets/favicon.svg">
+<link rel="stylesheet" href="../assets/css/main.css">
+<link rel="stylesheet" href="../assets/css/layout.css">
+<link rel="stylesheet" href="../assets/css/components.css">
+<link rel="stylesheet" href="../assets/css/diagrams.css">
+<link rel="stylesheet" href="../assets/css/responsive.css">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&family=JetBrains+Mono:wght@400;600&display=swap" rel="stylesheet">
+</head>
+<body>
+<a class="skip-link" href="#main">Pular para o conteúdo</a>
+<header class="site-header">
+  <button id="nav-toggle" class="nav-toggle" aria-label="Menu" aria-expanded="false">☰</button>
+  <a class="brand" href="index.html"><span class="bolt">⚡</span> Potter</a>
+  <div class="header-spacer"></div>
+  <div class="header-actions">
+    <div class="lang-switch" role="group" aria-label="Language">
+      <a href="../pt/workflows.html" class="active" hreflang="pt">PT</a>
+      <a href="../en/workflows.html" class="" hreflang="en">EN</a>
+    </div>
+    <button id="theme-toggle" class="icon-btn" aria-label="Alternar tema">◐</button>
+    <a class="icon-btn" href="https://github.com/CenturyBoys/roboto" target="_blank" rel="noopener" aria-label="Repositório">↗</a>
+  </div>
+</header>
+<div id="sidebar-backdrop" class="sidebar-backdrop"></div>
+<div class="layout">
+  <nav id="sidebar" class="sidebar" aria-label="Potter">
+    <div class="nav-search">
+      <input id="nav-search-input" type="search" placeholder="Buscar…" aria-label="Buscar…" autocomplete="off">
+      <div id="nav-search-results" class="search-results" style="display:none"></div>
+    </div>
+    <div class="nav-section"><div class="nav-title">Início</div>
+<a class="nav-link" href="index.html">Visão do portal</a>
+<a class="nav-link" href="overview.html">Visão geral</a>
+</div>
+<div class="nav-section"><div class="nav-title">Arquitetura</div>
+<a class="nav-link" href="architecture.html">Arquitetura</a>
+<a class="nav-link" href="execution-model.html">Modelo de execução</a>
+<a class="nav-link" href="persistence-observability.html">Persistência e observabilidade</a>
+<a class="nav-link" href="diagrams.html">Catálogo de diagramas</a>
+</div>
+<div class="nav-section"><div class="nav-title">Segurança e dados</div>
+<a class="nav-link" href="security-isolation.html">Segurança e isolamento</a>
+<a class="nav-link" href="credentials-data.html">Credenciais e dados</a>
+</div>
+<div class="nav-section"><div class="nav-title">Capacidades</div>
+<a class="nav-link" href="agents.html">Agentes</a>
+<a class="nav-link" href="tools.html">Ferramentas</a>
+<a class="nav-link active" href="workflows.html">Fluxos de trabalho</a>
+<a class="nav-link" href="task-board.html">Board de tarefas</a>
+<a class="nav-link" href="git-integration.html">Integração com Git</a>
+<a class="nav-link" href="failure-recovery.html">Falhas e recuperação</a>
+</div>
+<div class="nav-section"><div class="nav-title">Operação</div>
+<a class="nav-link" href="configuration.html">Configuração</a>
+</div>
+<div class="nav-section"><div class="nav-title">Referência</div>
+<a class="nav-link" href="evidence-map.html">Architecture Evidence Map</a>
+<a class="nav-link" href="limitations.html">Limitações conhecidas</a>
+<a class="nav-link" href="evolution.html">Análise e evolução</a>
+<a class="nav-link" href="glossary.html">Glossário</a>
+</div>
+  </nav>
+  <main id="main" class="content">
+    <div class="content-inner">
+      <nav class="breadcrumbs" aria-label="breadcrumb"><a href="index.html">Início</a> <span class="sep">/</span><span>Capacidades</span> <span class="sep">/</span><span>Fluxos de trabalho</span></nav>
+      <h1>Fluxos de trabalho</h1>
+<p>Os workflows reconstruídos a partir dos pontos de entrada até o encerramento, com steps, decisões, condições
+e tratamento de falha. Cada fluxo é um <code>agent</code> de <code>run</code> dirigido por um laço periódico.</p>
+
+<h2>Gatilhos (o que inicia o trabalho)</h2>
+<p>Dois caminhos complementares: <strong>webhook</strong> (push, verificado por HMAC/token) e
+<strong>polling</strong> (fallback debounced). O polling também reconcilia runs presos em VERIFYING quando não há
+webhook. <a class="id-chip" href="evidence-map.html#FLOW-011">FLOW-011</a> <a class="id-chip" href="evidence-map.html#FLOW-012">FLOW-012</a></p>
+<figure class="figure" data-id="DIAG-TRIGGERS"><div class="fig-head"><p class="fig-title">Gatilhos: webhook + polling <span class="src-ref">(fonte .mmd: <a href="../assets/diagrams/source/DIAG-TRIGGERS.mmd">DIAG-TRIGGERS.mmd</a>)</span></p><span class="fig-q"><strong>Pergunta:</strong> O que inicia o trabalho — push ou pull?</span><div class="fig-toolbar"><button type="button" data-act="zoom-out" aria-label="zoom out">−</button><button type="button" data-act="zoom-in" aria-label="zoom in">+</button><button type="button" data-act="reset" aria-label="reset">⟳</button><button type="button" data-act="fullscreen" aria-label="fullscreen">⛶</button><button type="button" data-act="svg" aria-label="download SVG">SVG</button></div></div><div class="fig-body"><pre class="mermaid">flowchart LR
+  gh([&quot;Forge&quot;]) --&gt;|webhook HMAC| norm[&quot;normaliza evento&quot;]
+  norm --&gt;|issue opened| triage[&quot;triage&quot;]
+  norm --&gt;|PR| review[&quot;review&quot;]
+  poll([&quot;polling&quot;]) --&gt;|PR novo SHA| correct[&quot;correct&quot;]
+  poll --&gt;|VERIFYING| rec[&quot;reconcile&quot;]</pre></div><figcaption class="fig-caption"><span class="legend-inline">Dois caminhos complementares: webhook (push, verificado por HMAC/token) e polling (fallback, debounced). O polling reconcilia runs em VERIFYING quando não há webhook e cobre deadlocks.</span><div class="fig-refs"><a class="id-chip" href="evidence-map.html#FLOW-011">FLOW-011</a> <a class="id-chip" href="evidence-map.html#FLOW-012">FLOW-012</a> <a class="id-chip" href="evidence-map.html#SEC-003">SEC-003</a> </div></figcaption></figure>
+
+<h2>1. Refinamento</h2>
+<p>Transforma ideia/issue crua numa issue acionável. O modo engine-driven deixa o motor LER o repo + pesquisa e
+reescrever as 4 seções entre delimitadores; o DoR estrutural (determinístico) e o juiz semântico (que escala ao
+FRONTIER) barram o que não está pronto. Nada coda sem DoR. <a class="id-chip" href="evidence-map.html#FLOW-001">FLOW-001</a></p>
+<figure class="figure" data-id="DIAG-REFINE-FLOW"><div class="fig-head"><p class="fig-title">Fluxo de refinamento (DoR) <span class="src-ref">(fonte .mmd: <a href="../assets/diagrams/source/DIAG-REFINE-FLOW.mmd">DIAG-REFINE-FLOW.mmd</a>)</span></p><span class="fig-q"><strong>Pergunta:</strong> Como uma ideia vira uma issue pronta para codar?</span><div class="fig-toolbar"><button type="button" data-act="zoom-out" aria-label="zoom out">−</button><button type="button" data-act="zoom-in" aria-label="zoom in">+</button><button type="button" data-act="reset" aria-label="reset">⟳</button><button type="button" data-act="fullscreen" aria-label="fullscreen">⛶</button><button type="button" data-act="svg" aria-label="download SVG">SVG</button></div></div><div class="fig-body"><pre class="mermaid">flowchart LR
+  idea([&quot;Ideia / issue crua&quot;]) --&gt; eng[&quot;motor lê o repo\n+ pesquisa&quot;]
+  eng --&gt; body[&quot;reescreve 4 seções&quot;]
+  body --&gt; dor{&quot;DoR estrutural?&quot;}
+  dor --&gt;|não| eng
+  dor --&gt;|sim| judge{&quot;juiz semântico&quot;}
+  judge --&gt;|baixa conf| front[&quot;FRONTIER&quot;]
+  judge --&gt;|ok| ready([&quot;pronta&quot;])</pre></div><figcaption class="fig-caption"><span class="legend-inline">DoR estrutural (determinístico): Contexto + Escopo + Critérios de aceite (com `- [ ]`) + DoD. O juiz semântico escala ao FRONTIER quando a confiança é baixa (gerador ≠ validador). Nada coda sem DoR.</span><div class="fig-refs"><a class="id-chip" href="evidence-map.html#FLOW-001">FLOW-001</a> <a class="id-chip" href="evidence-map.html#AGENT-006">AGENT-006</a> <a class="id-chip" href="evidence-map.html#AGENT-007">AGENT-007</a> </div></figcaption></figure>
+
+<h2>2. Implementação → PR → review → correção</h2>
+<p>O fluxo central. A issue pronta vira run <code>impl</code>; o motor implementa num worktree; o PR nasce draft;
+o review (≠ autor) decide com evidência real; reprova vira run <code>correct</code> (re-feed do feedback, com cap
+por assinatura de erro); aprova promove o PR a ready. Merge é humano por padrão (o auto-merge, quando ligado, só
+toca PR já aprovado pela frota — ver fluxo 5). <a class="id-chip" href="evidence-map.html#FLOW-002">FLOW-002</a> <a class="id-chip" href="evidence-map.html#FLOW-003">FLOW-003</a></p>
+<figure class="figure" data-id="DIAG-IMPL-FLOW"><div class="fig-head"><p class="fig-title">Fluxo de implementação → PR <span class="src-ref">(fonte .mmd: <a href="../assets/diagrams/source/DIAG-IMPL-FLOW.mmd">DIAG-IMPL-FLOW.mmd</a>)</span></p><span class="fig-q"><strong>Pergunta:</strong> Que passos levam de uma issue pronta a um PR revisado?</span><div class="fig-toolbar"><button type="button" data-act="zoom-out" aria-label="zoom out">−</button><button type="button" data-act="zoom-in" aria-label="zoom in">+</button><button type="button" data-act="reset" aria-label="reset">⟳</button><button type="button" data-act="fullscreen" aria-label="fullscreen">⛶</button><button type="button" data-act="svg" aria-label="download SVG">SVG</button></div></div><div class="fig-body"><pre class="mermaid">flowchart LR
+  issue([&quot;Issue pronta&quot;]) --&gt; impl[&quot;motor implementa\n(worktree)&quot;]
+  impl --&gt; commit[&quot;commit resiliente&quot;]
+  commit --&gt; sec{&quot;secret-scan&quot;}
+  sec --&gt;|limpo| push[&quot;push + PR draft&quot;]
+  sec --&gt;|vaza| block[&quot;bloqueia&quot;]
+  push --&gt; rev{&quot;review ≠ autor&quot;}
+  rev --&gt;|reprova| corr[&quot;correct&quot;]
+  corr --&gt; rev
+  rev --&gt;|aprova| ready[&quot;PR ready → merge humano&quot;]</pre></div><figcaption class="fig-caption"><span class="legend-inline">O PR nasce **draft** e só vira *ready* quando o review aprova (evita merge humano de PR não-aprovado). `correct` re-alimenta o feedback com cap por assinatura de erro. Merge é sempre gate humano.</span><div class="fig-refs"><a class="id-chip" href="evidence-map.html#FLOW-002">FLOW-002</a> <a class="id-chip" href="evidence-map.html#ARCH-006">ARCH-006</a> <a class="id-chip" href="evidence-map.html#SEC-006">SEC-006</a> <a class="id-chip" href="evidence-map.html#SEC-011">SEC-011</a> </div></figcaption></figure>
+
+<h2>3. Breakdown de épico</h2>
+<p>Épico → sub-issues. O LLM só emite itens/deps; o resto é determinístico (anti-cerimônia, fold de DoD/pesquisa,
+linear→DAG fan-in). O gate átomo×épico evita quebrar o que é uma fatia só. <a class="id-chip" href="evidence-map.html#FLOW-004">FLOW-004</a></p>
+<figure class="figure" data-id="DIAG-BREAKDOWN"><div class="fig-head"><p class="fig-title">Pipeline de breakdown de épico <span class="src-ref">(fonte .mmd: <a href="../assets/diagrams/source/DIAG-BREAKDOWN.mmd">DIAG-BREAKDOWN.mmd</a>)</span></p><span class="fig-q"><strong>Pergunta:</strong> Como um épico vira sub-issues com dependências?</span><div class="fig-toolbar"><button type="button" data-act="zoom-out" aria-label="zoom out">−</button><button type="button" data-act="zoom-in" aria-label="zoom in">+</button><button type="button" data-act="reset" aria-label="reset">⟳</button><button type="button" data-act="fullscreen" aria-label="fullscreen">⛶</button><button type="button" data-act="svg" aria-label="download SVG">SVG</button></div></div><div class="fig-body"><pre class="mermaid">flowchart LR
+  epic([&quot;Épico&quot;]) --&gt; gate{&quot;é decomponível?&quot;}
+  gate --&gt;|átomo| stop[&quot;não quebra&quot;]
+  gate --&gt;|épico| llm[&quot;LLM: itens + DEPENDE&quot;]
+  llm --&gt; pipe[&quot;strip → fold DoD →\nnormaliza deps&quot;]
+  pipe --&gt; mat[&quot;materializa sub-issues\n(fan-in DAG)&quot;]</pre></div><figcaption class="fig-caption"><span class="legend-inline">O LLM só emite itens/deps; o resto é determinístico (anti-cerimônia, fold de DoD/pesquisa, linear→DAG fan-in). Gate átomo×épico usa `is_single_deliverable`, borderline vai ao Jev.</span><div class="fig-refs"><a class="id-chip" href="evidence-map.html#FLOW-004">FLOW-004</a> <a class="id-chip" href="evidence-map.html#AGENT-005">AGENT-005</a> </div></figcaption></figure>
+
+<h2>4. Driver autônomo de épico</h2>
+<p>Caminha os épicos abertos e, por filho, despacha um run — com freios de autonomia, budget e WIP, e backoff
+após N falhas ('needs human'). Roda depois do graph-doctor. <a class="id-chip" href="evidence-map.html#FLOW-006">FLOW-006</a></p>
+<figure class="figure" data-id="DIAG-DRIVER"><div class="fig-head"><p class="fig-title">Driver de avanço de épico <span class="src-ref">(fonte .mmd: <a href="../assets/diagrams/source/DIAG-DRIVER.mmd">DIAG-DRIVER.mmd</a>)</span></p><span class="fig-q"><strong>Pergunta:</strong> Como a frota avança um épico sozinha, com freios?</span><div class="fig-toolbar"><button type="button" data-act="zoom-out" aria-label="zoom out">−</button><button type="button" data-act="zoom-in" aria-label="zoom in">+</button><button type="button" data-act="reset" aria-label="reset">⟳</button><button type="button" data-act="fullscreen" aria-label="fullscreen">⛶</button><button type="button" data-act="svg" aria-label="download SVG">SVG</button></div></div><div class="fig-body"><pre class="mermaid">flowchart LR
+  tick([&quot;tick 60s&quot;]) --&gt; au{&quot;autonomia\n+ budget + WIP&quot;}
+  au --&gt;|bloqueia| hold[&quot;não despacha&quot;]
+  au --&gt;|ok| child[&quot;por filho aberto&quot;]
+  child --&gt; rd{&quot;readiness?&quot;}
+  rd --&gt;|não| refine[&quot;run refine&quot;]
+  rd --&gt;|sim| impl[&quot;run impl&quot;]
+  child --&gt;|&gt; N falhas| human[&quot;needs human&quot;]</pre></div><figcaption class="fig-caption"><span class="legend-inline">Freios compostos: autonomia (careful/normal/free), kill-switch de budget, cap de WIP (conta só `running`) e backoff após N falhas. O driver roda DEPOIS do graph-doctor (vê deps já curadas).</span><div class="fig-refs"><a class="id-chip" href="evidence-map.html#FLOW-006">FLOW-006</a> <a class="id-chip" href="evidence-map.html#SEC-012">SEC-012</a> <a class="id-chip" href="evidence-map.html#CFG-006">CFG-006</a> </div></figcaption></figure>
+
+<h2>5. Auto-merge e resolução de conflito</h2>
+<p>Só toca PR aprovado pela frota; merge se CLEAN, senão update-branch; conflito enfileira um run
+<code>conflict</code> que resolve os markers (2 invariantes) e volta ao review — nunca merge cego. Após 5
+tentativas, escala. <a class="id-chip" href="evidence-map.html#FLOW-005">FLOW-005</a></p>
+<figure class="figure" data-id="DIAG-AUTOMERGE"><div class="fig-head"><p class="fig-title">Auto-merge resiliente + conflito <span class="src-ref">(fonte .mmd: <a href="../assets/diagrams/source/DIAG-AUTOMERGE.mmd">DIAG-AUTOMERGE.mmd</a>)</span></p><span class="fig-q"><strong>Pergunta:</strong> Como o merge automático sobrevive a CI/fila/conflito?</span><div class="fig-toolbar"><button type="button" data-act="zoom-out" aria-label="zoom out">−</button><button type="button" data-act="zoom-in" aria-label="zoom in">+</button><button type="button" data-act="reset" aria-label="reset">⟳</button><button type="button" data-act="fullscreen" aria-label="fullscreen">⛶</button><button type="button" data-act="svg" aria-label="download SVG">SVG</button></div></div><div class="fig-body"><pre class="mermaid">flowchart TB
+  tick([&quot;tick&quot;]) --&gt; apr{&quot;aprovado?&quot;}
+  apr --&gt;|não| skip[&quot;ignora&quot;]
+  apr --&gt;|sim| st{&quot;mergeable?&quot;}
+  st --&gt;|clean| merge[&quot;merge&quot;]
+  st --&gt;|behind/dirty| upd[&quot;update-branch&quot;]
+  st --&gt;|dirty+conflito| conf[&quot;run conflict\n(motor resolve)&quot;]
+  upd --&gt; wait[&quot;aguarda&quot;]
+  conf --&gt; rev[&quot;volta ao review&quot;]
+  tick --&gt;|&gt; 5 tentativas| esc[&quot;escala humano&quot;]</pre></div><figcaption class="fig-caption"><span class="legend-inline">Só toca PR que a frota aprovou. Conflito nunca é merge cego: um run `conflict` resolve os markers (2 invariantes) e volta ao review. Após 5 tentativas, escala (comentário + Telegram).</span><div class="fig-refs"><a class="id-chip" href="evidence-map.html#FLOW-005">FLOW-005</a> <a class="id-chip" href="evidence-map.html#SEC-011">SEC-011</a> </div></figcaption></figure>
+
+<h2>6. Graph doctor e self-heal</h2>
+<p>Antes do driver, cura o grafo: desbloqueia <code>status:blocked</code> obsoleto, re-ancora órfão de épico
+fechado (check-before-create), limpa <code>status:failed</code> espúrio e ESCALA ciclos. <a class="id-chip" href="evidence-map.html#FLOW-010">FLOW-010</a></p>
+<figure class="figure" data-id="DIAG-GRAPH-DOCTOR"><div class="fig-head"><p class="fig-title">Graph doctor (curas do grafo) <span class="src-ref">(fonte .mmd: <a href="../assets/diagrams/source/DIAG-GRAPH-DOCTOR.mmd">DIAG-GRAPH-DOCTOR.mmd</a>)</span></p><span class="fig-q"><strong>Pergunta:</strong> Como o grafo de dependências se auto-cura?</span><div class="fig-toolbar"><button type="button" data-act="zoom-out" aria-label="zoom out">−</button><button type="button" data-act="zoom-in" aria-label="zoom in">+</button><button type="button" data-act="reset" aria-label="reset">⟳</button><button type="button" data-act="fullscreen" aria-label="fullscreen">⛶</button><button type="button" data-act="svg" aria-label="download SVG">SVG</button></div></div><div class="fig-body"><pre class="mermaid">flowchart TB
+  tick([&quot;tick 90s&quot;]) --&gt; c1[&quot;bloqueio obsoleto\n(deps fechadas) → desbloqueia&quot;]
+  tick --&gt; c2[&quot;órfão de épico fechado\n→ re-ancora / needs-human&quot;]
+  tick --&gt; c3[&quot;failed espúrio\n→ limpa label&quot;]
+  tick --&gt; c4[&quot;ciclo de deps\n→ ESCALA (não apaga)&quot;]</pre></div><figcaption class="fig-caption"><span class="legend-inline">Quatro curas determinísticas, best-effort, antes do driver. Nunca apaga arestas de ciclo — escala (`needs-human:cycle`). Re-ancoragem é check-before-create (idempotente).</span><div class="fig-refs"><a class="id-chip" href="evidence-map.html#FLOW-010">FLOW-010</a> <a class="id-chip" href="evidence-map.html#AGENT-013">AGENT-013</a> </div></figcaption></figure>
+
+<h2>7. Interação humana</h2>
+<p>Quando o motor pede aprovação/entrada, o run para em WAITING e a resposta (Telegram/console) retoma a sessão
+com um novo <code>start(resume_session_id)</code>. <a class="id-chip" href="evidence-map.html#FLOW-014">FLOW-014</a></p>
+<figure class="figure" data-id="DIAG-INTERACTION-SEQ"><div class="fig-head"><p class="fig-title">Interação humana (sequência) <span class="src-ref">(fonte .mmd: <a href="../assets/diagrams/source/DIAG-INTERACTION-SEQ.mmd">DIAG-INTERACTION-SEQ.mmd</a>)</span></p><span class="fig-q"><strong>Pergunta:</strong> Como um pedido de aprovação para e retoma a sessão?</span><div class="fig-toolbar"><button type="button" data-act="zoom-out" aria-label="zoom out">−</button><button type="button" data-act="zoom-in" aria-label="zoom in">+</button><button type="button" data-act="reset" aria-label="reset">⟳</button><button type="button" data-act="fullscreen" aria-label="fullscreen">⛶</button><button type="button" data-act="svg" aria-label="download SVG">SVG</button></div></div><div class="fig-body"><pre class="mermaid">sequenceDiagram
+  participant E as Motor
+  participant H as Harness
+  participant U as Humano (Telegram/console)
+  E--&gt;&gt;H: NEEDS_APPROVAL
+  H-&gt;&gt;H: cria interaction + WAITING
+  H--&gt;&gt;U: pergunta
+  U--&gt;&gt;H: resposta (reply_to)
+  H-&gt;&gt;E: start(resume_session_id)</pre></div><figcaption class="fig-caption"><span class="legend-inline">A retomada é chaveada estritamente por `reply_to_message_id` (Telegram). Aprovação é compartilhada entre console e Telegram: a primeira resposta vence. `respond()` é no-op — retomar = novo `start`.</span><div class="fig-refs"><a class="id-chip" href="evidence-map.html#FLOW-014">FLOW-014</a> <a class="id-chip" href="evidence-map.html#ARCH-014">ARCH-014</a> <a class="id-chip" href="evidence-map.html#DATA-002">DATA-002</a> </div></figcaption></figure>
+
+<h2>Outros fluxos</h2>
+<ul>
+<li><strong>Scope</strong> — motor lê o repo read-only e propõe uma issue fundamentada. <a class="id-chip" href="evidence-map.html#FLOW-007">FLOW-007</a></li>
+<li><strong>Revert → reopen</strong> — desfaz um PR e reabre a issue para nova tentativa. <a class="id-chip" href="evidence-map.html#FLOW-008">FLOW-008</a></li>
+<li><strong>Fechamento de épico</strong> — <code>epic-review</code> lê o código e decide fechar, com
+circuit-breaker de follow-ups. <a class="id-chip" href="evidence-map.html#FLOW-009">FLOW-009</a></li>
+</ul>
+<p>O tratamento de falha de cada fluxo (retry, backoff, timeout, dead-letter, escalada) está detalhado em
+<a href="failure-recovery.html">Falhas e recuperação</a>.</p>
+
+      <nav class="page-nav"><a class="prev" href="tools.html"><span class="dir">Anterior</span><span class="ttl">Ferramentas</span></a><a class="next" href="task-board.html"><span class="dir">Próximo</span><span class="ttl">Board de tarefas</span></a></nav>
+    </div>
+  </main>
+  <aside id="toc" class="toc" data-title="Nesta página" aria-label="Nesta página"></aside>
+</div>
+<footer class="site-footer">
+  <div class="foot-grid">
+    <div>Documentação de engenharia reversa do harness <strong>roboto</strong> (Potter). Gerada por análise do repositório em <code>7589073</code>. Sem licença declarada no repositório — ver <a href="limitations.html">Limitações</a>.</div>
+    <div><a href="https://github.com/CenturyBoys/roboto" target="_blank" rel="noopener">Repositório ↗</a></div>
+  </div>
+</footer>
+<script src="../assets/js/main.js"></script>
+<script src="../assets/js/search.js"></script>
+<script src="https://cdn.jsdelivr.net/npm/mermaid@10.9.1/dist/mermaid.min.js"></script>
+<script src="../assets/js/diagrams.js"></script>
+</body>
+</html>

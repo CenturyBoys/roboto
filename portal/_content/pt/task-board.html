@@ -1,0 +1,50 @@
+<h1>Board de tarefas</h1>
+<p>A integração com o board de tarefas e o ciclo de vida da tarefa. A decisão central: a <strong>verdade do
+estado</strong> vive no daemon (o <code>RunState</code> do run mais recente da issue); o <code>status:*</code> no
+board é uma <strong>projeção</strong> reconciliada a cada tick, que se auto-corrige e re-sincroniza no restart.</p>
+
+<h2>Fonte da verdade e projeção</h2>
+<p>Um tick (<code>project_issue_labels_tick</code>) calcula o <code>StatusCanonico</code> por issue a partir do
+run e só chama <code>provider.set_status</code> quando muda. A troca de label <strong>preserva</strong> blocks
+humanos (<code>status:blocked</code>) — um run em WAITING nunca sobrescreve um bloqueio legítimo. {{AEM:ADR-007}}</p>
+
+<h2>Vocabulário de estado</h2>
+<p><code>StatusCanonico</code> ∈ backlog, to-do, in-progress, in-review, blocked, waiting, done, failed → no
+GitHub viram labels <code>status:&lt;valor&gt;</code>. Invariantes: <strong>WAITING ≠ BLOCKED</strong> e
+<strong>FAILED ≠ BLOCKED</strong> (só bloqueio humano/refino/graph-doctor marca <code>blocked</code>). {{AEM:ADR-007}}</p>
+
+<h2>Modelo de issue e dependências</h2>
+<p>A <code>Issue</code> tem id (qualificado por provider: <code>gh:org/app#442</code>, <code>jira:PROJ-123</code>),
+título, corpo, state (open/closed), status, labels, assignees, url, author. As dependências são parseadas do corpo
+em prosa: <code>blocked by #N</code> / <code>depende de #N</code> / <code>Parte do épico #N</code>. As arestas
+(<code>issue_edge.kind</code> ∈ depends_on | child_of | epic) formam o grafo. {{AEM:DATA-006}} {{AEM:FLOW-010}}</p>
+{{DIAG:DIAG-ERD-ISSUES}}
+
+<h2>Providers de issue</h2>
+<p>A porta <code>IssueProvider</code> tem adapters para GitHub, nativo (Postgres), Jira, Monday e Trello —
+selecionáveis por <code>ROBOTO_ISSUE_PROVIDER</code>; credencial faltando falha no boot nomeando a env. PR/CI
+ficam no forge (porta separada). {{AEM:ARCH-009}} {{AEM:INT-006}}</p>
+
+<h2>Ciclo de vida da tarefa</h2>
+<ol>
+<li><strong>Descoberta/seleção</strong> — manual (<code>pick N</code>) ou autônoma (o driver caminha os épicos).</li>
+<li><strong>Preparo</strong> — gate de readiness (DoR); não-pronta → <code>refine</code>, pronta → <code>impl</code>.</li>
+<li><strong>Execução</strong> — worktree isolado, motor implementa, PR draft.</li>
+<li><strong>Validação</strong> — review (≠ autor) com evidência de CI/conflito; correção se reprova.</li>
+<li><strong>Encerramento</strong> — merge humano → reconcile marca DONE e fecha a issue.</li>
+</ol>
+
+<h2>Quando falha / bloqueia / é interrompida</h2>
+<ul>
+<li><strong>Falha</strong> (FAILED → <code>status:failed</code>) não bloqueia o gate; o driver re-despacha quando
+a causa passa, e para após N falhas ('needs human').</li>
+<li><strong>Bloqueio</strong> por dependência (<code>#N</code> aberta) ou label humano → WAITING/blocked; o
+graph-doctor desbloqueia quando as deps fecham. {{AEM:FLOW-010}}</li>
+<li><strong>Interrupção/zumbi</strong> → o stall-watchdog recupera ou mata com motivo. {{AEM:FLOW-013}}</li>
+<li><strong>Reabertura</strong> → o fluxo de revert reabre a issue para nova tentativa. {{AEM:FLOW-008}}</li>
+</ul>
+
+<h2>Inconsistências board ↔ execução</h2>
+<p>Como a verdade é o daemon e o board é projeção reconciliada a cada tick, o drift se auto-corrige. O graph-doctor
+reconcilia divergências label↔realidade (deps fechadas mas ainda <code>blocked</code>; <code>failed</code> sem run
+falho; órfãos/ciclos). O espelho markdown das issues nativas tolera erro (o Postgres é a verdade). {{AEM:AGENT-013}}</p>

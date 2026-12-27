@@ -1,0 +1,52 @@
+<h1>Persistence &amp; observability</h1>
+<p>The schema is the source of truth for the data model (<code>migrations/*.sql</code>, applied idempotently at
+boot). Everything is scoped by <code>tenant</code> (one process = one tenant).</p>
+
+<h2>Data model — core</h2>
+{{DIAG:DIAG-ERD-CORE}}
+<p><code>run</code> is the execution hub; <code>run_event</code>, <code>outbox</code>, <code>llm_call</code>,
+<code>session</code>, <code>interaction</code>, <code>session_event</code>, <code>execution_pr</code> and
+<code>secret_override</code> reference <code>run(id)</code>. There is no <em>projects</em>, <em>tasks</em> or
+<em>transcripts</em> table: "task" is the <code>run</code>, "project"/"repo" is the <code>repo</code> column, and
+the transcript is the <code>session_event</code> feed. {{AEM:DATA-001}} {{AEM:DATA-002}}</p>
+
+<h2>Main tables</h2>
+<div class="table-wrap"><table class="data">
+<thead><tr><th>Table</th><th>Role</th><th>Migration</th><th>AEM</th></tr></thead>
+<tbody>
+<tr><td><code>run</code></td><td>Execution (state, attempt, lease, idempotency_key)</td><td>0001/0009</td><td>{{AEM:DATA-001}}</td></tr>
+<tr><td><code>run_event</code></td><td>Run journal (trail/resume)</td><td>0001</td><td>{{AEM:DATA-001}}</td></tr>
+<tr><td><code>session</code> / <code>session_event</code> / <code>interaction</code></td><td>Engine session, live feed, human interaction</td><td>0002/0007/0014</td><td>{{AEM:DATA-002}}</td></tr>
+<tr><td><code>outbox</code> / <code>dead_letter</code></td><td>Exactly-once effects + replay</td><td>0001/0009</td><td>{{AEM:DATA-003}}</td></tr>
+<tr><td><code>llm_call</code></td><td>Cost/tokens/latency audit</td><td>0001</td><td>{{AEM:DATA-004}}</td></tr>
+<tr><td><code>app_config</code></td><td>Operational config (single source)</td><td>0006</td><td>{{AEM:DATA-005}}</td></tr>
+<tr><td><code>issue*</code> (6 tables)</td><td>Native issue backend + graph</td><td>0016</td><td>{{AEM:DATA-006}}</td></tr>
+<tr><td><code>memory_fact</code></td><td>Second brain (FTS)</td><td>0005</td><td>{{AEM:DATA-007}}</td></tr>
+<tr><td><code>pr_review_state</code> / <code>execution_pr</code></td><td>PR/review state + diff cache</td><td>0010/0015/0008</td><td>{{AEM:DATA-008}}</td></tr>
+<tr><td><code>breakdown_draft</code> / <code>secret_override</code></td><td>Breakdown draft + secret override</td><td>0011/0012</td><td>{{AEM:DATA-009}}</td></tr>
+</tbody>
+</table></div>
+
+<h2>Concurrency</h2>
+<p>The claim is a single transactional SQL: <code>state=queued</code> + <code>next_attempt_at&lt;=now</code> +
+<code>NOT EXISTS</code> sibling in running/verifying + <code>pg_try_advisory_xact_lock</code> +
+<code>FOR UPDATE SKIP LOCKED</code>. The WIP cap counts <strong>only</strong> <code>running</code> (counting
+WAITING/VERIFYING deadlocked the fleet). Idempotent ingest by <code>(tenant, idempotency_key)</code>. {{AEM:ARCH-003}} {{AEM:CFG-006}}</p>
+
+<h2>Observability</h2>
+<ul>
+<li><strong>Journal</strong> (<code>run_event</code>) — run trail and resume.</li>
+<li><strong>Live feed</strong> (<code>session_event</code>, SSE) — messages and tool-calls, with <code>author</code>
+(worker/system/human/manager); consumed by the cockpit in real time.</li>
+<li><strong>Model audit</strong> (<code>llm_call</code>) — cost, tokens, latency, confidence, outcome.</li>
+<li><strong>Dead-letter</strong> — exhausted items, with manual replay.</li>
+<li><strong>Health report</strong> — a loop that reads and logs fleet health (no mutation).</li>
+<li><strong>Logs</strong> — stdout/<code>logging</code>; <code>ROBOTO_VERBOSE</code> raises to DEBUG.</li>
+</ul>
+
+<div class="admonition warn">
+  <div class="adm-title">⚠ Observability gaps</div>
+  <p>Within the inspected scope there is no external log store, distributed tracing or exported metrics
+  (Prometheus/OTel). The cost recorded on the engine path uses a fixed per-token value and the literal provider
+  "openrouter" — see <a href="limitations.html">Limitations</a>. {{AEM:DATA-004}}</p>
+</div>

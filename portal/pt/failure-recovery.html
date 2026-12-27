@@ -1,0 +1,164 @@
+<!DOCTYPE html>
+<html lang="pt-BR" data-base="." data-root="failure-recovery">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Falhas e recuperação — Potter ⚡</title>
+<meta name="description" content="A área que o plano pede investigar com mais profundidade: retries, backoff, timeouts, fallbacks e recuperação. Documentamos o comportamento real em falha e">
+<link rel="icon" type="image/svg+xml" href="../assets/favicon.svg">
+<link rel="stylesheet" href="../assets/css/main.css">
+<link rel="stylesheet" href="../assets/css/layout.css">
+<link rel="stylesheet" href="../assets/css/components.css">
+<link rel="stylesheet" href="../assets/css/diagrams.css">
+<link rel="stylesheet" href="../assets/css/responsive.css">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&family=JetBrains+Mono:wght@400;600&display=swap" rel="stylesheet">
+</head>
+<body>
+<a class="skip-link" href="#main">Pular para o conteúdo</a>
+<header class="site-header">
+  <button id="nav-toggle" class="nav-toggle" aria-label="Menu" aria-expanded="false">☰</button>
+  <a class="brand" href="index.html"><span class="bolt">⚡</span> Potter</a>
+  <div class="header-spacer"></div>
+  <div class="header-actions">
+    <div class="lang-switch" role="group" aria-label="Language">
+      <a href="../pt/failure-recovery.html" class="active" hreflang="pt">PT</a>
+      <a href="../en/failure-recovery.html" class="" hreflang="en">EN</a>
+    </div>
+    <button id="theme-toggle" class="icon-btn" aria-label="Alternar tema">◐</button>
+    <a class="icon-btn" href="https://github.com/CenturyBoys/roboto" target="_blank" rel="noopener" aria-label="Repositório">↗</a>
+  </div>
+</header>
+<div id="sidebar-backdrop" class="sidebar-backdrop"></div>
+<div class="layout">
+  <nav id="sidebar" class="sidebar" aria-label="Potter">
+    <div class="nav-search">
+      <input id="nav-search-input" type="search" placeholder="Buscar…" aria-label="Buscar…" autocomplete="off">
+      <div id="nav-search-results" class="search-results" style="display:none"></div>
+    </div>
+    <div class="nav-section"><div class="nav-title">Início</div>
+<a class="nav-link" href="index.html">Visão do portal</a>
+<a class="nav-link" href="overview.html">Visão geral</a>
+</div>
+<div class="nav-section"><div class="nav-title">Arquitetura</div>
+<a class="nav-link" href="architecture.html">Arquitetura</a>
+<a class="nav-link" href="execution-model.html">Modelo de execução</a>
+<a class="nav-link" href="persistence-observability.html">Persistência e observabilidade</a>
+<a class="nav-link" href="diagrams.html">Catálogo de diagramas</a>
+</div>
+<div class="nav-section"><div class="nav-title">Segurança e dados</div>
+<a class="nav-link" href="security-isolation.html">Segurança e isolamento</a>
+<a class="nav-link" href="credentials-data.html">Credenciais e dados</a>
+</div>
+<div class="nav-section"><div class="nav-title">Capacidades</div>
+<a class="nav-link" href="agents.html">Agentes</a>
+<a class="nav-link" href="tools.html">Ferramentas</a>
+<a class="nav-link" href="workflows.html">Fluxos de trabalho</a>
+<a class="nav-link" href="task-board.html">Board de tarefas</a>
+<a class="nav-link" href="git-integration.html">Integração com Git</a>
+<a class="nav-link active" href="failure-recovery.html">Falhas e recuperação</a>
+</div>
+<div class="nav-section"><div class="nav-title">Operação</div>
+<a class="nav-link" href="configuration.html">Configuração</a>
+</div>
+<div class="nav-section"><div class="nav-title">Referência</div>
+<a class="nav-link" href="evidence-map.html">Architecture Evidence Map</a>
+<a class="nav-link" href="limitations.html">Limitações conhecidas</a>
+<a class="nav-link" href="evolution.html">Análise e evolução</a>
+<a class="nav-link" href="glossary.html">Glossário</a>
+</div>
+  </nav>
+  <main id="main" class="content">
+    <div class="content-inner">
+      <nav class="breadcrumbs" aria-label="breadcrumb"><a href="index.html">Início</a> <span class="sep">/</span><span>Capacidades</span> <span class="sep">/</span><span>Falhas e recuperação</span></nav>
+      <h1>Falhas e recuperação</h1>
+<p>A área que o plano pede investigar com mais profundidade: retries, backoff, timeouts, fallbacks e recuperação.
+Documentamos o comportamento <strong>real</strong> em falha e diferenciamos o que é implementado de ausências.</p>
+
+<h2>Classificação de retry e backoff</h2>
+<p>O backoff é exponencial (<code>_BACKOFF_BASE_S=30</code> → ×2 → cap 1h). O classificador distingue:
+<strong>stall</strong> (<code>TimeoutError</code> do idle-timeout) → 1 retry; <strong>transiente</strong>
+(402/429/5xx/overloaded) → até 3 (com backoff); <strong>terminal</strong> → FAILED. <a class="id-chip" href="evidence-map.html#FLOW-013">FLOW-013</a></p>
+<figure class="figure" data-id="DIAG-RETRY"><div class="fig-head"><p class="fig-title">Retry, stall e escalada <span class="src-ref">(fonte .mmd: <a href="../assets/diagrams/source/DIAG-RETRY.mmd">DIAG-RETRY.mmd</a>)</span></p><span class="fig-q"><strong>Pergunta:</strong> O que acontece quando um run falha ou trava?</span><div class="fig-toolbar"><button type="button" data-act="zoom-out" aria-label="zoom out">−</button><button type="button" data-act="zoom-in" aria-label="zoom in">+</button><button type="button" data-act="reset" aria-label="reset">⟳</button><button type="button" data-act="fullscreen" aria-label="fullscreen">⛶</button><button type="button" data-act="svg" aria-label="download SVG">SVG</button></div></div><div class="fig-body"><pre class="mermaid">flowchart TB
+  fail([&quot;falha / silêncio&quot;]) --&gt; cls{&quot;classifica&quot;}
+  cls --&gt;|stall| r1[&quot;requeue 1x&quot;]
+  cls --&gt;|transiente| r3[&quot;requeue até 3x\n(backoff)&quot;]
+  cls --&gt;|terminal| ded[&quot;dead-letter&quot;]
+  r3 --&gt; mgr{&quot;gerente?&quot;}
+  mgr --&gt;|sim| rescue[&quot;resgate one-shot&quot;]
+  mgr --&gt;|não| ded</pre></div><figcaption class="fig-caption"><span class="legend-inline">Backoff exponencial (30s→1h). `stall` = TimeoutError (1 retry). Zumbi com PR já aberto → DONE, não retry. O gerente (se configurado) tenta um resgate forte one-shot antes do dead-letter.</span><div class="fig-refs"><a class="id-chip" href="evidence-map.html#FLOW-013">FLOW-013</a> <a class="id-chip" href="evidence-map.html#AGENT-011">AGENT-011</a> </div></figcaption></figure>
+
+<h2>Timeouts e watchdogs (em camadas)</h2>
+<div class="table-wrap"><table class="data">
+<thead><tr><th>Camada</th><th>Mecanismo</th><th>Config</th></tr></thead>
+<tbody>
+<tr><td>Bash do motor</td><td>teto de timeout abaixo do idle-watchdog</td><td><code>ROBOTO_BASH_MAX_TIMEOUT_MS</code></td></tr>
+<tr><td>Motor (stream)</td><td>idle-timeout fecha o stream (<code>it.aclose()</code> termina o subprocesso)</td><td><code>ROBOTO_ENGINE_IDLE_TIMEOUT</code> (300s)</td></tr>
+<tr><td>Start do motor</td><td><code>asyncio.wait_for</code> no <code>engine.start</code></td><td><code>ROBOTO_ENGINE_START_TIMEOUT</code> (180s)</td></tr>
+<tr><td>Zumbi (daemon)</td><td>RUNNING mudo além do teto → FAILED (ou DONE se já tem PR)</td><td><code>ROBOTO_ZOMBIE_TIMEOUT</code></td></tr>
+<tr><td>Git</td><td>mata+ceifa o processo no timeout</td><td><code>ROBOTO_GIT_TIMEOUT</code> (180s)</td></tr>
+<tr><td>Event loop</td><td><code>LoopWatchdog</code> dumpa stacks se congela</td><td><code>ROBOTO_LOOP_STALL_SECONDS</code> (20s)</td></tr>
+</tbody>
+</table></div>
+<p>Invariante de visibilidade: todo caminho de falha grava o <strong>motivo</strong> antes de marcar FAILED
+(<code>_fail_logged</code>) — a frota nunca morre muda. <a class="id-chip" href="evidence-map.html#ARCH-005">ARCH-005</a></p>
+
+<h2>Lease, sweep e dead-letter</h2>
+<p>Um run RUNNING com <code>lease_until</code> expirado é "abandonado"; o <code>sweep</code> re-enfileira com
+backoff até <code>max_attempts</code> (3) e então manda pro dead-letter (→ FAILED). O sweep <strong>pula</strong>
+runs sob intervenção humana viva. O outbox de efeitos tem o mesmo padrão (defer → dead-letter aos 5). <a class="id-chip" href="evidence-map.html#FLOW-013">FLOW-013</a> <a class="id-chip" href="evidence-map.html#ARCH-016">ARCH-016</a></p>
+<figure class="figure" data-id="DIAG-OUTBOX"><div class="fig-head"><p class="fig-title">Outbox transacional de efeitos <span class="src-ref">(fonte .mmd: <a href="../assets/diagrams/source/DIAG-OUTBOX.mmd">DIAG-OUTBOX.mmd</a>)</span></p><span class="fig-q"><strong>Pergunta:</strong> Como efeitos externos são entregues exatamente uma vez?</span><div class="fig-toolbar"><button type="button" data-act="zoom-out" aria-label="zoom out">−</button><button type="button" data-act="zoom-in" aria-label="zoom in">+</button><button type="button" data-act="reset" aria-label="reset">⟳</button><button type="button" data-act="fullscreen" aria-label="fullscreen">⛶</button><button type="button" data-act="svg" aria-label="download SVG">SVG</button></div></div><div class="fig-body"><pre class="mermaid">flowchart LR
+  state[&quot;muda estado\n(tx)&quot;] --&gt; ob[(&quot;outbox&quot;)]
+  ob --&gt; pub[&quot;publish\n(cada item)&quot;]
+  pub --&gt;|ok| sent[&quot;sent&quot;]
+  pub --&gt;|falha| defer[&quot;defer\n(backoff)&quot;]
+  defer --&gt; pub
+  pub --&gt;|&gt; 5| dl[(&quot;dead_letter&quot;)]
+  dl -.-&gt;|replay humano| ob</pre></div><figcaption class="fig-caption"><span class="legend-inline">O efeito é escrito na MESMA transação do estado (idempotente por `dedup_key`), então nunca há estado sem efeito. Uma falha não trava o lote; após 5 tentativas vai pro dead-letter com replay manual.</span><div class="fig-refs"><a class="id-chip" href="evidence-map.html#ARCH-016">ARCH-016</a> <a class="id-chip" href="evidence-map.html#DATA-003">DATA-003</a> </div></figcaption></figure>
+
+<h2>Cap de correção (reset por assinatura)</h2>
+<p>A correção escala ao modelo forte na 2ª rodada e tem cap de tentativas — mas o cap conta <strong>só a sequência
+final de falhas com a MESMA assinatura de erro</strong>: um erro novo a cada rodada = progresso → reseta. Falhas
+de infra/escalada não contam; a correção humana bypassa o cap. <a class="id-chip" href="evidence-map.html#AGENT-009">AGENT-009</a></p>
+
+<h2>Escalada: worker → gerente → humano</h2>
+<p>Se os retries determinísticos se esgotam, o gerente (motor forte, se configurado) tenta um resgate one-shot
+antes do FAILED; se nem ele resolve, escala ao humano (alerta no feed + Telegram). <a class="id-chip" href="evidence-map.html#AGENT-011">AGENT-011</a></p>
+
+<h2>Recuperação após restart</h2>
+<p>Os runs são chaveados no banco; no restart o lease expira → o sweep re-enfileira → reprocessa (force-push do
+branch, PR reusado via <code>find_open_pr</code>). Reapers de worktree/clone limpam órfãos de rebuilds. A
+reconciliação por polling fecha o laço de runs em VERIFYING quando não há webhook. <a class="id-chip" href="evidence-map.html#FLOW-012">FLOW-012</a></p>
+
+<h2>Salvaguardas globais</h2>
+<ul>
+<li><strong>Kill-switch de budget</strong> — gasto do mês ≥ teto → autonomia vira <code>careful</code> (sem novos
+despachos). <a class="id-chip" href="evidence-map.html#SEC-012">SEC-012</a></li>
+<li><strong>Guard de modelo (ccr)</strong> — valida o id antes de rodar; fallback + motivo gravado em vez de morte
+muda. <a class="id-chip" href="evidence-map.html#ARCH-018">ARCH-018</a></li>
+<li><strong>Refresh de token pré-spawn</strong> — renova o OAuth antes de rodar para não morrer de 401 no meio. <a class="id-chip" href="evidence-map.html#SEC-009">SEC-009</a></li>
+</ul>
+
+<div class="admonition note">
+  <div class="adm-title">ℹ️ Compensações / rollback</div>
+  <p>Não há um mecanismo genérico de saga/compensação. O "rollback" de produto é o fluxo de
+  <strong>revert → reopen</strong> (git-first), não uma transação distribuída. <a class="id-chip" href="evidence-map.html#FLOW-008">FLOW-008</a></p>
+</div>
+
+      <nav class="page-nav"><a class="prev" href="git-integration.html"><span class="dir">Anterior</span><span class="ttl">Integração com Git</span></a><a class="next" href="configuration.html"><span class="dir">Próximo</span><span class="ttl">Configuração</span></a></nav>
+    </div>
+  </main>
+  <aside id="toc" class="toc" data-title="Nesta página" aria-label="Nesta página"></aside>
+</div>
+<footer class="site-footer">
+  <div class="foot-grid">
+    <div>Documentação de engenharia reversa do harness <strong>roboto</strong> (Potter). Gerada por análise do repositório em <code>7589073</code>. Sem licença declarada no repositório — ver <a href="limitations.html">Limitações</a>.</div>
+    <div><a href="https://github.com/CenturyBoys/roboto" target="_blank" rel="noopener">Repositório ↗</a></div>
+  </div>
+</footer>
+<script src="../assets/js/main.js"></script>
+<script src="../assets/js/search.js"></script>
+<script src="https://cdn.jsdelivr.net/npm/mermaid@10.9.1/dist/mermaid.min.js"></script>
+<script src="../assets/js/diagrams.js"></script>
+</body>
+</html>

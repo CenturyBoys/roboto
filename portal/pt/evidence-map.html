@@ -1,0 +1,161 @@
+<!DOCTYPE html>
+<html lang="pt-BR" data-base="." data-root="evidence-map">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Architecture Evidence Map — Potter ⚡</title>
+<meta name="description" content="O AEM é o coração da rastreabilidade do portal: um catálogo navegável que liga cada afirmação arquitetural à sua evidência no código. Cada registro tem um ">
+<link rel="icon" type="image/svg+xml" href="../assets/favicon.svg">
+<link rel="stylesheet" href="../assets/css/main.css">
+<link rel="stylesheet" href="../assets/css/layout.css">
+<link rel="stylesheet" href="../assets/css/components.css">
+<link rel="stylesheet" href="../assets/css/diagrams.css">
+<link rel="stylesheet" href="../assets/css/responsive.css">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&family=JetBrains+Mono:wght@400;600&display=swap" rel="stylesheet">
+</head>
+<body>
+<a class="skip-link" href="#main">Pular para o conteúdo</a>
+<header class="site-header">
+  <button id="nav-toggle" class="nav-toggle" aria-label="Menu" aria-expanded="false">☰</button>
+  <a class="brand" href="index.html"><span class="bolt">⚡</span> Potter</a>
+  <div class="header-spacer"></div>
+  <div class="header-actions">
+    <div class="lang-switch" role="group" aria-label="Language">
+      <a href="../pt/evidence-map.html" class="active" hreflang="pt">PT</a>
+      <a href="../en/evidence-map.html" class="" hreflang="en">EN</a>
+    </div>
+    <button id="theme-toggle" class="icon-btn" aria-label="Alternar tema">◐</button>
+    <a class="icon-btn" href="https://github.com/CenturyBoys/roboto" target="_blank" rel="noopener" aria-label="Repositório">↗</a>
+  </div>
+</header>
+<div id="sidebar-backdrop" class="sidebar-backdrop"></div>
+<div class="layout">
+  <nav id="sidebar" class="sidebar" aria-label="Potter">
+    <div class="nav-search">
+      <input id="nav-search-input" type="search" placeholder="Buscar…" aria-label="Buscar…" autocomplete="off">
+      <div id="nav-search-results" class="search-results" style="display:none"></div>
+    </div>
+    <div class="nav-section"><div class="nav-title">Início</div>
+<a class="nav-link" href="index.html">Visão do portal</a>
+<a class="nav-link" href="overview.html">Visão geral</a>
+</div>
+<div class="nav-section"><div class="nav-title">Arquitetura</div>
+<a class="nav-link" href="architecture.html">Arquitetura</a>
+<a class="nav-link" href="execution-model.html">Modelo de execução</a>
+<a class="nav-link" href="persistence-observability.html">Persistência e observabilidade</a>
+<a class="nav-link" href="diagrams.html">Catálogo de diagramas</a>
+</div>
+<div class="nav-section"><div class="nav-title">Segurança e dados</div>
+<a class="nav-link" href="security-isolation.html">Segurança e isolamento</a>
+<a class="nav-link" href="credentials-data.html">Credenciais e dados</a>
+</div>
+<div class="nav-section"><div class="nav-title">Capacidades</div>
+<a class="nav-link" href="agents.html">Agentes</a>
+<a class="nav-link" href="tools.html">Ferramentas</a>
+<a class="nav-link" href="workflows.html">Fluxos de trabalho</a>
+<a class="nav-link" href="task-board.html">Board de tarefas</a>
+<a class="nav-link" href="git-integration.html">Integração com Git</a>
+<a class="nav-link" href="failure-recovery.html">Falhas e recuperação</a>
+</div>
+<div class="nav-section"><div class="nav-title">Operação</div>
+<a class="nav-link" href="configuration.html">Configuração</a>
+</div>
+<div class="nav-section"><div class="nav-title">Referência</div>
+<a class="nav-link active" href="evidence-map.html">Architecture Evidence Map</a>
+<a class="nav-link" href="limitations.html">Limitações conhecidas</a>
+<a class="nav-link" href="evolution.html">Análise e evolução</a>
+<a class="nav-link" href="glossary.html">Glossário</a>
+</div>
+  </nav>
+  <main id="main" class="content">
+    <div class="content-inner">
+      <nav class="breadcrumbs" aria-label="breadcrumb"><a href="index.html">Início</a> <span class="sep">/</span><span>Referência</span> <span class="sep">/</span><span>Architecture Evidence Map</span></nav>
+      <h1>Architecture Evidence Map</h1>
+<p>O AEM é o coração da rastreabilidade do portal: um catálogo navegável que liga cada afirmação arquitetural
+à sua evidência no código. Cada registro tem um <strong>ID estável</strong>, um <strong>status</strong> de
+implementação e uma <strong>confiança</strong> de evidência (independentes), além de arquivos, símbolos, testes,
+configuração, diagramas, páginas e relações. Os dados vivem em
+<a href="../data/evidence-map.json">evidence-map.json</a> (schema em
+<a href="../data/evidence-map.schema.json">evidence-map.schema.json</a>); esta interface é só apresentação.</p>
+
+<div class="admonition evidence">
+  <div class="adm-title">⚡ Como usar</div>
+  <p>Busque por ID, nome ou descrição; filtre por categoria, status e confiança. Clique num registro para abrir
+  a ficha técnica com links diretos para os arquivos no GitHub (fixados no commit <code>7589073</code>), os
+  testes relacionados e os registros dependentes. O <strong>grafo</strong> ao final mostra as dependências
+  comprovadas; clique num nó para abrir o registro.</p>
+</div>
+
+<div class="legend">
+  <span class="lg-item"><span class="badge st-implemented">IMPLEMENTED</span> comprovado</span>
+  <span class="lg-item"><span class="badge st-configurable">CONFIGURABLE</span> condicionado a config</span>
+  <span class="lg-item"><span class="badge st-planned">PLANNED</span> planejado</span>
+  <span class="lg-item"><span class="badge st-proposal">PROPOSAL</span> recomendação</span>
+</div>
+
+<div class="aem-toolbar">
+  <input id="aem-search" type="search" aria-label="Buscar no Evidence Map">
+</div>
+
+<h3 class="visually-hidden">Filtros</h3>
+<div class="aem-filter" style="margin-bottom:.4rem"><strong style="font-size:var(--fs-sm);margin-right:.4rem">Categoria</strong>
+<div id="filter-cat" class="aem-filter" role="group" aria-label="Categoria">
+  <span class="pill" data-val="" aria-pressed="true">Todas</span>
+  <span class="pill" data-val="ARCH" aria-pressed="false">Componente</span>
+  <span class="pill" data-val="FLOW" aria-pressed="false">Workflow</span>
+  <span class="pill" data-val="AGENT" aria-pressed="false">Agente</span>
+  <span class="pill" data-val="TOOL" aria-pressed="false">Ferramenta</span>
+  <span class="pill" data-val="SEC" aria-pressed="false">Segurança</span>
+  <span class="pill" data-val="DATA" aria-pressed="false">Dados</span>
+  <span class="pill" data-val="INT" aria-pressed="false">Integração</span>
+  <span class="pill" data-val="CFG" aria-pressed="false">Configuração</span>
+  <span class="pill" data-val="ADR" aria-pressed="false">Decisão</span>
+</div></div>
+<div class="aem-filter" style="margin-bottom:.4rem"><strong style="font-size:var(--fs-sm);margin-right:.4rem">Status</strong>
+<div id="filter-status" class="aem-filter" role="group" aria-label="Status">
+  <span class="pill" data-val="" aria-pressed="true">Todos</span>
+  <span class="pill" data-val="IMPLEMENTED" aria-pressed="false">Implementado</span>
+  <span class="pill" data-val="CONFIGURABLE" aria-pressed="false">Configurável</span>
+  <span class="pill" data-val="PLANNED" aria-pressed="false">Planejado</span>
+  <span class="pill" data-val="PROPOSAL" aria-pressed="false">Proposta</span>
+</div></div>
+<div class="aem-filter"><strong style="font-size:var(--fs-sm);margin-right:.4rem">Confiança</strong>
+<div id="filter-conf" class="aem-filter" role="group" aria-label="Confiança">
+  <span class="pill" data-val="" aria-pressed="true">Todas</span>
+  <span class="pill" data-val="CONFIRMED" aria-pressed="false">Confirmada</span>
+  <span class="pill" data-val="PARTIAL" aria-pressed="false">Parcial</span>
+  <span class="pill" data-val="UNVERIFIED" aria-pressed="false">Não verificada</span>
+</div></div>
+
+<p id="aem-count" class="aem-count" aria-live="polite"></p>
+<div id="aem-list" class="aem-list"></div>
+
+<h2>Grafo de dependências</h2>
+<p>Relações <code>depends_on</code> comprovadas entre registros. Cor = categoria; a seta aponta para a
+dependência. Clique num nó para abrir a ficha.</p>
+<div class="figure"><div class="fig-body"><svg id="aem-graph" style="width:100%;max-width:780px"></svg></div>
+<figcaption class="fig-caption">Grafo gerado a partir de <code>evidence-map.json</code>. Só mostra arestas
+<code>depends_on</code> cujas duas pontas existem (relações comprovadas, nunca inferidas por proximidade).</figcaption></div>
+
+<div id="drawer-backdrop" class="drawer-backdrop"></div>
+<aside id="aem-drawer" class="aem-drawer" aria-label="Ficha do registro" role="dialog" aria-modal="true"></aside>
+
+      <nav class="page-nav"><a class="prev" href="configuration.html"><span class="dir">Anterior</span><span class="ttl">Configuração</span></a><a class="next" href="limitations.html"><span class="dir">Próximo</span><span class="ttl">Limitações conhecidas</span></a></nav>
+    </div>
+  </main>
+  <aside id="toc" class="toc" data-title="Nesta página" aria-label="Nesta página"></aside>
+</div>
+<footer class="site-footer">
+  <div class="foot-grid">
+    <div>Documentação de engenharia reversa do harness <strong>roboto</strong> (Potter). Gerada por análise do repositório em <code>7589073</code>. Sem licença declarada no repositório — ver <a href="limitations.html">Limitações</a>.</div>
+    <div><a href="https://github.com/CenturyBoys/roboto" target="_blank" rel="noopener">Repositório ↗</a></div>
+  </div>
+</footer>
+<script src="../assets/js/main.js"></script>
+<script src="../assets/js/search.js"></script>
+<script src="https://cdn.jsdelivr.net/npm/mermaid@10.9.1/dist/mermaid.min.js"></script>
+<script src="../assets/js/diagrams.js"></script>
+<script src="../assets/js/evidence-map.js"></script>
+</body>
+</html>

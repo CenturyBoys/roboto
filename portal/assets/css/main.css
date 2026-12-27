@@ -1,0 +1,164 @@
+/* ==========================================================================
+   Potter Portal — main.css
+   Design tokens, reset, base typography. Visual identity inherited from the
+   Potter cockpit: dark surface, "o raio" yellow accent (#ffd21e), Inter + JetBrains Mono.
+   Source of the palette: docs/stylesheets/potter.css (MkDocs theme).
+   ========================================================================== */
+
+:root {
+  /* Brand */
+  --accent: #ffd21e;            /* o raio */
+  --accent-ink: #1a1500;        /* text on accent */
+
+  /* Dark theme (default) */
+  --bg: #0f1115;
+  --bg-elevated: #141720;
+  --surface: #171a21;
+  --surface-2: #1d212b;
+  --border: #272b35;
+  --border-strong: #363b48;
+
+  --fg: #e7e9ee;
+  --fg-muted: #c8ccd4;
+  --fg-dim: #8b909c;
+
+  --link: #ffd21e;
+  --link-hover: #ffe072;
+
+  /* Status colors (maturity) */
+  --st-implemented: #3fb950;
+  --st-configurable: #58a6ff;
+  --st-planned: #d29922;
+  --st-proposal: #a371f7;
+
+  /* Confidence */
+  --cf-confirmed: #3fb950;
+  --cf-partial: #d29922;
+  --cf-unverified: #8b909c;
+
+  /* Semantic */
+  --info: #58a6ff;
+  --warn: #d29922;
+  --danger: #f85149;
+  --ok: #3fb950;
+
+  /* Typography */
+  --font-sans: "Inter", system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+  --font-mono: "JetBrains Mono", ui-monospace, "SFMono-Regular", Menlo, monospace;
+
+  --fs-xs: 0.78rem;
+  --fs-sm: 0.86rem;
+  --fs-base: 0.95rem;
+  --fs-lg: 1.12rem;
+  --fs-xl: 1.4rem;
+  --fs-2xl: 1.85rem;
+  --fs-3xl: 2.4rem;
+
+  --lh: 1.65;
+
+  /* Spacing / layout */
+  --sidebar-w: 300px;
+  --toc-w: 220px;
+  --header-h: 56px;
+  --radius: 10px;
+  --radius-sm: 6px;
+  --maxw: 860px;
+
+  --shadow: 0 1px 3px rgba(0,0,0,.4), 0 8px 24px rgba(0,0,0,.25);
+
+  --ease: cubic-bezier(.4,0,.2,1);
+}
+
+/* Light theme */
+:root[data-theme="light"] {
+  --bg: #ffffff;
+  --bg-elevated: #f7f8fa;
+  --surface: #f2f3f6;
+  --surface-2: #e9ebf0;
+  --border: #dce0e8;
+  --border-strong: #c4cad6;
+
+  --fg: #1a1d24;
+  --fg-muted: #3a3f4b;
+  --fg-dim: #6b7280;
+
+  --link: #9a7b00;
+  --link-hover: #7a6000;
+
+  --accent-ink: #1a1500;
+  --shadow: 0 1px 2px rgba(16,20,30,.08), 0 8px 24px rgba(16,20,30,.08);
+}
+
+* { box-sizing: border-box; }
+
+html { scroll-behavior: smooth; scroll-padding-top: calc(var(--header-h) + 16px); }
+
+@media (prefers-reduced-motion: reduce) {
+  html { scroll-behavior: auto; }
+  *, *::before, *::after { animation-duration: .001ms !important; transition-duration: .001ms !important; }
+}
+
+body {
+  margin: 0;
+  font-family: var(--font-sans);
+  font-size: var(--fs-base);
+  line-height: var(--lh);
+  color: var(--fg);
+  background: var(--bg);
+  -webkit-font-smoothing: antialiased;
+  text-rendering: optimizeLegibility;
+}
+
+h1, h2, h3, h4 { font-weight: 700; line-height: 1.25; color: var(--fg); scroll-margin-top: calc(var(--header-h) + 12px); }
+h1 { font-size: var(--fs-3xl); letter-spacing: -.02em; margin: 0 0 .5em; }
+h2 { font-size: var(--fs-2xl); margin: 2em 0 .6em; padding-bottom: .3em; border-bottom: 1px solid var(--border); }
+h3 { font-size: var(--fs-xl); margin: 1.6em 0 .5em; }
+h4 { font-size: var(--fs-lg); margin: 1.3em 0 .4em; color: var(--fg-muted); }
+
+p { margin: 0 0 1em; }
+a { color: var(--link); text-decoration: none; }
+a:hover { color: var(--link-hover); text-decoration: underline; text-decoration-color: color-mix(in srgb, var(--accent) 50%, transparent); }
+
+ul, ol { padding-left: 1.4em; margin: 0 0 1em; }
+li { margin: .3em 0; }
+
+strong { color: var(--fg); font-weight: 650; }
+
+hr { border: none; border-top: 1px solid var(--border); margin: 2em 0; }
+
+code {
+  font-family: var(--font-mono);
+  font-size: .86em;
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: 4px;
+  padding: .12em .4em;
+}
+
+pre {
+  font-family: var(--font-mono);
+  font-size: var(--fs-sm);
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  padding: 1em 1.1em;
+  overflow-x: auto;
+  line-height: 1.55;
+}
+pre code { background: none; border: none; padding: 0; font-size: inherit; }
+
+:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; border-radius: 3px; }
+
+::selection { background: color-mix(in srgb, var(--accent) 35%, transparent); color: var(--fg); }
+
+.visually-hidden {
+  position: absolute; width: 1px; height: 1px; padding: 0; margin: -1px;
+  overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; border: 0;
+}
+
+.skip-link {
+  position: absolute; left: 8px; top: -60px; z-index: 200;
+  background: var(--accent); color: var(--accent-ink); padding: 8px 14px;
+  border-radius: var(--radius-sm); font-weight: 600; transition: top .15s var(--ease);
+}
+.skip-link:focus { top: 8px; text-decoration: none; }

@@ -1,0 +1,12 @@
+%% DIAG-ERD-CORE — Data model — core (ER)
+%% Q: How do run, session, effects and audit relate?
+%% AEM: DATA-001, DATA-002, DATA-003, DATA-004, SEC-007
+erDiagram
+  run ||--o{ run_event : journals
+  run ||--o{ session : has
+  run ||--o{ outbox : emits
+  run ||--o{ llm_call : audits
+  session ||--o{ session_event : feeds
+  session ||--o{ interaction : asks
+  run ||--o| execution_pr : caches
+  outbox ||--o| dead_letter : exhausts

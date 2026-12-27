@@ -1,0 +1,11 @@
+%% DIAG-RETRY — Retry, stall and escalation
+%% Q: What happens when a run fails or stalls?
+%% AEM: FLOW-013, AGENT-011
+flowchart TB
+  fail(["falha / silêncio"]) --> cls{"classifica"}
+  cls -->|stall| r1["requeue 1x"]
+  cls -->|transiente| r3["requeue até 3x\n(backoff)"]
+  cls -->|terminal| ded["dead-letter"]
+  r3 --> mgr{"gerente?"}
+  mgr -->|sim| rescue["resgate one-shot"]
+  mgr -->|não| ded

@@ -1,0 +1,58 @@
+<h1>Fluxos de trabalho</h1>
+<p>Os workflows reconstruídos a partir dos pontos de entrada até o encerramento, com steps, decisões, condições
+e tratamento de falha. Cada fluxo é um <code>agent</code> de <code>run</code> dirigido por um laço periódico.</p>
+
+<h2>Gatilhos (o que inicia o trabalho)</h2>
+<p>Dois caminhos complementares: <strong>webhook</strong> (push, verificado por HMAC/token) e
+<strong>polling</strong> (fallback debounced). O polling também reconcilia runs presos em VERIFYING quando não há
+webhook. {{AEM:FLOW-011}} {{AEM:FLOW-012}}</p>
+{{DIAG:DIAG-TRIGGERS}}
+
+<h2>1. Refinamento</h2>
+<p>Transforma ideia/issue crua numa issue acionável. O modo engine-driven deixa o motor LER o repo + pesquisa e
+reescrever as 4 seções entre delimitadores; o DoR estrutural (determinístico) e o juiz semântico (que escala ao
+FRONTIER) barram o que não está pronto. Nada coda sem DoR. {{AEM:FLOW-001}}</p>
+{{DIAG:DIAG-REFINE-FLOW}}
+
+<h2>2. Implementação → PR → review → correção</h2>
+<p>O fluxo central. A issue pronta vira run <code>impl</code>; o motor implementa num worktree; o PR nasce draft;
+o review (≠ autor) decide com evidência real; reprova vira run <code>correct</code> (re-feed do feedback, com cap
+por assinatura de erro); aprova promove o PR a ready. Merge é humano por padrão (o auto-merge, quando ligado, só
+toca PR já aprovado pela frota — ver fluxo 5). {{AEM:FLOW-002}} {{AEM:FLOW-003}}</p>
+{{DIAG:DIAG-IMPL-FLOW}}
+
+<h2>3. Breakdown de épico</h2>
+<p>Épico → sub-issues. O LLM só emite itens/deps; o resto é determinístico (anti-cerimônia, fold de DoD/pesquisa,
+linear→DAG fan-in). O gate átomo×épico evita quebrar o que é uma fatia só. {{AEM:FLOW-004}}</p>
+{{DIAG:DIAG-BREAKDOWN}}
+
+<h2>4. Driver autônomo de épico</h2>
+<p>Caminha os épicos abertos e, por filho, despacha um run — com freios de autonomia, budget e WIP, e backoff
+após N falhas ('needs human'). Roda depois do graph-doctor. {{AEM:FLOW-006}}</p>
+{{DIAG:DIAG-DRIVER}}
+
+<h2>5. Auto-merge e resolução de conflito</h2>
+<p>Só toca PR aprovado pela frota; merge se CLEAN, senão update-branch; conflito enfileira um run
+<code>conflict</code> que resolve os markers (2 invariantes) e volta ao review — nunca merge cego. Após 5
+tentativas, escala. {{AEM:FLOW-005}}</p>
+{{DIAG:DIAG-AUTOMERGE}}
+
+<h2>6. Graph doctor e self-heal</h2>
+<p>Antes do driver, cura o grafo: desbloqueia <code>status:blocked</code> obsoleto, re-ancora órfão de épico
+fechado (check-before-create), limpa <code>status:failed</code> espúrio e ESCALA ciclos. {{AEM:FLOW-010}}</p>
+{{DIAG:DIAG-GRAPH-DOCTOR}}
+
+<h2>7. Interação humana</h2>
+<p>Quando o motor pede aprovação/entrada, o run para em WAITING e a resposta (Telegram/console) retoma a sessão
+com um novo <code>start(resume_session_id)</code>. {{AEM:FLOW-014}}</p>
+{{DIAG:DIAG-INTERACTION-SEQ}}
+
+<h2>Outros fluxos</h2>
+<ul>
+<li><strong>Scope</strong> — motor lê o repo read-only e propõe uma issue fundamentada. {{AEM:FLOW-007}}</li>
+<li><strong>Revert → reopen</strong> — desfaz um PR e reabre a issue para nova tentativa. {{AEM:FLOW-008}}</li>
+<li><strong>Fechamento de épico</strong> — <code>epic-review</code> lê o código e decide fechar, com
+circuit-breaker de follow-ups. {{AEM:FLOW-009}}</li>
+</ul>
+<p>O tratamento de falha de cada fluxo (retry, backoff, timeout, dead-letter, escalada) está detalhado em
+<a href="failure-recovery.html">Falhas e recuperação</a>.</p>

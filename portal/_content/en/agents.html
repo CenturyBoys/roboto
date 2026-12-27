@@ -1,0 +1,49 @@
+<h1>Agents</h1>
+<p>There are <strong>two agent layers</strong>: in-process LLM calls (<code>agents/*</code>, via
+<code>ModelGateway.complete</code> at a tier) and agents that drive a coding engine (an agentic CLI) with a
+persona, skills and harness-injected context. No agent calls another directly — everything goes through the
+<code>app/*_tick</code> orchestrators.</p>
+
+<h2>Role inventory</h2>
+<div class="table-wrap"><table class="data">
+<thead><tr><th>Agent</th><th>Responsibility</th><th>Tier/engine</th><th>AEM</th></tr></thead>
+<tbody>
+<tr><td>Conversational refiner</td><td>Interviews the human, proposes the issue (never creates it).</td><td>CHEAP</td><td>{{AEM:AGENT-001}}</td></tr>
+<tr><td>Engine-driven refiner</td><td>Engine reads the repo + searches and rewrites the 4 sections.</td><td>Engine</td><td>{{AEM:AGENT-002}}</td></tr>
+<tr><td>Scope</td><td>Reads the repo read-only and produces a grounded draft.</td><td>Engine</td><td>{{AEM:AGENT-003}}</td></tr>
+<tr><td>Implementation</td><td>Drives the engine with minimal scope ("lazy senior").</td><td>Engine</td><td>{{AEM:AGENT-004}}</td></tr>
+<tr><td>Breakdown</td><td>LLM emits items/deps; deterministic pipeline materializes.</td><td>CHEAP</td><td>{{AEM:AGENT-005}}</td></tr>
+<tr><td>Readiness (DoR)</td><td>Deterministic gate (no LLM): 4 sections + a verifiable criterion.</td><td>—</td><td>{{AEM:AGENT-006}}</td></tr>
+<tr><td>Issue semantic judge</td><td>Validates the issue; escalates CHEAP→JUDGE→FRONTIER.</td><td>JUDGE/FRONTIER</td><td>{{AEM:AGENT-007}}</td></tr>
+<tr><td>PR reviewer</td><td>Single/multi-lens; Findings with a severity ladder.</td><td>JUDGE</td><td>{{AEM:AGENT-008}}</td></tr>
+<tr><td>Correction</td><td>implement→review→feedback loop until approved or capped.</td><td>Engine</td><td>{{AEM:AGENT-009}}</td></tr>
+<tr><td>Epic closing</td><td><code>epic-review</code> run reads the code and decides to close.</td><td>Engine</td><td>{{AEM:AGENT-010}}</td></tr>
+<tr><td>Manager (rescue)</td><td>Strong one-shot engine rescues an impl failure before FAILED.</td><td>Strong</td><td>{{AEM:AGENT-011}}</td></tr>
+<tr><td>Jev (decider)</td><td>Structured decision; only PROMOTES in step-2.</td><td>Jev</td><td>{{AEM:AGENT-012}}</td></tr>
+<tr><td>Graph doctor</td><td>Four deterministic cures of the issue graph.</td><td>—</td><td>{{AEM:AGENT-013}}</td></tr>
+</tbody>
+</table></div>
+
+<h2>Persona per role</h2>
+<p>A role anchor (<code>anchor_line</code>) prefixes the engine prompts: <code>REFINE_PERSONA_DEFAULT</code>
+(tech lead: ground in the repo, decide the <em>what</em>, don't implement) and <code>IMPL_PERSONA_DEFAULT</code>
+(senior SWE: learn the stack/conventions, minimal scope, test). On by default, configurable via
+<code>REFINE_PERSONA</code>/<code>IMPL_PERSONA</code> and per-repo (<code>ROBOTO_REPO_PERSONAS</code>). {{AEM:AGENT-002}} {{AEM:AGENT-004}}</p>
+
+<h2>Harness-injected context (impl)</h2>
+<p>The implementation prompt is assembled from best-effort/gated blocks — the agent decides with evidence, not
+blind: the issue + related issues, the repo profile, a test excerpt, a code-intel brief, symbols, a codebase map,
+the conventions (the target's <code>AGENTS.md</code>), discovered skills, memory (second brain) and, on retry, the
+last failure reason. {{AEM:AGENT-004}} {{AEM:ADR-003}}</p>
+
+<h2>The generator doesn't validate</h2>
+<p>The reviewer is always a different agent/model than the author — there is a deterministic guard
+(<code>reviewer == author</code> → hard blocker) and a model guard (the judge is promoted to FRONTIER if it is as
+weak as the writer). The review is <strong>logic/design</strong>, not lint/type/test/secret (that is CI's job).
+See the evidence-based sequence in <a href="workflows.html">Workflows</a>. {{AEM:FLOW-003}} {{AEM:ADR-002}}</p>
+{{DIAG:DIAG-REVIEW-SEQ}}
+
+<h2>Worker → manager → human ladder</h2>
+<p>When the worker fails and deterministic retries are exhausted, a <strong>manager</strong> (strong engine, if
+<code>ROBOTO_MANAGER_MODEL</code> configured) attempts a one-shot rescue before FAILED; it does not commit (the
+harness commits and re-verifies CI). If the manager can't resolve it either, it escalates to the human. {{AEM:AGENT-011}} {{AEM:FLOW-013}}</p>

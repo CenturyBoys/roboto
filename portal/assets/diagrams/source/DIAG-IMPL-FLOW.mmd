@@ -1,0 +1,13 @@
+%% DIAG-IMPL-FLOW — Implementation → PR flow
+%% Q: Which steps take a ready issue to a reviewed PR?
+%% AEM: FLOW-002, ARCH-006, SEC-006, SEC-011
+flowchart LR
+  issue(["Issue pronta"]) --> impl["motor implementa\n(worktree)"]
+  impl --> commit["commit resiliente"]
+  commit --> sec{"secret-scan"}
+  sec -->|limpo| push["push + PR draft"]
+  sec -->|vaza| block["bloqueia"]
+  push --> rev{"review ≠ autor"}
+  rev -->|reprova| corr["correct"]
+  corr --> rev
+  rev -->|aprova| ready["PR ready → merge humano"]

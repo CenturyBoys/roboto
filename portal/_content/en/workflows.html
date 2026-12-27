@@ -1,0 +1,57 @@
+<h1>Workflows</h1>
+<p>The workflows reconstructed from entry points to termination, with steps, decisions, conditions and failure
+handling. Each flow is a <code>run</code> <code>agent</code> driven by a periodic loop.</p>
+
+<h2>Triggers (what starts the work)</h2>
+<p>Two complementary paths: <strong>webhook</strong> (push, HMAC/token-verified) and <strong>polling</strong>
+(debounced fallback). Polling also reconciles runs stuck in VERIFYING when there is no webhook. {{AEM:FLOW-011}} {{AEM:FLOW-012}}</p>
+{{DIAG:DIAG-TRIGGERS}}
+
+<h2>1. Refinement</h2>
+<p>Turns a raw idea/issue into an actionable issue. The engine-driven mode lets the engine READ the repo + search
+and rewrite the 4 sections between delimiters; the structural DoR (deterministic) and the semantic judge (which
+escalates to FRONTIER) block what is not ready. Nothing codes without DoR. {{AEM:FLOW-001}}</p>
+{{DIAG:DIAG-REFINE-FLOW}}
+
+<h2>2. Implementation → PR → review → correction</h2>
+<p>The central flow. A ready issue becomes an <code>impl</code> run; the engine implements in a worktree; the PR
+is born draft; review (≠ author) decides with real evidence; rejection becomes a <code>correct</code> run (feedback
+re-feed, capped by error signature); approval promotes the PR to ready. Merge is human by default (auto-merge, when
+enabled, only touches a PR the fleet already approved — see flow 5). {{AEM:FLOW-002}} {{AEM:FLOW-003}}</p>
+{{DIAG:DIAG-IMPL-FLOW}}
+
+<h2>3. Epic breakdown</h2>
+<p>Epic → sub-issues. The LLM only emits items/deps; the rest is deterministic (anti-ceremony, DoD/research
+folding, linear→fan-in DAG). The atom-vs-epic gate avoids splitting what is a single slice. {{AEM:FLOW-004}}</p>
+{{DIAG:DIAG-BREAKDOWN}}
+
+<h2>4. Autonomous epic driver</h2>
+<p>Walks the open epics and, per child, dispatches a run — with autonomy, budget and WIP brakes, and backoff after
+N failures ('needs human'). It runs after graph-doctor. {{AEM:FLOW-006}}</p>
+{{DIAG:DIAG-DRIVER}}
+
+<h2>5. Auto-merge and conflict resolution</h2>
+<p>Only touches a fleet-approved PR; merge if CLEAN, else update-branch; a conflict enqueues a <code>conflict</code>
+run that resolves the markers (2 invariants) and re-enters review — never a blind merge. After 5 tries, it
+escalates. {{AEM:FLOW-005}}</p>
+{{DIAG:DIAG-AUTOMERGE}}
+
+<h2>6. Graph doctor and self-heal</h2>
+<p>Before the driver, it heals the graph: unblocks stale <code>status:blocked</code>, re-anchors an orphan of a
+closed epic (check-before-create), clears spurious <code>status:failed</code> and ESCALATES cycles. {{AEM:FLOW-010}}</p>
+{{DIAG:DIAG-GRAPH-DOCTOR}}
+
+<h2>7. Human interaction</h2>
+<p>When the engine asks for approval/input, the run pauses at WAITING and the answer (Telegram/console) resumes
+the session with a fresh <code>start(resume_session_id)</code>. {{AEM:FLOW-014}}</p>
+{{DIAG:DIAG-INTERACTION-SEQ}}
+
+<h2>Other flows</h2>
+<ul>
+<li><strong>Scope</strong> — the engine reads the repo read-only and proposes a grounded issue. {{AEM:FLOW-007}}</li>
+<li><strong>Revert → reopen</strong> — undoes a PR and reopens the issue for a retry. {{AEM:FLOW-008}}</li>
+<li><strong>Epic closing</strong> — <code>epic-review</code> reads the code and decides to close, with a
+follow-up circuit-breaker. {{AEM:FLOW-009}}</li>
+</ul>
+<p>Each flow's failure handling (retry, backoff, timeout, dead-letter, escalation) is detailed in
+<a href="failure-recovery.html">Failure &amp; recovery</a>.</p>

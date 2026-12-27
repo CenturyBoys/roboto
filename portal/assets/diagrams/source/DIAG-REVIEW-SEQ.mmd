@@ -1,0 +1,13 @@
+%% DIAG-REVIEW-SEQ — Evidence-based review (sequence)
+%% Q: How does review decide without being blind?
+%% AEM: FLOW-003, AGENT-008, ADR-003
+sequenceDiagram
+  participant H as Harness
+  participant R as Revisor (≠autor)
+  participant F as Forge
+  H->>F: check_failures (CI)
+  H->>F: pr_mergeable_state
+  H->>H: verify_findings (code-intel)
+  H->>R: diff + CI + conflito + convenções
+  R-->>H: Findings
+  H->>H: gate injeta bloqueador (CI/conflito)

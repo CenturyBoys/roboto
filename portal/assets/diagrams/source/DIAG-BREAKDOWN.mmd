@@ -1,0 +1,9 @@
+%% DIAG-BREAKDOWN — Epic breakdown pipeline
+%% Q: How does an epic become sub-issues with dependencies?
+%% AEM: FLOW-004, AGENT-005
+flowchart LR
+  epic(["Épico"]) --> gate{"é decomponível?"}
+  gate -->|átomo| stop["não quebra"]
+  gate -->|épico| llm["LLM: itens + DEPENDE"]
+  llm --> pipe["strip → fold DoD →\nnormaliza deps"]
+  pipe --> mat["materializa sub-issues\n(fan-in DAG)"]

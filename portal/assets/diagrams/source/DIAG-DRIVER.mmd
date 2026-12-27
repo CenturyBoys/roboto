@@ -1,0 +1,11 @@
+%% DIAG-DRIVER — Epic advance driver
+%% Q: How does the fleet advance an epic on its own, with brakes?
+%% AEM: FLOW-006, SEC-012, CFG-006
+flowchart LR
+  tick(["tick 60s"]) --> au{"autonomia\n+ budget + WIP"}
+  au -->|bloqueia| hold["não despacha"]
+  au -->|ok| child["por filho aberto"]
+  child --> rd{"readiness?"}
+  rd -->|não| refine["run refine"]
+  rd -->|sim| impl["run impl"]
+  child -->|> N falhas| human["needs human"]

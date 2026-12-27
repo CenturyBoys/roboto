@@ -1,0 +1,16 @@
+%% DIAG-ENGINE-SEQ — Engine turn driver (sequence)
+%% Q: How is one engine turn driven and watched?
+%% AEM: ARCH-005, ARCH-004, FLOW-013
+sequenceDiagram
+  participant T as drive_turn
+  participant E as CodingEngine
+  participant S as Store
+  T->>E: start(RunSpec)  [start-timeout]
+  E-->>T: native_session_id
+  T->>S: create_session + RUNNING
+  loop guarded_events (idle-timeout)
+    E-->>T: MESSAGE / TOOL_CALL
+    T->>S: session_event
+  end
+  E-->>T: FINISHED
+  T->>S: record_llm_call + VERIFYING

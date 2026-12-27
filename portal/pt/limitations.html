@@ -1,0 +1,153 @@
+<!DOCTYPE html>
+<html lang="pt-BR" data-base="." data-root="limitations">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Limitações conhecidas — Potter ⚡</title>
+<meta name="description" content="Limitações, riscos e pontos de atenção comprovados ou explicitamente registrados no código , separando o que é fato do que é lacuna de evidência. Oportunid">
+<link rel="icon" type="image/svg+xml" href="../assets/favicon.svg">
+<link rel="stylesheet" href="../assets/css/main.css">
+<link rel="stylesheet" href="../assets/css/layout.css">
+<link rel="stylesheet" href="../assets/css/components.css">
+<link rel="stylesheet" href="../assets/css/diagrams.css">
+<link rel="stylesheet" href="../assets/css/responsive.css">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&family=JetBrains+Mono:wght@400;600&display=swap" rel="stylesheet">
+</head>
+<body>
+<a class="skip-link" href="#main">Pular para o conteúdo</a>
+<header class="site-header">
+  <button id="nav-toggle" class="nav-toggle" aria-label="Menu" aria-expanded="false">☰</button>
+  <a class="brand" href="index.html"><span class="bolt">⚡</span> Potter</a>
+  <div class="header-spacer"></div>
+  <div class="header-actions">
+    <div class="lang-switch" role="group" aria-label="Language">
+      <a href="../pt/limitations.html" class="active" hreflang="pt">PT</a>
+      <a href="../en/limitations.html" class="" hreflang="en">EN</a>
+    </div>
+    <button id="theme-toggle" class="icon-btn" aria-label="Alternar tema">◐</button>
+    <a class="icon-btn" href="https://github.com/CenturyBoys/roboto" target="_blank" rel="noopener" aria-label="Repositório">↗</a>
+  </div>
+</header>
+<div id="sidebar-backdrop" class="sidebar-backdrop"></div>
+<div class="layout">
+  <nav id="sidebar" class="sidebar" aria-label="Potter">
+    <div class="nav-search">
+      <input id="nav-search-input" type="search" placeholder="Buscar…" aria-label="Buscar…" autocomplete="off">
+      <div id="nav-search-results" class="search-results" style="display:none"></div>
+    </div>
+    <div class="nav-section"><div class="nav-title">Início</div>
+<a class="nav-link" href="index.html">Visão do portal</a>
+<a class="nav-link" href="overview.html">Visão geral</a>
+</div>
+<div class="nav-section"><div class="nav-title">Arquitetura</div>
+<a class="nav-link" href="architecture.html">Arquitetura</a>
+<a class="nav-link" href="execution-model.html">Modelo de execução</a>
+<a class="nav-link" href="persistence-observability.html">Persistência e observabilidade</a>
+<a class="nav-link" href="diagrams.html">Catálogo de diagramas</a>
+</div>
+<div class="nav-section"><div class="nav-title">Segurança e dados</div>
+<a class="nav-link" href="security-isolation.html">Segurança e isolamento</a>
+<a class="nav-link" href="credentials-data.html">Credenciais e dados</a>
+</div>
+<div class="nav-section"><div class="nav-title">Capacidades</div>
+<a class="nav-link" href="agents.html">Agentes</a>
+<a class="nav-link" href="tools.html">Ferramentas</a>
+<a class="nav-link" href="workflows.html">Fluxos de trabalho</a>
+<a class="nav-link" href="task-board.html">Board de tarefas</a>
+<a class="nav-link" href="git-integration.html">Integração com Git</a>
+<a class="nav-link" href="failure-recovery.html">Falhas e recuperação</a>
+</div>
+<div class="nav-section"><div class="nav-title">Operação</div>
+<a class="nav-link" href="configuration.html">Configuração</a>
+</div>
+<div class="nav-section"><div class="nav-title">Referência</div>
+<a class="nav-link" href="evidence-map.html">Architecture Evidence Map</a>
+<a class="nav-link active" href="limitations.html">Limitações conhecidas</a>
+<a class="nav-link" href="evolution.html">Análise e evolução</a>
+<a class="nav-link" href="glossary.html">Glossário</a>
+</div>
+  </nav>
+  <main id="main" class="content">
+    <div class="content-inner">
+      <nav class="breadcrumbs" aria-label="breadcrumb"><a href="index.html">Início</a> <span class="sep">/</span><span>Referência</span> <span class="sep">/</span><span>Limitações conhecidas</span></nav>
+      <h1>Limitações conhecidas</h1>
+<p>Limitações, riscos e pontos de atenção <strong>comprovados ou explicitamente registrados no código</strong>,
+separando o que é fato do que é lacuna de evidência. Oportunidades de melhoria (com abordagem) estão em
+<a href="evolution.html">Análise e evolução</a>.</p>
+
+<h2>Segurança</h2>
+<ul>
+<li><strong>Socket do Docker do host</strong> montado no container dá controle ≈ root no host. Fronteira de
+confiança sensível, deliberada para rodar o CI do alvo. <a class="id-chip" href="evidence-map.html#SEC-010">SEC-010</a></li>
+<li><strong>Execução de código de agente</strong> com permissões amplas; gate por-ação só no motor
+<code>claude_code</code> (codex/aider são full-auto). O isolamento é do container/OS, não do harness. <a class="id-chip" href="evidence-map.html#SEC-013">SEC-013</a></li>
+</ul>
+
+<h2>Cobertura de teste contra serviços vivos</h2>
+<ul>
+<li>As operações GitHub REST são testadas via <code>httpx.MockTransport</code>; a troca real de JWT/token e o IO
+de git contra um forge vivo <strong>não</strong> rodam em CI. <a class="id-chip" href="evidence-map.html#ARCH-010">ARCH-010</a> <a class="id-chip" href="evidence-map.html#INT-001">INT-001</a></li>
+<li>A validação ao vivo do <strong>GitLab</strong> é um passo humano; o <em>Pipeline Hook</em> (push→CI) é um TODO
+e a filtragem opt-in do webhook está fora de escopo. <a class="id-chip" href="evidence-map.html#INT-002">INT-002</a></li>
+<li>A rotação real do <strong>OAuth</strong> da assinatura contra o endpoint vivo é passo humano (testada com
+<code>fetch</code> injetado). <a class="id-chip" href="evidence-map.html#SEC-009">SEC-009</a></li>
+</ul>
+
+<h2>Custo e observabilidade</h2>
+<ul>
+<li>O custo gravado no caminho do motor usa um valor por-token <strong>fixo</strong> (<code>_COST_PER_MTOK=0.4</code>)
+e provider literal <code>"openrouter"</code>, independentemente do modelo/conta roteados — a auditoria de custo do
+motor é aproximada. <a class="id-chip" href="evidence-map.html#DATA-004">DATA-004</a></li>
+<li>Não há store externo de logs, tracing distribuído nem métricas exportadas no escopo inspecionado. <a class="id-chip" href="evidence-map.html#DATA-004">DATA-004</a></li>
+<li>Retenção automática existe <strong>só</strong> para o texto de <code>session_event</code> de issues fechadas;
+demais tabelas crescem sem TTL observado. <a class="id-chip" href="evidence-map.html#DATA-010">DATA-010</a></li>
+</ul>
+
+<h2>Motores e capacidades</h2>
+<ul>
+<li>A matriz de capacidades (<code>capabilities.py</code>) documenta mecanismos de pesquisa que <strong>nem todos
+estão wired</strong> nos adapters; <code>respond()</code> é no-op (retomada = novo <code>start</code>). <a class="id-chip" href="evidence-map.html#ARCH-004">ARCH-004</a></li>
+<li>O co-piloto interativo (sdk/tmux) é auto-rotulado <strong>PoC</strong> e não está no laço batch padrão. <a class="id-chip" href="evidence-map.html#ARCH-004">ARCH-004</a></li>
+<li>Gate por-ação e escada de gerente só valem para <code>claude_code</code>. <a class="id-chip" href="evidence-map.html#SEC-013">SEC-013</a></li>
+</ul>
+
+<h2>Providers SaaS</h2>
+<ul>
+<li>A existência e seleção dos providers Jira/Monday/Trello estão confirmadas, mas o mapeamento
+termo-nativo↔canônico de cada adapter não foi inspecionado em profundidade. <a class="id-chip" href="evidence-map.html#INT-006">INT-006</a></li>
+</ul>
+
+<h2>Lacunas de evidência (não confirmado)</h2>
+<ul>
+<li>Deleção do <code>breakdown_draft</code> ao materializar/descartar é afirmada por comentário; o call site não
+foi lido. <a class="id-chip" href="evidence-map.html#DATA-009">DATA-009</a></li>
+<li>Constantes exatas de URL da API do Telegram não verificadas em detalhe. <a class="id-chip" href="evidence-map.html#INT-005">INT-005</a></li>
+<li>Login de assinatura do Codex (<code>CODEX_HOME</code>) não inspecionado no código. <a class="id-chip" href="evidence-map.html#INT-004">INT-004</a></li>
+<li>Cobertura automatizada do front (vitest) não roda no tier-1 do backend. <a class="id-chip" href="evidence-map.html#ARCH-013">ARCH-013</a></li>
+</ul>
+
+<h2>Licenciamento (pendência)</h2>
+<div class="admonition warn">
+  <div class="adm-title">⚠ Sem licença declarada</div>
+  <p>O repositório não tem arquivo <code>LICENSE</code> nem campo de licença no <code>pyproject.toml</code>.
+  Portanto não há informação suficiente para determinar a licença aplicável ao código ou a esta documentação.
+  Registra-se como <strong>pendência</strong>, sem inventar titular nem declaração (plano §9).</p>
+</div>
+
+      <nav class="page-nav"><a class="prev" href="evidence-map.html"><span class="dir">Anterior</span><span class="ttl">Architecture Evidence Map</span></a><a class="next" href="evolution.html"><span class="dir">Próximo</span><span class="ttl">Análise e evolução</span></a></nav>
+    </div>
+  </main>
+  <aside id="toc" class="toc" data-title="Nesta página" aria-label="Nesta página"></aside>
+</div>
+<footer class="site-footer">
+  <div class="foot-grid">
+    <div>Documentação de engenharia reversa do harness <strong>roboto</strong> (Potter). Gerada por análise do repositório em <code>7589073</code>. Sem licença declarada no repositório — ver <a href="limitations.html">Limitações</a>.</div>
+    <div><a href="https://github.com/CenturyBoys/roboto" target="_blank" rel="noopener">Repositório ↗</a></div>
+  </div>
+</footer>
+<script src="../assets/js/main.js"></script>
+<script src="../assets/js/search.js"></script>
+
+</body>
+</html>

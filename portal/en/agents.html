@@ -1,0 +1,149 @@
+<!DOCTYPE html>
+<html lang="en" data-base="." data-root="agents">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Agents — Potter ⚡</title>
+<meta name="description" content="There are two agent layers : in-process LLM calls ( agents/* , via ModelGateway.complete at a tier) and agents that drive a coding engine (an agentic CLI) ">
+<link rel="icon" type="image/svg+xml" href="../assets/favicon.svg">
+<link rel="stylesheet" href="../assets/css/main.css">
+<link rel="stylesheet" href="../assets/css/layout.css">
+<link rel="stylesheet" href="../assets/css/components.css">
+<link rel="stylesheet" href="../assets/css/diagrams.css">
+<link rel="stylesheet" href="../assets/css/responsive.css">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&family=JetBrains+Mono:wght@400;600&display=swap" rel="stylesheet">
+</head>
+<body>
+<a class="skip-link" href="#main">Skip to content</a>
+<header class="site-header">
+  <button id="nav-toggle" class="nav-toggle" aria-label="Menu" aria-expanded="false">☰</button>
+  <a class="brand" href="index.html"><span class="bolt">⚡</span> Potter</a>
+  <div class="header-spacer"></div>
+  <div class="header-actions">
+    <div class="lang-switch" role="group" aria-label="Language">
+      <a href="../pt/agents.html" class="" hreflang="pt">PT</a>
+      <a href="../en/agents.html" class="active" hreflang="en">EN</a>
+    </div>
+    <button id="theme-toggle" class="icon-btn" aria-label="Toggle theme">◐</button>
+    <a class="icon-btn" href="https://github.com/CenturyBoys/roboto" target="_blank" rel="noopener" aria-label="Repository">↗</a>
+  </div>
+</header>
+<div id="sidebar-backdrop" class="sidebar-backdrop"></div>
+<div class="layout">
+  <nav id="sidebar" class="sidebar" aria-label="Potter">
+    <div class="nav-search">
+      <input id="nav-search-input" type="search" placeholder="Search…" aria-label="Search…" autocomplete="off">
+      <div id="nav-search-results" class="search-results" style="display:none"></div>
+    </div>
+    <div class="nav-section"><div class="nav-title">Start</div>
+<a class="nav-link" href="index.html">Portal home</a>
+<a class="nav-link" href="overview.html">Overview</a>
+</div>
+<div class="nav-section"><div class="nav-title">Architecture</div>
+<a class="nav-link" href="architecture.html">Architecture</a>
+<a class="nav-link" href="execution-model.html">Execution model</a>
+<a class="nav-link" href="persistence-observability.html">Persistence &amp; observability</a>
+<a class="nav-link" href="diagrams.html">Diagram catalog</a>
+</div>
+<div class="nav-section"><div class="nav-title">Security &amp; data</div>
+<a class="nav-link" href="security-isolation.html">Security &amp; isolation</a>
+<a class="nav-link" href="credentials-data.html">Credentials &amp; data</a>
+</div>
+<div class="nav-section"><div class="nav-title">Capabilities</div>
+<a class="nav-link active" href="agents.html">Agents</a>
+<a class="nav-link" href="tools.html">Tools</a>
+<a class="nav-link" href="workflows.html">Workflows</a>
+<a class="nav-link" href="task-board.html">Task board</a>
+<a class="nav-link" href="git-integration.html">Git integration</a>
+<a class="nav-link" href="failure-recovery.html">Failure &amp; recovery</a>
+</div>
+<div class="nav-section"><div class="nav-title">Operations</div>
+<a class="nav-link" href="configuration.html">Configuration</a>
+</div>
+<div class="nav-section"><div class="nav-title">Reference</div>
+<a class="nav-link" href="evidence-map.html">Architecture Evidence Map</a>
+<a class="nav-link" href="limitations.html">Known limitations</a>
+<a class="nav-link" href="evolution.html">Analysis &amp; evolution</a>
+<a class="nav-link" href="glossary.html">Glossary</a>
+</div>
+  </nav>
+  <main id="main" class="content">
+    <div class="content-inner">
+      <nav class="breadcrumbs" aria-label="breadcrumb"><a href="index.html">Home</a> <span class="sep">/</span><span>Capabilities</span> <span class="sep">/</span><span>Agents</span></nav>
+      <h1>Agents</h1>
+<p>There are <strong>two agent layers</strong>: in-process LLM calls (<code>agents/*</code>, via
+<code>ModelGateway.complete</code> at a tier) and agents that drive a coding engine (an agentic CLI) with a
+persona, skills and harness-injected context. No agent calls another directly — everything goes through the
+<code>app/*_tick</code> orchestrators.</p>
+
+<h2>Role inventory</h2>
+<div class="table-wrap"><table class="data">
+<thead><tr><th>Agent</th><th>Responsibility</th><th>Tier/engine</th><th>AEM</th></tr></thead>
+<tbody>
+<tr><td>Conversational refiner</td><td>Interviews the human, proposes the issue (never creates it).</td><td>CHEAP</td><td><a class="id-chip" href="evidence-map.html#AGENT-001">AGENT-001</a></td></tr>
+<tr><td>Engine-driven refiner</td><td>Engine reads the repo + searches and rewrites the 4 sections.</td><td>Engine</td><td><a class="id-chip" href="evidence-map.html#AGENT-002">AGENT-002</a></td></tr>
+<tr><td>Scope</td><td>Reads the repo read-only and produces a grounded draft.</td><td>Engine</td><td><a class="id-chip" href="evidence-map.html#AGENT-003">AGENT-003</a></td></tr>
+<tr><td>Implementation</td><td>Drives the engine with minimal scope ("lazy senior").</td><td>Engine</td><td><a class="id-chip" href="evidence-map.html#AGENT-004">AGENT-004</a></td></tr>
+<tr><td>Breakdown</td><td>LLM emits items/deps; deterministic pipeline materializes.</td><td>CHEAP</td><td><a class="id-chip" href="evidence-map.html#AGENT-005">AGENT-005</a></td></tr>
+<tr><td>Readiness (DoR)</td><td>Deterministic gate (no LLM): 4 sections + a verifiable criterion.</td><td>—</td><td><a class="id-chip" href="evidence-map.html#AGENT-006">AGENT-006</a></td></tr>
+<tr><td>Issue semantic judge</td><td>Validates the issue; escalates CHEAP→JUDGE→FRONTIER.</td><td>JUDGE/FRONTIER</td><td><a class="id-chip" href="evidence-map.html#AGENT-007">AGENT-007</a></td></tr>
+<tr><td>PR reviewer</td><td>Single/multi-lens; Findings with a severity ladder.</td><td>JUDGE</td><td><a class="id-chip" href="evidence-map.html#AGENT-008">AGENT-008</a></td></tr>
+<tr><td>Correction</td><td>implement→review→feedback loop until approved or capped.</td><td>Engine</td><td><a class="id-chip" href="evidence-map.html#AGENT-009">AGENT-009</a></td></tr>
+<tr><td>Epic closing</td><td><code>epic-review</code> run reads the code and decides to close.</td><td>Engine</td><td><a class="id-chip" href="evidence-map.html#AGENT-010">AGENT-010</a></td></tr>
+<tr><td>Manager (rescue)</td><td>Strong one-shot engine rescues an impl failure before FAILED.</td><td>Strong</td><td><a class="id-chip" href="evidence-map.html#AGENT-011">AGENT-011</a></td></tr>
+<tr><td>Jev (decider)</td><td>Structured decision; only PROMOTES in step-2.</td><td>Jev</td><td><a class="id-chip" href="evidence-map.html#AGENT-012">AGENT-012</a></td></tr>
+<tr><td>Graph doctor</td><td>Four deterministic cures of the issue graph.</td><td>—</td><td><a class="id-chip" href="evidence-map.html#AGENT-013">AGENT-013</a></td></tr>
+</tbody>
+</table></div>
+
+<h2>Persona per role</h2>
+<p>A role anchor (<code>anchor_line</code>) prefixes the engine prompts: <code>REFINE_PERSONA_DEFAULT</code>
+(tech lead: ground in the repo, decide the <em>what</em>, don't implement) and <code>IMPL_PERSONA_DEFAULT</code>
+(senior SWE: learn the stack/conventions, minimal scope, test). On by default, configurable via
+<code>REFINE_PERSONA</code>/<code>IMPL_PERSONA</code> and per-repo (<code>ROBOTO_REPO_PERSONAS</code>). <a class="id-chip" href="evidence-map.html#AGENT-002">AGENT-002</a> <a class="id-chip" href="evidence-map.html#AGENT-004">AGENT-004</a></p>
+
+<h2>Harness-injected context (impl)</h2>
+<p>The implementation prompt is assembled from best-effort/gated blocks — the agent decides with evidence, not
+blind: the issue + related issues, the repo profile, a test excerpt, a code-intel brief, symbols, a codebase map,
+the conventions (the target's <code>AGENTS.md</code>), discovered skills, memory (second brain) and, on retry, the
+last failure reason. <a class="id-chip" href="evidence-map.html#AGENT-004">AGENT-004</a> <a class="id-chip" href="evidence-map.html#ADR-003">ADR-003</a></p>
+
+<h2>The generator doesn't validate</h2>
+<p>The reviewer is always a different agent/model than the author — there is a deterministic guard
+(<code>reviewer == author</code> → hard blocker) and a model guard (the judge is promoted to FRONTIER if it is as
+weak as the writer). The review is <strong>logic/design</strong>, not lint/type/test/secret (that is CI's job).
+See the evidence-based sequence in <a href="workflows.html">Workflows</a>. <a class="id-chip" href="evidence-map.html#FLOW-003">FLOW-003</a> <a class="id-chip" href="evidence-map.html#ADR-002">ADR-002</a></p>
+<figure class="figure" data-id="DIAG-REVIEW-SEQ"><div class="fig-head"><p class="fig-title">Evidence-based review (sequence) <span class="src-ref">(.mmd source: <a href="../assets/diagrams/source/DIAG-REVIEW-SEQ.mmd">DIAG-REVIEW-SEQ.mmd</a>)</span></p><span class="fig-q"><strong>Question:</strong> How does review decide without being blind?</span><div class="fig-toolbar"><button type="button" data-act="zoom-out" aria-label="zoom out">−</button><button type="button" data-act="zoom-in" aria-label="zoom in">+</button><button type="button" data-act="reset" aria-label="reset">⟳</button><button type="button" data-act="fullscreen" aria-label="fullscreen">⛶</button><button type="button" data-act="svg" aria-label="download SVG">SVG</button></div></div><div class="fig-body"><pre class="mermaid">sequenceDiagram
+  participant H as Harness
+  participant R as Revisor (≠autor)
+  participant F as Forge
+  H-&gt;&gt;F: check_failures (CI)
+  H-&gt;&gt;F: pr_mergeable_state
+  H-&gt;&gt;H: verify_findings (code-intel)
+  H-&gt;&gt;R: diff + CI + conflito + convenções
+  R--&gt;&gt;H: Findings
+  H-&gt;&gt;H: gate injeta bloqueador (CI/conflito)</pre></div><figcaption class="fig-caption"><span class="legend-inline">The reviewer never decides blind: the harness supplies the real CI and conflict state and a deterministic gate injects the blocker. Review is logic/design; lint/type/test/secret is CI's job.</span><div class="fig-refs"><a class="id-chip" href="evidence-map.html#FLOW-003">FLOW-003</a> <a class="id-chip" href="evidence-map.html#AGENT-008">AGENT-008</a> <a class="id-chip" href="evidence-map.html#ADR-003">ADR-003</a> </div></figcaption></figure>
+
+<h2>Worker → manager → human ladder</h2>
+<p>When the worker fails and deterministic retries are exhausted, a <strong>manager</strong> (strong engine, if
+<code>ROBOTO_MANAGER_MODEL</code> configured) attempts a one-shot rescue before FAILED; it does not commit (the
+harness commits and re-verifies CI). If the manager can't resolve it either, it escalates to the human. <a class="id-chip" href="evidence-map.html#AGENT-011">AGENT-011</a> <a class="id-chip" href="evidence-map.html#FLOW-013">FLOW-013</a></p>
+
+      <nav class="page-nav"><a class="prev" href="credentials-data.html"><span class="dir">Previous</span><span class="ttl">Credentials &amp; data</span></a><a class="next" href="tools.html"><span class="dir">Next</span><span class="ttl">Tools</span></a></nav>
+    </div>
+  </main>
+  <aside id="toc" class="toc" data-title="On this page" aria-label="On this page"></aside>
+</div>
+<footer class="site-footer">
+  <div class="foot-grid">
+    <div>Reverse-engineering documentation of the <strong>roboto</strong> harness (Potter). Produced by analysing the repository at <code>7589073</code>. No license declared in the repository — see <a href="limitations.html">Limitations</a>.</div>
+    <div><a href="https://github.com/CenturyBoys/roboto" target="_blank" rel="noopener">Repository ↗</a></div>
+  </div>
+</footer>
+<script src="../assets/js/main.js"></script>
+<script src="../assets/js/search.js"></script>
+<script src="https://cdn.jsdelivr.net/npm/mermaid@10.9.1/dist/mermaid.min.js"></script>
+<script src="../assets/js/diagrams.js"></script>
+</body>
+</html>

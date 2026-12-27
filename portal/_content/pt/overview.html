@@ -1,0 +1,62 @@
+<h1>Visão geral</h1>
+<p>Potter (repo <code>roboto</code>) é um <strong>harness de LLMs, agentes e ferramentas de desenvolvimento</strong>:
+um daemon que orquestra motores de coding (CLIs agênticos como o Claude Code) para executar o ciclo de vida de
+software de ponta a ponta, tendo o <strong>forge</strong> como substrato e o <strong>Postgres</strong> como núcleo
+durável. Esta página situa quem nunca viu o projeto; as páginas seguintes aprofundam cada parte com evidência.</p>
+
+<h2>Que problema resolve</h2>
+<p>Automatizar o SDLC (refinar issue → implementar → abrir PR → revisar → corrigir → preparar merge) com dois
+objetivos de primeira classe, declarados no <code>AGENTS.md</code> e no <code>README.md</code> e comprovados no
+código: <strong>economia de token</strong> (sessões curtas, right-sizing de modelo, ferramentificação do que é
+repetível) e <strong>determinismo</strong> (preferir código a decisão de LLM; a CI é o juiz do "pronto").</p>
+
+<h2>Conceitos fundamentais</h2>
+<div class="table-wrap"><table class="data">
+<thead><tr><th>Conceito</th><th>O que é (no código)</th><th>Referência</th></tr></thead>
+<tbody>
+<tr><td><strong>Run</strong></td><td>A unidade de execução (tabela <code>run</code>). Tem um <code>agent</code> (impl, refine, scope, correct, revert, conflict, epic-review) e uma máquina de estados.</td><td>{{AEM:ARCH-003}} {{AEM:DATA-001}}</td></tr>
+<tr><td><strong>Motor (engine)</strong></td><td>Adapter de um CLI agêntico de coding por trás da porta <code>CodingEngine</code> (Claude Code, Codex, Aider, Stub).</td><td>{{AEM:ARCH-004}}</td></tr>
+<tr><td><strong>Agente / papel</strong></td><td>Um comportamento especializado: refinador, implementador, revisor, gerente, juiz. Alguns são chamadas LLM in-process; outros dirigem o motor.</td><td>{{AEM:AGENT-004}} {{AEM:AGENT-008}}</td></tr>
+<tr><td><strong>Forge</strong></td><td>A plataforma de código (GitHub/GitLab). Duas portas ortogonais: <code>IssueProvider</code> e <code>PullRequestProvider</code>.</td><td>{{AEM:ARCH-009}}</td></tr>
+<tr><td><strong>Issue / board</strong></td><td>A tarefa. O estado canônico vive no daemon; o <code>status:*</code> no board é projeção reconciliada.</td><td>{{AEM:ADR-007}}</td></tr>
+<tr><td><strong>Cockpit</strong></td><td>Console web (Starlette + SPA React) para operar e observar a frota.</td><td>{{AEM:ARCH-012}}</td></tr>
+<tr><td><strong>Second brain</strong></td><td>Índice FTS de fatos/decisões (<code>memory_fact</code>) injetado no contexto do motor.</td><td>{{AEM:ARCH-017}}</td></tr>
+</tbody>
+</table></div>
+
+<h2>Funcionalidades disponíveis</h2>
+<ul>
+<li><strong>Refinamento de issue</strong> — conversacional e engine-driven (o motor lê o repo + pesquisa). {{AEM:FLOW-001}}</li>
+<li><strong>Breakdown de épico</strong> → sub-issues com grafo de dependências. {{AEM:FLOW-004}}</li>
+<li><strong>Implementação</strong> em worktree isolado → PR draft. {{AEM:FLOW-002}}</li>
+<li><strong>Code review</strong> estruturado (reviewer ≠ autor), com evidência de CI/conflito. {{AEM:FLOW-003}}</li>
+<li><strong>Correção</strong> guiada pelo review, com cap por assinatura de erro. {{AEM:AGENT-009}}</li>
+<li><strong>Auto-merge resiliente</strong> + resolução de conflito pelo motor. {{AEM:FLOW-005}}</li>
+<li><strong>Driver autônomo</strong> de épico, com freios de autonomia/budget/WIP. {{AEM:FLOW-006}}</li>
+<li><strong>Graph doctor</strong> que cura o grafo de dependências sozinho. {{AEM:FLOW-010}}</li>
+<li><strong>Interação humana</strong> por Telegram e cockpit (aprovação, retomada). {{AEM:FLOW-014}}</li>
+</ul>
+
+<h2>Tecnologias e linguagens</h2>
+<ul>
+<li><strong>Backend:</strong> Python ≥ 3.11, <code>async</code> por padrão, <code>mypy --strict</code>. Dependências enxutas: <code>asyncpg</code>, <code>httpx</code>, <code>starlette</code>, <code>uvicorn</code>, <code>pyjwt</code>, <code>cryptography</code>, <code>pyyaml</code>. {{AEM:ADR-009}}</li>
+<li><strong>Persistência:</strong> PostgreSQL 16 (schema = migrations). {{AEM:INT-008}}</li>
+<li><strong>Front (cockpit):</strong> React 19 + TypeScript (strict) + Vite, buildado para dentro do backend. {{AEM:ARCH-013}}</li>
+<li><strong>Motores:</strong> Claude Code (via <code>claude-agent-sdk</code>/CLI), Codex, Aider; roteamento via ccr/OpenRouter. {{AEM:ARCH-004}} {{AEM:TOOL-004}}</li>
+<li><strong>Empacotamento:</strong> Docker (imagem completa por padrão, com os CLIs e browsers do motor). {{AEM:ADR-009}}</li>
+</ul>
+
+<h2>Limites de responsabilidade</h2>
+<p>O que <strong>pertence ao harness</strong>: orquestração determinística, roteamento de modelo, gates
+(readiness, review, segredos, merge humano), integração com forge/board/git, persistência e observabilidade,
+e a injeção de contexto/evidência para os agentes. O que é <strong>delegado</strong>: a geração de código em si
+(motores externos), os modelos (provedores LLM), o isolamento forte (container/OS), e as plataformas de
+issue/forge. O harness <strong>não</strong> garante sandbox de segurança por conta própria — ver
+<a href="security-isolation.html">Segurança e isolamento</a>.</p>
+
+<div class="admonition evidence">
+  <div class="adm-title">⚡ Rastreabilidade</div>
+  <p>Todos os conceitos acima têm registro no <a href="evidence-map.html">Evidence Map</a> com arquivo e símbolo.
+  Quando um comportamento não pôde ser confirmado contra um serviço vivo (ex.: troca real de token OAuth, CI de
+  forge real), isso é marcado como <span class="badge cf cf-partial">PARTIAL</span> e explicado.</p>
+</div>

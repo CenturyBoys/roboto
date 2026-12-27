@@ -1,0 +1,49 @@
+<h1>Agentes</h1>
+<p>Existem <strong>duas camadas de agentes</strong>: chamadas LLM in-process (<code>agents/*</code>, via
+<code>ModelGateway.complete</code> num tier) e agentes que dirigem um motor de coding (CLI agêntico) com persona,
+skills e contexto injetado pelo harness. Nenhum agente chama outro diretamente — tudo passa pelos orquestradores
+<code>app/*_tick</code>.</p>
+
+<h2>Inventário de papéis</h2>
+<div class="table-wrap"><table class="data">
+<thead><tr><th>Agente</th><th>Responsabilidade</th><th>Tier/motor</th><th>AEM</th></tr></thead>
+<tbody>
+<tr><td>Refinador conversacional</td><td>Entrevista o humano, propõe a issue (nunca cria).</td><td>CHEAP</td><td>{{AEM:AGENT-001}}</td></tr>
+<tr><td>Refinador engine-driven</td><td>Motor lê o repo + pesquisa e reescreve as 4 seções.</td><td>Motor</td><td>{{AEM:AGENT-002}}</td></tr>
+<tr><td>Scope</td><td>Lê o repo read-only e produz um draft fundamentado.</td><td>Motor</td><td>{{AEM:AGENT-003}}</td></tr>
+<tr><td>Implementação</td><td>Dirige o motor com escopo mínimo ("senior preguiçoso").</td><td>Motor</td><td>{{AEM:AGENT-004}}</td></tr>
+<tr><td>Breakdown</td><td>LLM emite itens/deps; pipeline determinístico materializa.</td><td>CHEAP</td><td>{{AEM:AGENT-005}}</td></tr>
+<tr><td>Readiness (DoR)</td><td>Gate determinístico (sem LLM): 4 seções + critério verificável.</td><td>—</td><td>{{AEM:AGENT-006}}</td></tr>
+<tr><td>Juiz semântico de issue</td><td>Valida a issue; escala CHEAP→JUDGE→FRONTIER.</td><td>JUDGE/FRONTIER</td><td>{{AEM:AGENT-007}}</td></tr>
+<tr><td>Revisor de PR</td><td>Single/multi-lens; Findings com escada de severidade.</td><td>JUDGE</td><td>{{AEM:AGENT-008}}</td></tr>
+<tr><td>Correção</td><td>Loop implement→review→feedback até aprovar ou bater cap.</td><td>Motor</td><td>{{AEM:AGENT-009}}</td></tr>
+<tr><td>Fechamento de épico</td><td>Run <code>epic-review</code> lê o código e decide fechar.</td><td>Motor</td><td>{{AEM:AGENT-010}}</td></tr>
+<tr><td>Gerente (resgate)</td><td>Motor forte one-shot resgata falha de impl antes do FAILED.</td><td>Forte</td><td>{{AEM:AGENT-011}}</td></tr>
+<tr><td>Jev (decisor)</td><td>Decisão estruturada; só PROMOVE em degrau-2.</td><td>Jev</td><td>{{AEM:AGENT-012}}</td></tr>
+<tr><td>Graph doctor</td><td>Quatro curas determinísticas do grafo de issues.</td><td>—</td><td>{{AEM:AGENT-013}}</td></tr>
+</tbody>
+</table></div>
+
+<h2>Persona por papel</h2>
+<p>Uma âncora de papel (<code>anchor_line</code>) prefixa os prompts do motor: <code>REFINE_PERSONA_DEFAULT</code>
+(tech lead: fundamentar no repo, decidir o <em>quê</em>, não implementar) e <code>IMPL_PERSONA_DEFAULT</code>
+(SWE sênior: aprender a stack/convenções, escopo mínimo, testar). Ligada por padrão, configurável por
+<code>REFINE_PERSONA</code>/<code>IMPL_PERSONA</code> e por repo (<code>ROBOTO_REPO_PERSONAS</code>). {{AEM:AGENT-002}} {{AEM:AGENT-004}}</p>
+
+<h2>Contexto injetado pelo harness (impl)</h2>
+<p>O prompt de implementação é montado com blocos best-effort/gated — o agente decide com evidência, não cego: a
+issue + issues relacionadas, o perfil do repo, um excerto de teste, um brief de code-intel, símbolos, mapa do
+código, as convenções (<code>AGENTS.md</code> do alvo), skills descobertas, memória (second brain) e, em retry, o
+motivo da última falha. {{AEM:AGENT-004}} {{AEM:ADR-003}}</p>
+
+<h2>Quem gera não valida</h2>
+<p>O revisor é sempre outro agente/modelo que o autor — há um guard determinístico
+(<code>reviewer == author</code> → bloqueador duro) e um guard de modelo (o juiz é promovido ao FRONTIER se for
+tão fraco quanto o escritor). O review é <strong>lógica/design</strong>, não lint/tipo/teste/segredo (isso é da
+CI). Veja a sequência com evidência real em <a href="workflows.html">Fluxos</a>. {{AEM:FLOW-003}} {{AEM:ADR-002}}</p>
+{{DIAG:DIAG-REVIEW-SEQ}}
+
+<h2>Escada worker → gerente → humano</h2>
+<p>Quando o worker falha e os retries determinísticos se esgotam, um <strong>gerente</strong> (motor forte, se
+<code>ROBOTO_MANAGER_MODEL</code> configurado) tenta um resgate one-shot antes do FAILED; ele não commita (o
+harness commita e re-verifica a CI). Se nem o gerente resolve, escala ao humano. {{AEM:AGENT-011}} {{AEM:FLOW-013}}</p>

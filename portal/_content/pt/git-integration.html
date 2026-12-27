@@ -1,0 +1,49 @@
+<h1>Integração com Git</h1>
+<p>A integração com Git tem duas metades distintas: operações <strong>no repositório local</strong>
+(subprocesso <code>git</code>) e operações <strong>no forge</strong> (PR/review/CI/merge via REST/GraphQL com
+<code>httpx</code> — não o <code>gh</code> CLI).</p>
+
+<h2>Operações locais (SubprocessGit)</h2>
+<p>Cada operação roda como subprocesso <code>git</code> com <code>cwd=workdir</code> e timeout
+(<code>ROBOTO_GIT_TIMEOUT</code>, 180s) que mata+ceifa o processo. {{AEM:TOOL-001}}</p>
+<div class="table-wrap"><table class="data">
+<thead><tr><th>Operação</th><th>Como</th></tr></thead>
+<tbody>
+<tr><td>Descoberta de base</td><td><code>git symbolic-ref refs/remotes/origin/HEAD</code> (sem token)</td></tr>
+<tr><td>Branch / reset</td><td><code>checkout -B</code>; <code>fetch</code> + <code>reset --hard origin/&lt;base&gt;</code> + <code>clean -fd</code></td></tr>
+<tr><td>Merge de base</td><td><code>merge --no-ff</code>; conflitos via <code>diff --diff-filter=U</code></td></tr>
+<tr><td>Commit</td><td><code>add -A</code> + commit com identidade da frota; <code>strip_coauthors</code> (filter-branch)</td></tr>
+<tr><td>Push</td><td><code>push -u origin &lt;branch&gt; --force</code></td></tr>
+<tr><td>Revert</td><td><code>revert --no-edit origin/&lt;base&gt;..origin/&lt;source&gt;</code></td></tr>
+</tbody>
+</table></div>
+
+<h2>Operações no forge (REST/GraphQL)</h2>
+<p>O <code>GithubAppClient</code> autentica como GitHub App (JWT RS256 → installation token, cacheado) e faz tudo
+por <code>httpx</code>: issues/labels, abrir PR (nasce draft), <code>submit_review</code> com comentários inline,
+<code>pr_mergeable_state</code>, leitura de CI (<code>check_failures</code> com fallback para a Actions API e
+extração do erro real ancorada em <code>##[error]</code>), e <code>merge_pr</code> (squash). {{AEM:ARCH-010}} {{AEM:INT-001}}</p>
+{{DIAG:DIAG-FORGE-PORTS}}
+
+<h2>Tarefa ↔ branch ↔ PR</h2>
+<p>Um run = um branch <code>roboto/run-&lt;id&gt;</code> = um worktree isolado. O PR referencia a issue
+(<code>Closes #N</code>) e nasce <strong>draft</strong>, virando ready só na aprovação do review. A correção
+force-pusha o mesmo branch, reusando o PR (idempotente: <code>find_open_pr</code>, 422 "já existe" tratado como
+sucesso). {{AEM:FLOW-002}} {{AEM:SEC-008}}</p>
+
+<h2>Resolução de conflito</h2>
+<p>Conflito nunca é merge cego: um run <code>conflict</code> faz checkout do branch do PR, merge da base e deixa
+o motor editar os markers; dois invariantes duros (todo arquivo em conflito existe no disco <em>e</em> nenhum
+marker restante) senão <code>merge --abort</code> + escala. A resolução zera <code>approved</code> no claim para
+re-entrar no review. {{AEM:FLOW-005}}</p>
+
+<h2>Multi-forge</h2>
+<p>GitHub é o default; GitLab é um <code>PullRequestProvider</code> (PR→MR, pipeline→CI) selecionável por
+<code>ROBOTO_FORGE=gitlab</code>. O invariante github+github mantém o caminho padrão byte-idêntico. {{AEM:INT-002}} {{AEM:ADR-005}}</p>
+
+<div class="admonition warn">
+  <div class="adm-title">⚠ Cobertura contra forge real</div>
+  <p>As operações REST são exercitadas via <code>httpx.MockTransport</code>; a troca real de JWT/token e o IO de
+  git contra um forge vivo <strong>não</strong> são testados em CI (docstrings dos módulos). A validação ao vivo
+  do GitLab é um passo humano. Confiança <span class="badge cf cf-partial">PARTIAL</span> para esses caminhos.</p>
+</div>
