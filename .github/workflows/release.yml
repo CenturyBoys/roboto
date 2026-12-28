@@ -1,0 +1,68 @@
+name: release
+
+# ADR-0002, item 3: a tag `vX.Y.Z` builda a imagem do fleet e publica no GHCR por digest.
+# A imagem é PRIVADA (default do GHCR); o pull pelas instâncias usa um token configurável no cockpit
+# (fatias #501/#502). Este workflow só PUBLICA — o release-manifest.yml + GitHub Release vêm na #500,
+# consumindo o `digest` que este job expõe (output + artifact).
+on:
+  push:
+    tags: ["v*"]
+
+jobs:
+  image:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      packages: write   # push no GHCR com o GITHUB_TOKEN
+    outputs:
+      digest: ${{ steps.build.outputs.digest }}
+      version: ${{ steps.meta.outputs.version }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: docker/setup-buildx-action@v3
+
+      - name: login no GHCR
+        uses: docker/login-action@v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      # tags a partir da tag git: X.Y.Z, X.Y e o ponteiro de canal `stable`. metadata-action
+      # minúscula o nome do repo (GHCR exige lowercase).
+      - name: tags/labels
+        id: meta
+        uses: docker/metadata-action@v5
+        with:
+          images: ghcr.io/${{ github.repository }}
+          tags: |
+            type=semver,pattern={{version}}
+            type=semver,pattern={{major}}.{{minor}}
+            type=raw,value=stable
+
+      # imagem COMPLETA (WITH_ENGINE=1, default do Dockerfile) — motor + cockpit.
+      - name: build + push
+        id: build
+        uses: docker/build-push-action@v6
+        with:
+          context: .
+          push: true
+          tags: ${{ steps.meta.outputs.tags }}
+          labels: ${{ steps.meta.outputs.labels }}
+          provenance: false   # digest estável e único (sem manifest list de attestation)
+
+      # expõe o digest IMUTÁVEL p/ a #500 (manifesto) consumir — como output do job e como artifact.
+      - name: expõe o digest
+        run: |
+          echo "${{ steps.build.outputs.digest }}" > image-digest.txt
+          {
+            echo "### release"
+            echo "- versão: \`${{ steps.meta.outputs.version }}\`"
+            echo "- digest: \`${{ steps.build.outputs.digest }}\`"
+          } >> "$GITHUB_STEP_SUMMARY"
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: image-digest
+          path: image-digest.txt
