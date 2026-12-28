@@ -1,0 +1,26 @@
+name: changeset-gate
+
+# ADR-0002: todo PR precisa de um fragmento em `changes/*.yml` (ou `[skip-changelog]` no título).
+on:
+  pull_request:
+    types: [opened, synchronize, reopened, edited]
+
+jobs:
+  gate:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - name: fetch base
+        run: git fetch origin "${{ github.base_ref }}" --depth=1
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+      # importar roboto.app.changeset puxa o __init__ do pacote (compose→…→cryptography), então
+      # instala o pacote completo — `pip install pyyaml` sozinho não basta.
+      - run: pip install -e .
+      - name: changeset-gate
+        env:
+          PR_TITLE: ${{ github.event.pull_request.title }}
+        run: python3 scripts/changeset_gate.py "origin/${{ github.base_ref }}"
