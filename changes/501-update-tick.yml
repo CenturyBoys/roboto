@@ -1,0 +1,4 @@
+type: feat
+bump: minor
+note: auto-update — tick periódico detecta release nova no canal e PROPÕE no cockpit (nunca aplica sozinho); painel "Atualização do sistema" com aprovação humana, seleção de canal e token de pull do GHCR editável; versão exposta no GET /env (ADR-0002)
+breaking: false

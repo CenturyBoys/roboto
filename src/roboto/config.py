@@ -178,6 +178,12 @@ class Config:
     disk_abort_pct: float = 92.0  # ROBOTO_DISK_ABORT_PCT
     build_cache_cap_gb: float = 20.0  # ROBOTO_BUILD_CACHE_CAP_GB
     worktree_max_age_days: int = 7  # ROBOTO_WORKTREE_MAX_AGE_DAYS
+    # auto-update (ADR-0002, #501): canal observado, repo das releases do fleet, intervalo do tick e
+    # token de pull da imagem PRIVADA no GHCR (configurável no cockpit; usado no swap, #502).
+    release_channel: str = "stable"  # ROBOTO_RELEASE_CHANNEL (stable/beta/dogfood)
+    release_repo: str = "CenturyBoys/roboto"  # ROBOTO_RELEASE_REPO (releases do fleet)
+    update_check_interval_s: int = 3600  # ROBOTO_UPDATE_CHECK_INTERVAL_S
+    ghcr_pull_token: str = ""  # GHCR_PULL_TOKEN (segredo; pull da imagem privada — #502)
 
 
 _REQUIRED = (
@@ -269,6 +275,10 @@ SETTABLE_KEYS: tuple[str, ...] = (
     "ROBOTO_BUILD_CACHE_CAP_GB",  # higiene (#470): teto do build cache do docker
     "ROBOTO_WORKTREE_MAX_AGE_DAYS",  # higiene (#471): idade máx. de worktree/clone efêmero
     "ROBOTO_HYGIENE_INTERVAL_S",  # higiene (#472): intervalo do agente periódico (default 1800s)
+    "ROBOTO_RELEASE_CHANNEL",  # auto-update (#501): canal observado (stable/beta/dogfood)
+    "ROBOTO_RELEASE_REPO",  # auto-update (#501): repo das releases do fleet
+    "ROBOTO_UPDATE_CHECK_INTERVAL_S",  # auto-update (#501): intervalo do tick de verificação
+    "GHCR_PULL_TOKEN",  # auto-update (#502): token de pull da imagem privada no GHCR (segredo)
 )
 
 
@@ -392,6 +402,15 @@ def load_config(env: Mapping[str, str]) -> Result[Config, Error]:
     if not wt_age_raw.isdigit():
         return Err(Error("config", f"ROBOTO_WORKTREE_MAX_AGE_DAYS inválido: {wt_age_raw!r}"))
 
+    # auto-update (#501): canal validado por enum; intervalo numérico.
+    release_channel = env.get("ROBOTO_RELEASE_CHANNEL", "stable")
+    if release_channel not in ("stable", "beta", "dogfood"):
+        msg = f"ROBOTO_RELEASE_CHANNEL inválido: {release_channel!r} (stable/beta/dogfood)"
+        return Err(Error("config", msg))
+    upd_raw = env.get("ROBOTO_UPDATE_CHECK_INTERVAL_S", "3600")
+    if not upd_raw.isdigit():
+        return Err(Error("config", f"ROBOTO_UPDATE_CHECK_INTERVAL_S inválido: {upd_raw!r}"))
+
     # de→para de status POR-PROVEDOR (RF3): JSON objeto nome-nativo→slug. Malformado = falha-rápido.
     jira_status_map = _parse_status_map(env.get("JIRA_STATUS_MAP", ""))
     if jira_status_map is None:
@@ -478,6 +497,10 @@ def load_config(env: Mapping[str, str]) -> Result[Config, Error]:
             disk_abort_pct=disk_abort_pct,
             build_cache_cap_gb=build_cache_cap_gb,
             worktree_max_age_days=int(wt_age_raw),
+            release_channel=release_channel,
+            release_repo=env.get("ROBOTO_RELEASE_REPO", "CenturyBoys/roboto"),
+            update_check_interval_s=int(upd_raw),
+            ghcr_pull_token=env.get("GHCR_PULL_TOKEN", ""),
             trigger_label=env.get("ROBOTO_TRIGGER_LABEL", ""),
             bot_login=env.get("ROBOTO_BOT_LOGIN", ""),
             code_intel=env.get("ROBOTO_CODE_INTEL", "1") not in ("0", "false", "no"),

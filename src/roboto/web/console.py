@@ -1038,6 +1038,9 @@ def console_routes(
             except ValueError:
                 last_gc = None
         payload["last_gc"] = last_gc
+        from roboto import __version__
+
+        payload["version"] = __version__  # versão corrente da instância (auto-update #501)
         return JSONResponse(payload)
 
     async def list_executions(request: Request) -> JSONResponse:
@@ -2471,6 +2474,84 @@ def console_routes(
         await store.set_app_config(updates, datetime.now(UTC))
         return JSONResponse(_hygiene_state())
 
+    async def _load_json_config(key: str) -> object:
+        raw = (await store.get_app_config()).get(key, "")
+        if not raw:
+            return None
+        try:
+            return json.loads(raw)
+        except ValueError:
+            return None
+
+    async def update_get(request: Request) -> JSONResponse:
+        # auto-update (#501): versão atual + a proposta detectada pelo tick (ou null) + o estado de
+        # aprovação. NÃO aplica nada — só expõe p/ o cockpit. O swap é a #502.
+        if _unauthorized(request):
+            return JSONResponse({"error": "unauthorized"}, status_code=401)
+        from roboto import __version__
+
+        return JSONResponse(
+            {
+                "current_version": __version__,
+                "channel": os.environ.get("ROBOTO_RELEASE_CHANNEL", "stable"),
+                # NUNCA ecoa o segredo — só se há token configurado (p/ o cockpit mostrar estado).
+                "pull_token_set": bool(os.environ.get("GHCR_PULL_TOKEN", "")),
+                "proposal": await _load_json_config("UPDATE_PROPOSAL"),
+                "approved": await _load_json_config("UPDATE_APPROVED"),
+            }
+        )
+
+    async def update_set(request: Request) -> JSONResponse:
+        # auto-update (#501): edita o canal e o token de pull do GHCR (segredo, cifrado via
+        # secretbox pois GHCR_PULL_TOKEN ∈ SECRET_KEYS). Vale no próximo tick/pull (sem restart).
+        if _unauthorized(request):
+            return JSONResponse({"error": "unauthorized"}, status_code=401)
+        payload = await request.json()
+        if not isinstance(payload, dict):
+            return JSONResponse({"error": "payload inválido"}, status_code=400)
+        updates: dict[str, str] = {}
+        if "channel" in payload:
+            canal = str(payload["channel"])
+            if canal not in ("stable", "beta", "dogfood"):
+                return JSONResponse({"error": f"channel inválido: {canal!r}"}, status_code=400)
+            updates["ROBOTO_RELEASE_CHANNEL"] = canal
+        if "ghcr_pull_token" in payload:  # "" limpa o token; valor novo troca (ex.: expirou)
+            updates["GHCR_PULL_TOKEN"] = str(payload["ghcr_pull_token"])
+        if not updates:
+            return JSONResponse({"error": "nenhum campo reconhecido"}, status_code=400)
+        for env_key, val in updates.items():
+            os.environ[env_key] = val
+        await store.set_app_config(updates, datetime.now(UTC))
+        return JSONResponse(
+            {
+                "channel": os.environ.get("ROBOTO_RELEASE_CHANNEL", "stable"),
+                "pull_token_set": bool(os.environ.get("GHCR_PULL_TOKEN", "")),
+            }
+        )
+
+    async def update_approve(request: Request) -> JSONResponse:
+        # aprovação HUMANA (#501): registra UPDATE_APPROVED p/ o updater-sidecar (#502) consumir e
+        # fazer o swap. Exige proposta ativa; se o corpo trouxer `version`, tem que bater com ela.
+        if _unauthorized(request):
+            return JSONResponse({"error": "unauthorized"}, status_code=401)
+        payload = await request.json()
+        if not isinstance(payload, dict):
+            return JSONResponse({"error": "payload inválido"}, status_code=400)
+        proposta = await _load_json_config("UPDATE_PROPOSAL")
+        if not isinstance(proposta, dict):
+            return JSONResponse({"error": "sem proposta de update ativa"}, status_code=409)
+        pedida = str(payload.get("version", ""))
+        if pedida and pedida != proposta.get("version"):
+            msg = f"versão {pedida!r} ≠ proposta {proposta.get('version')!r}"
+            return JSONResponse({"error": msg}, status_code=409)
+        registro = {
+            "version": proposta.get("version"),
+            "image_digest": proposta.get("image_digest"),
+            "at": datetime.now(UTC).isoformat(),
+        }
+        await store.set_app_config({"UPDATE_APPROVED": json.dumps(registro)}, datetime.now(UTC))
+        return JSONResponse({"approved": registro})
+
     return [
         *shell_routes(),
         Route("/healthz", healthz),
@@ -2553,6 +2634,9 @@ def console_routes(
         Route("/secret-allowlist/{entry_id:str}", secret_allowlist_delete, methods=["DELETE"]),
         Route("/hygiene", hygiene_get),
         Route("/hygiene", hygiene_set, methods=["PUT"]),
+        Route("/update", update_get),
+        Route("/update", update_set, methods=["PUT"]),
+        Route("/update/approve", update_approve, methods=["POST"]),
     ]
 
 

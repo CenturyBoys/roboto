@@ -36,6 +36,7 @@ from roboto.app.loops import (
 )
 from roboto.app.mcp_config import build_mcp_servers
 from roboto.app.session_hub import SessionHub
+from roboto.app.update_check import fetch_releases, process_update_check_tick
 from roboto.config import (
     BOOTSTRAP_KEYS,
     Config,
@@ -910,6 +911,20 @@ async def _run_daemon(config: Config, store: Store) -> None:
                 worktree_max_age_days=config.worktree_max_age_days, workdir_root="/work",
             )
 
+        async def _run_update_check() -> None:
+            # auto-update (ADR-0002, #501): detecta release nova no canal e PROPÕE no cockpit —
+            # NUNCA aplica (o swap, com aprovação humana, é a #502). Rede ausente → no-op barato.
+            from roboto import __version__
+
+            await process_update_check_tick(
+                store, now=_now,
+                versao_atual=__version__,
+                canal=config.release_channel,
+                releases_reader=lambda: fetch_releases(
+                    config.release_repo, config.github.api_token
+                ),
+            )
+
         async def _run_graph_doctor() -> None:
             # médico do grafo: destrava `status:blocked` obsoleto, re-ancora órfão de épico
             # fechado e limpa `status:failed` espúrio → cura a cadeia sozinho. RODA ANTES do
@@ -1058,6 +1073,8 @@ async def _run_daemon(config: Config, store: Store) -> None:
         tasks.append(run_periodic(_run_clone_reaper, 300.0, stop))  # remove clone órfão (#471)
         _hygiene_s = float(os.environ.get("ROBOTO_HYGIENE_INTERVAL_S", "1800") or "1800")
         tasks.append(run_periodic(_run_hygiene, _hygiene_s, stop))  # higiene por limiar (#472)
+        _update_s = float(config.update_check_interval_s)
+        tasks.append(run_periodic(_run_update_check, _update_s, stop))  # auto-update (#501): propõe
         tasks.append(run_periodic(_run_tree_snapshot, 30.0, stop))  # snapshot do mapa (#389)
         tasks.append(run_periodic(_run_retention, 21600.0, stop))  # poda texto de fechada (6h)
 

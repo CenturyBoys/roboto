@@ -39,6 +39,7 @@ SECRET_KEYS: frozenset[str] = frozenset(
         "GITLAB_WEBHOOK_TOKEN",  # segredo do X-Gitlab-Token do webhook GitLab (Trilha Q)
         "ROBOTO_SSH_PRIVATE_KEY",  # chave SSH privada do fleet (#455) — a PÚBLICA não é segredo
         "PROVIDER_ACCOUNTS",  # JSON com credenciais das contas extra de provedor (multi-provedor)
+        "GHCR_PULL_TOKEN",  # auto-update (#502): token de pull da imagem privada no GHCR
     }
 )
 

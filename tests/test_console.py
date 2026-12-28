@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 from datetime import UTC, datetime
 from pathlib import Path
 
@@ -1744,3 +1745,74 @@ async def test_execution_prs_bulk() -> None:
     await store.set_execution_pr(r1.id, 10, "u", "d", _T0)
     prs = await store.execution_prs([r1.id, r2.id, 999])
     assert set(prs) == {r1.id} and prs[r1.id].number == 10
+
+
+# --- auto-update (#501): /update + /update/approve ---
+
+
+async def test_update_get_sem_proposta() -> None:
+    store = InMemoryStore()
+    async with _client(store) as c:
+        resp = await c.get("/update", headers=_AUTH)
+    assert resp.status_code == 200
+    body = resp.json()
+    assert isinstance(body["current_version"], str) and body["current_version"]
+    assert body["proposal"] is None and body["approved"] is None
+
+
+async def test_update_get_expoe_proposta() -> None:
+    store = InMemoryStore()
+    await store.set_app_config(
+        {"UPDATE_PROPOSAL": json.dumps({"version": "0.2.0", "breaking": False})}, _T0
+    )
+    async with _client(store) as c:
+        resp = await c.get("/update", headers=_AUTH)
+    assert resp.json()["proposal"]["version"] == "0.2.0"
+
+
+async def test_update_approve_sem_proposta_409() -> None:
+    store = InMemoryStore()
+    async with _client(store) as c:
+        resp = await c.post("/update/approve", headers=_AUTH, json={})
+    assert resp.status_code == 409
+
+
+async def test_update_approve_persiste() -> None:
+    store = InMemoryStore()
+    await store.set_app_config(
+        {"UPDATE_PROPOSAL": json.dumps({"version": "0.2.0", "image_digest": "sha256:x"})}, _T0
+    )
+    async with _client(store) as c:
+        resp = await c.post("/update/approve", headers=_AUTH, json={"version": "0.2.0"})
+    assert resp.status_code == 200
+    gravado = json.loads((await store.get_app_config())["UPDATE_APPROVED"])
+    assert gravado["version"] == "0.2.0" and gravado["image_digest"] == "sha256:x"
+
+
+async def test_update_approve_versao_divergente_409() -> None:
+    store = InMemoryStore()
+    await store.set_app_config({"UPDATE_PROPOSAL": json.dumps({"version": "0.2.0"})}, _T0)
+    async with _client(store) as c:
+        resp = await c.post("/update/approve", headers=_AUTH, json={"version": "9.9.9"})
+    assert resp.status_code == 409
+    assert "UPDATE_APPROVED" not in await store.get_app_config()
+
+
+async def test_update_set_canal_e_token() -> None:
+    store = InMemoryStore()
+    async with _client(store) as c:
+        resp = await c.put(
+            "/update", headers=_AUTH, json={"channel": "beta", "ghcr_pull_token": "ghp_x"}
+        )
+    assert resp.status_code == 200
+    body = resp.json()
+    assert body["channel"] == "beta" and body["pull_token_set"] is True
+    cfg = await store.get_app_config()
+    assert cfg["ROBOTO_RELEASE_CHANNEL"] == "beta" and cfg["GHCR_PULL_TOKEN"] == "ghp_x"
+
+
+async def test_update_set_canal_invalido_400() -> None:
+    store = InMemoryStore()
+    async with _client(store) as c:
+        resp = await c.put("/update", headers=_AUTH, json={"channel": "nightly"})
+    assert resp.status_code == 400
