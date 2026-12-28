@@ -901,6 +901,21 @@ class PostgresStore:
                     key, value, now,
                 )
 
+    async def seed_app_config(self, values: dict[str, str], now: datetime) -> None:
+        # só as chaves AUSENTES (DO NOTHING): o env semeia um banco novo, mas NÃO pisa no que o
+        # cockpit já gravou — senão a troca de modelo moria a cada restart (fonte única = banco).
+        to_store = self._cipher.seal(values) if self._cipher is not None else values
+        async with self._pool.acquire() as conn, conn.transaction():
+            for key, value in to_store.items():
+                await conn.execute(
+                    """
+                    INSERT INTO app_config (key, value, updated_at)
+                    VALUES ($1, $2, $3)
+                    ON CONFLICT (key) DO NOTHING
+                    """,
+                    key, value, now,
+                )
+
     async def append_session_event(
         self,
         tenant: str,

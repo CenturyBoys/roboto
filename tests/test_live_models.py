@@ -8,6 +8,7 @@ from roboto.app.live_models import STAGES, LiveModels
 from roboto.engines.claude_code import ClaudeCodeEngine
 from roboto.llm.openrouter import OpenRouterGateway
 from roboto.llm.port import Tier
+from roboto.llm.providers import ProviderAccount, ProviderKind
 from roboto.orchestrator.store import InMemoryStore
 
 
@@ -57,3 +58,27 @@ async def test_chave_desconhecida_ignorada() -> None:
     lm = LiveModels(store, OpenRouterGateway("k"), _now, {})
     await lm.set_models({"FOO": "bar"})
     assert "FOO" not in (await store.get_app_config())
+
+
+async def test_seed_app_config_nao_pisa_na_troca_do_cockpit() -> None:
+    # troca de motor no cockpit (app_config) tem que SOBREVIVER ao seed do .env no restart
+    store = InMemoryStore()
+    await store.set_app_config({"ROBOTO_ENGINE_MODEL": "max,claude-opus-4-8"}, _now())
+    await store.seed_app_config(
+        {"ROBOTO_ENGINE_MODEL": "openrouter,qwen/qwen3.8-flash", "JUDGE_MODEL": "qwen"}, _now()
+    )
+    cfg = await store.get_app_config()
+    assert cfg["ROBOTO_ENGINE_MODEL"] == "max,claude-opus-4-8"  # preservado (fonte única = banco)
+    assert cfg["JUDGE_MODEL"] == "qwen"  # chave ausente → semeada pelo .env
+
+
+async def test_valida_assinatura_anthropic_so_aceita_claude() -> None:
+    accounts = {
+        "max": ProviderAccount(
+            id="max", kind=ProviderKind.ANTHROPIC_SUBSCRIPTION, oauth_token="tok"
+        )
+    }
+    lm = LiveModels(InMemoryStore(), OpenRouterGateway("k"), _now, {}, accounts=accounts)
+    erro = lm.validate({"ROBOTO_ENGINE_MODEL": "max,qwen/qwen3.8-flash"})  # qwen na assinatura
+    assert erro is not None and "Claude" in erro
+    assert lm.validate({"ROBOTO_ENGINE_MODEL": "max,claude-opus-4-8"}) is None  # claude → ok
