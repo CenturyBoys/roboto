@@ -1608,8 +1608,9 @@ async def test_vscode_get_shape_e_auth() -> None:
     async with _client(store) as c:
         assert (await c.get("/vscode")).status_code == 401  # exige auth
         body = (await c.get("/vscode", headers=_AUTH)).json()
-        assert set(body) == {"running", "url"}  # sempre {running, url}
+        assert set(body) == {"running", "url", "has_password"}  # + has_password (presença da senha)
         assert isinstance(body["running"], bool) and body["url"]
+        assert isinstance(body["has_password"], bool)
 
 
 async def test_vscode_start_stop_degradam_sem_docker(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -1626,6 +1627,29 @@ async def test_vscode_start_stop_degradam_sem_docker(monkeypatch: pytest.MonkeyP
         assert r2.status_code == 500
         # sem token → 401
         assert (await c.post("/vscode/start")).status_code == 401
+
+
+async def test_vscode_set_password_persiste_e_nao_ecoa(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    # sem docker → status.running=False → o handler só PERSISTE (não recria). A senha vai pro
+    # app_config (fonte única, cifrável); o GET passa a reportar has_password. NUNCA é devolvida.
+    def boom(*_a: object, **_k: object) -> tuple[int, str]:
+        raise FileNotFoundError
+
+    monkeypatch.setattr(vscode_control.subprocess, "run", boom)
+    monkeypatch.delenv("VSCODE_PASSWORD", raising=False)  # monkeypatch limpa no teardown (sem leak)
+    store = InMemoryStore()
+    async with _client(store) as c:
+        assert (await c.put("/vscode/password", json={"password": "s3cr3t"})).status_code == 401
+        vazia = await c.put("/vscode/password", json={"password": "  "}, headers=_AUTH)
+        assert vazia.status_code == 400  # senha vazia barrada
+        r = await c.put("/vscode/password", json={"password": "s3cr3t"}, headers=_AUTH)
+        assert r.status_code == 200
+        body = r.json()
+        assert body["has_password"] is True
+        assert "s3cr3t" not in str(body)  # a senha NUNCA é ecoada de volta
+        assert (await store.get_app_config())["VSCODE_PASSWORD"] == "s3cr3t"  # persistiu
 
 
 # --- card do motor à prova de erro + roteamento visível (#455) ------------------------------------

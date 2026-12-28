@@ -1121,10 +1121,12 @@ async def main() -> int:
         from roboto.app.commit_hygiene import install_hook
 
         print(f"[commit-hook] anti-co-author em {install_hook()}")
-        # semeia o .env no banco (origem env vira registro; o banco é a fonte única — trilha O)
+        # semeia o .env no banco (origem env vira registro; o banco é a fonte única — trilha O).
+        # SEED, não UPSERT: grava só o que FALTA — uma troca de modelo no cockpit (app_config) NÃO
+        # pode ser pisada pelo .env a cada restart, senão a troca "não pega". (fix troca de motor)
         seed = settable_from_env(env)
         if seed:
-            await store.set_app_config(seed, _now())
+            await store.seed_app_config(seed, _now())
         bootstrap = {k: env[k] for k in BOOTSTRAP_KEYS if env.get(k)}
 
         while True:

@@ -21,7 +21,7 @@ from typing import Protocol
 from roboto.engines.auth import bypasses_ccr, resolve_engine_auth
 from roboto.engines.port import CodingEngine
 from roboto.llm.port import RoutableGateway, Tier
-from roboto.llm.providers import ProviderAccount
+from roboto.llm.providers import ProviderAccount, ProviderKind
 from roboto.llm.routing import DEFAULT_MODELS, build_routing
 from roboto.orchestrator.store import Store
 
@@ -139,6 +139,20 @@ class LiveModels:
             if not model.strip():
                 exemplo = f"{prefix}," if prefix else "max,"
                 return f"modelo '{value}': informe o modelo depois da vírgula, ex.: {exemplo}sonnet"
+            # footgun da assinatura: conta Anthropic (OAuth/API) só serve modelos Claude. Um
+            # `max,qwen/...` passa na validação da conta mas o endpoint devolve `unrecognized_model`
+            # e o run morre obscuro ("Content block is not a text block"). Barra aqui.
+            account = self._accounts[prefix]
+            bare_model = model.strip()
+            anthropic = (ProviderKind.ANTHROPIC_SUBSCRIPTION, ProviderKind.ANTHROPIC_API)
+            # aceita o id cheio (claude-*) E os aliases que o CLI resolve (opus/sonnet/haiku)
+            claude_like = ("claude", "opus", "sonnet", "haiku")
+            if account.kind in anthropic and not bare_model.lower().startswith(claude_like):
+                return (
+                    f"modelo '{value}': a conta '{prefix}' é Anthropic (assinatura/API) e só serve "
+                    f"modelos Claude — use um id/alias Claude "
+                    f"(ex.: {prefix},claude-opus-4-8 ou {prefix},sonnet), não '{bare_model}'"
+                )
         return None
 
     def snapshot(self) -> list[dict[str, object]]:

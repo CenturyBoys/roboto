@@ -269,6 +269,7 @@ SETTABLE_KEYS: tuple[str, ...] = (
     "ROBOTO_BUILD_CACHE_CAP_GB",  # higiene (#470): teto do build cache do docker
     "ROBOTO_WORKTREE_MAX_AGE_DAYS",  # higiene (#471): idade máx. de worktree/clone efêmero
     "ROBOTO_HYGIENE_INTERVAL_S",  # higiene (#472): intervalo do agente periódico (default 1800s)
+    "VSCODE_PASSWORD",  # senha do code-server (VS Code web) — configurável pelo cockpit, cifrada
 )
 
 

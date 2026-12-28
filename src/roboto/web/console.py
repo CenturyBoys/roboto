@@ -62,6 +62,7 @@ from roboto.app.session_hub import SessionHub
 from roboto.app.task_class import TaskType, classificar_task, is_single_deliverable
 from roboto.app.tmux_copilot import session_name
 from roboto.app.tool_usage import ToolUsage, summarize
+from roboto.app.vscode_control import recreate as vscode_recreate
 from roboto.app.vscode_control import start as vscode_start
 from roboto.app.vscode_control import status as vscode_status
 from roboto.app.vscode_control import stop as vscode_stop
@@ -707,7 +708,10 @@ def console_routes(
     async def vscode_get(request: Request) -> JSONResponse:
         if _unauthorized(request):
             return JSONResponse({"error": "unauthorized"}, status_code=401)
-        return JSONResponse(vscode_status())  # {"running": bool, "url": str}
+        # has_password: só a PRESENÇA do segredo (nunca o valor), p/ a UI indicar se já tem senha
+        state = dict(vscode_status())  # {"running": bool, "url": str}
+        state["has_password"] = bool(os.environ.get("VSCODE_PASSWORD"))
+        return JSONResponse(state)
 
     async def vscode_start_route(request: Request) -> JSONResponse:
         if _unauthorized(request):
@@ -724,6 +728,31 @@ def console_routes(
         if isinstance(res, Err):
             return JSONResponse({"error": res.error.message}, status_code=500)
         return JSONResponse(res.value)
+
+    async def vscode_set_password(request: Request) -> JSONResponse:
+        # Senha do code-server configurável pelo cockpit: persiste CIFRADA no app_config (secretbox)
+        # + os.environ, e RECRIA o container se estiver no ar — a senha é backeada no `-e PASSWORD`
+        # na CRIAÇÃO, então um `docker start` manteria a antiga. NUNCA ecoa a senha de volta.
+        if _unauthorized(request):
+            return JSONResponse({"error": "unauthorized"}, status_code=401)
+        payload = await request.json()
+        if not isinstance(payload, dict):
+            return JSONResponse({"error": "payload inválido"}, status_code=400)
+        password = str(payload.get("password", ""))
+        if not password.strip():
+            return JSONResponse({"error": "senha vazia"}, status_code=400)
+        await store.set_app_config({"VSCODE_PASSWORD": password}, datetime.now(UTC))
+        os.environ["VSCODE_PASSWORD"] = password
+        # aplica já: no ar → recria com a senha nova; desligado → o próximo "Ligar" já usa.
+        if bool(vscode_status().get("running")):
+            res = vscode_recreate()
+            if isinstance(res, Err):
+                return JSONResponse({"error": res.error.message}, status_code=500)
+            state = dict(res.value)
+        else:
+            state = dict(vscode_status())
+        state["has_password"] = True
+        return JSONResponse(state)
 
     # repositórios do fleet (card "Repositórios do fleet", #455): QUAIS repos o fleet acompanha
     # (poll/refino/PRs). Mesmo padrão do motor/forge: o daemon lê ROBOTO_REPOS/ROBOTO_DEFAULT_REPO
@@ -2538,6 +2567,7 @@ def console_routes(
         Route("/vscode", vscode_get),
         Route("/vscode/start", vscode_start_route, methods=["POST"]),
         Route("/vscode/stop", vscode_stop_route, methods=["POST"]),
+        Route("/vscode/password", vscode_set_password, methods=["PUT"]),
         Route("/repos", repos_get),
         Route("/repos", repos_set, methods=["PUT"]),
         Route("/issue-status-map", issue_status_map_get),

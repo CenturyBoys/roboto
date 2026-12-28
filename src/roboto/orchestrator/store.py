@@ -205,6 +205,15 @@ class Store(Protocol):
 
     async def set_app_config(self, values: dict[str, str], now: datetime) -> None: ...
 
+    async def seed_app_config(self, values: dict[str, str], now: datetime) -> None:
+        """SEMEIA defaults: grava só as chaves AUSENTES, nunca sobrescreve as já salvas.
+
+        É o que o boot usa pro `.env` (`settable_from_env`): o env semeia um banco novo, mas o
+        `app_config` (cockpit) é a fonte única — uma troca de modelo no cockpit NÃO pode ser
+        pisada pelo `.env` a cada restart. Difere de `set_app_config` (UPSERT, usado pelo cockpit).
+        """
+        ...
+
     async def append_session_event(
         self,
         tenant: str,
@@ -790,6 +799,12 @@ class InMemoryStore:
         # chokepoint da cifra (RNF3): com cipher, grava os valores-segredo CIFRADOS no dict.
         to_store = self._cipher.seal(values) if self._cipher is not None else values
         self._app_config.update(to_store)
+
+    async def seed_app_config(self, values: dict[str, str], now: datetime) -> None:
+        # só as chaves ausentes (setdefault): o banco é a fonte única, o env só semeia o que falta.
+        to_store = self._cipher.seal(values) if self._cipher is not None else values
+        for key, value in to_store.items():
+            self._app_config.setdefault(key, value)
 
     async def append_session_event(
         self,
