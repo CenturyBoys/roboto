@@ -2547,6 +2547,8 @@ def console_routes(
         registro = {
             "version": proposta.get("version"),
             "image_digest": proposta.get("image_digest"),
+            "rollback_safe": proposta.get("rollback_safe", True),  # #502: honra expand/contract
+            "migrations": proposta.get("migrations", []),
             "at": datetime.now(UTC).isoformat(),
         }
         await store.set_app_config({"UPDATE_APPROVED": json.dumps(registro)}, datetime.now(UTC))
