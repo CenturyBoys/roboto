@@ -1,9 +1,8 @@
 name: release
 
-# ADR-0002, item 3: a tag `vX.Y.Z` builda a imagem do fleet e publica no GHCR por digest.
-# A imagem é PRIVADA (default do GHCR); o pull pelas instâncias usa um token configurável no cockpit
-# (fatias #501/#502). Este workflow só PUBLICA — o release-manifest.yml + GitHub Release vêm na #500,
-# consumindo o `digest` que este job expõe (output + artifact).
+# ADR-0002, itens 3-4: a tag `vX.Y.Z` builda a imagem do fleet, publica no GHCR por digest e cria o
+# GitHub Release com o release-manifest.yml + CHANGELOG. A imagem é PRIVADA (default do GHCR); o pull
+# pelas instâncias usa um token configurável no cockpit (fatias #501/#502).
 on:
   push:
     tags: ["v*"]
@@ -66,3 +65,31 @@ jobs:
         with:
           name: image-digest
           path: image-digest.txt
+
+  # ADR-0002 item 4: gera o release-manifest.yml a partir do digest + git e cria o GitHub Release.
+  manifest:
+    needs: image
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write   # criar o Release
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0   # precisa das tags p/ achar a release anterior + diff de migrations
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+      - run: pip install -e .
+      - name: gera o manifesto
+        run: |
+          python3 scripts/build_manifest.py \
+            --version "${{ needs.image.outputs.version }}" \
+            --digest "${{ needs.image.outputs.digest }}" \
+            --out release-manifest.yml
+      - name: cria o GitHub Release
+        uses: softprops/action-gh-release@v2
+        with:
+          files: |
+            release-manifest.yml
+            CHANGELOG.md
+          generate_release_notes: true
