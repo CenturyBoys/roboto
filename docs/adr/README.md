@@ -17,3 +17,4 @@ Formato (leve, adaptado ao repo):
 | ADR | Título |
 |---|---|
 | [0001](0001-higiene-de-ambiente.md) | Higiene de ambiente da frota (limiares + allowlist + segurança multi-projeto) |
+| [0002](0002-release-versionamento-auto-update.md) | Release, versionamento e auto-update da frota (SemVer + changeset + GHCR + self-update com gate humano) |

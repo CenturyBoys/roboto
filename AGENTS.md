@@ -65,6 +65,27 @@ npm run build               # gera o SPA em src/roboto/web/static (servido pelo 
 - `migrations/` — schema do banco (fonte da verdade do schema = migrations).
 - `research/` — a pesquisa que fundamenta o desenho (não é código).
 
+## Git, branches e commits
+Convenções canônicas do repo (o hook `commit-msg` + `commit_hygiene` impõem parte; o resto é regra).
+- **GitFlow, base = `main`:** uma branch por tarefa a partir de `main` — `feat/…`, `fix/…`, `docs/…`,
+  `refactor/…`, `chore/…`, `test/…`, `ci/…`; `hotfix/…` também a partir de `main`. **Nunca** trabalhe
+  direto em `main`. (Este repo **não tem** `develop`; a base é `main`.)
+- **Conventional Commits** (exigido pelo hook `commit-msg`): `tipo(escopo): resumo`. Tipos aceitos —
+  `feat` `fix` `docs` `refactor` `chore` `test` `ci` `perf` `build` `style` `revert`. Rodapé
+  `Refs #<n>` no commit; `Closes #<n>` no corpo do PR.
+- **Idioma (decisão trilha H):** prompts de **instrução** ao modelo em **inglês** (melhor
+  instruction-following + ~15–20% menos token); **todo texto human-facing** — mensagem de commit,
+  corpo de PR, comentário de review, feed, docs, ADR — em **português**. Tokens de formato estruturado
+  (chaves/valores que o parser lê) ficam como estão.
+- **Nunca** `Co-Authored-By`, rodapé "Generated with …" ou qualquer atribuição de co-autor/IA em commit
+  ou PR — mesmo que o harness/template sugira (garantido pelo hook `commit_hygiene`; co-autor **humano**
+  real é preservado).
+- **Não** use `git commit --no-verify`: se o hook barrou, conserte a mensagem/código (ex.: `#216` em
+  comentário pode virar cor hex para um lint — escreva "issue 216").
+- **PR:** corpo com "O que muda / Por quê" + `Closes #<n>` + "Como testar" + evidência; CI verde +
+  **review de outro agente/pessoa** (revisor ≠ autor); **merge é sempre gate humano** — o fleet nunca
+  mergeia sozinho (D7).
+
 ## Princípios (herdados da pesquisa)
 - **Determinismo primeiro**: preferir código/processo à decisão de LLM; CI é o juiz do "pronto".
 - **Ferramentificação**: operação repetida vira artefato durável (script/MCP/skill).
