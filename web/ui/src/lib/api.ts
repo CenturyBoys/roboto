@@ -419,10 +419,18 @@ export const removeSecretAllowlistEntry = (id: string) =>
 // VS Code web (code-server, #455): Ligar/Abrir/Desligar o container que edita o /work do motor
 // DIRETO do cockpit (sem terminal). `running` = o container está no ar; `url` = onde abrir no
 // navegador. start/stop devolvem o status NOVO (ou 500 com o motivo — ex.: sem docker no container).
-export type VscodeStatus = { running: boolean; url: string }
+export type VscodeStatus = { running: boolean; url: string; has_password?: boolean }
 export const getVscodeStatus = () => api<VscodeStatus>('/vscode')
 export const startVscode = () => api<VscodeStatus>('/vscode/start', { method: 'POST' })
 export const stopVscode = () => api<VscodeStatus>('/vscode/stop', { method: 'POST' })
+// Senha do code-server, configurável pelo cockpit (cifrada no app_config). Recria o container se
+// estiver no ar (a senha é backeada na criação). O backend NUNCA devolve a senha.
+export const setVscodePassword = (password: string) =>
+  api<VscodeStatus>('/vscode/password', {
+    method: 'PUT',
+    headers: { 'content-type': 'application/json' },
+    body: JSON.stringify({ password }),
+  })
 
 export const getSetupStatus = () => api<SetupStatus>('/setup/status')
 export const saveSetup = (values: Record<string, string>) =>

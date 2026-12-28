@@ -61,28 +61,47 @@ def status(docker: Docker | None = None) -> dict[str, object]:
     return {"running": running, "url": _URL}
 
 
+def _run_fresh(run: Docker) -> tuple[int, str]:
+    """``docker run`` de um container NOVO com os args fixos (nome/porta/volume/imagem + senha via
+    ``-e PASSWORD``). A senha é lida na hora do ``os.environ`` (nunca guardada/ecoada) — só vai no
+    arg ``-e PASSWORD`` do docker run, que não é ecoado em nenhum Result."""
+    password = os.environ.get("VSCODE_PASSWORD", "dev-vscode-change-me")
+    return run([
+        "run", "-d", "--name", _CONTAINER,
+        "-p", _PORT_MAP,
+        "-v", f"{_WORK_VOLUME}:/work",
+        "-e", f"PASSWORD={password}",
+        "--restart", "unless-stopped",
+        _IMAGE,
+        "--bind-addr", "0.0.0.0:8080",
+        "--disable-telemetry", "--disable-update-check", "/work",
+    ])
+
+
 def start(docker: Docker | None = None) -> Result[dict[str, object], Error]:
     """Liga o code-server. Se o container EXISTE → ``docker start``; se NÃO existe → ``docker run``
-    com os args fixos (nome/porta/volume/imagem + senha via ``-e PASSWORD``). Devolve Ok com o
-    status novo; docker rc!=0 → Err com a saída (trimada) do docker. A senha NUNCA entra no Err."""
+    com os args fixos. Devolve Ok com o status novo; docker rc!=0 → Err com a saída (trimada) do
+    docker. A senha NUNCA entra no Err."""
     run = docker or _docker
     if _exists(run):
         rc, out = run(["start", _CONTAINER])
     else:
-        # senha lida na hora (nunca guardada/ecoada); só vai no arg -e PASSWORD do docker run.
-        password = os.environ.get("VSCODE_PASSWORD", "dev-vscode-change-me")
-        rc, out = run([
-            "run", "-d", "--name", _CONTAINER,
-            "-p", _PORT_MAP,
-            "-v", f"{_WORK_VOLUME}:/work",
-            "-e", f"PASSWORD={password}",
-            "--restart", "unless-stopped",
-            _IMAGE,
-            "--bind-addr", "0.0.0.0:8080",
-            "--disable-telemetry", "--disable-update-check", "/work",
-        ])
+        rc, out = _run_fresh(run)
     if rc != 0:
         return Err(Error("effect", out.strip() or "falha ao ligar o VS Code web"))
+    return Ok(status(run))
+
+
+def recreate(docker: Docker | None = None) -> Result[dict[str, object], Error]:
+    """RECRIA o container do zero (stop + rm + run NOVO). Necessário quando a senha muda: ela é
+    backeada no ``-e PASSWORD`` na CRIAÇÃO, então ``docker start`` manteria a antiga. Remove o
+    container existente (ignora erro se não existe) e sobe fresco com a senha atual do ambiente."""
+    run = docker or _docker
+    if _exists(run):
+        run(["rm", "-f", _CONTAINER])  # para + remove; ignora rc (pode não existir / já parado)
+    rc, out = _run_fresh(run)
+    if rc != 0:
+        return Err(Error("effect", out.strip() or "falha ao recriar o VS Code web"))
     return Ok(status(run))
 
 

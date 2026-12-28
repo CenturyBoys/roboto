@@ -1,7 +1,14 @@
 import { useEffect, useState } from 'react'
-import { getVscodeStatus, startVscode, stopVscode, type VscodeStatus } from '@/lib/api'
+import {
+  getVscodeStatus,
+  setVscodePassword,
+  startVscode,
+  stopVscode,
+  type VscodeStatus,
+} from '@/lib/api'
 import { Button } from './ui/button'
 import { Card, CardTitle } from './ui/card'
+import { Input } from './ui/input'
 import { useToast } from './ui/toast'
 import { VscodeEmbed } from './VscodeEmbed'
 
@@ -24,6 +31,8 @@ export function VscodeControl() {
   const [state, setState] = useState<VscodeStatus | null>(null)
   const [busy, setBusy] = useState(false)
   const [embed, setEmbed] = useState(false) // VS Code EMBUTIDO (#455): overlay de tela cheia no cockpit
+  const [password, setPassword] = useState('') // senha do code-server, configurável aqui
+  const [savingPw, setSavingPw] = useState(false)
   const toast = useToast()
 
   useEffect(() => {
@@ -62,6 +71,24 @@ export function VscodeControl() {
 
   function abrir() {
     if (state?.url) window.open(state.url, '_blank')
+  }
+
+  async function salvarSenha() {
+    if (savingPw || !password.trim()) return
+    setSavingPw(true)
+    try {
+      const res = await setVscodePassword(password)
+      setState(res) // backend recria o container se estava no ar; devolve o status novo
+      setPassword('')
+      toast(
+        running ? 'Senha salva e VS Code recriado ✓' : 'Senha salva ✓ (vale ao ligar)',
+        'success',
+      )
+    } catch (e) {
+      toast(e instanceof Error ? e.message : 'Erro ao salvar a senha.', 'error')
+    } finally {
+      setSavingPw(false)
+    }
   }
 
   const running = state?.running ?? false
@@ -116,6 +143,39 @@ export function VscodeControl() {
         <Button type="button" variant="ghost" onClick={() => void desligar()} disabled={busy || !running}>
           Desligar
         </Button>
+      </div>
+
+      {/* senha do code-server, configurável aqui (cifrada no servidor). Trocar com o VS Code no ar
+          recria o container — a senha é backeada na criação. */}
+      <div className="mt-4 border-t border-border pt-3">
+        <label htmlFor="vscode-password" className="mb-1 block text-sm font-medium">
+          Senha de acesso
+          {state?.has_password != null && (
+            <span className="ml-2 text-xs font-normal text-muted">
+              {state.has_password ? '(definida)' : '(usando o default)'}
+            </span>
+          )}
+        </label>
+        <div className="flex flex-wrap items-center gap-2">
+          <Input
+            id="vscode-password"
+            type="password"
+            autoComplete="new-password"
+            placeholder="nova senha"
+            value={password}
+            onChange={(e) => setPassword(e.target.value)}
+            className="max-w-xs"
+          />
+          <Button
+            type="button"
+            variant="ghost"
+            onClick={() => void salvarSenha()}
+            disabled={savingPw || !password.trim()}
+            title={running ? 'Salva e recria o VS Code com a senha nova' : 'Salva; vale no próximo Ligar'}
+          >
+            {savingPw ? 'salvando…' : 'Salvar senha'}
+          </Button>
+        </div>
       </div>
 
       {state === null && <p className="mt-2 text-xs text-muted">carregando…</p>}
