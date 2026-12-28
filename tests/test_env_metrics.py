@@ -138,8 +138,10 @@ async def test_env_route_returns_shape() -> None:
     assert resp.status_code == 200
     body = resp.json()
     # last_gc (#472): última limpeza do agente de higiene; null quando nunca rodou (store vazio).
-    assert set(body) == {"disk", "cpu", "memory", "docker", "last_gc"}
+    # version (#501): versão corrente da instância, p/ o auto-update comparar com o canal.
+    assert set(body) == {"disk", "cpu", "memory", "docker", "last_gc", "version"}
     assert body["last_gc"] is None
+    assert isinstance(body["version"], str) and body["version"]
     assert set(body["cpu"]) == {"percent", "cores", "load1"}
     assert set(body["memory"]) == {"total_gb", "used_gb", "percent"}
     assert set(body["docker"]) == {

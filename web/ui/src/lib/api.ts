@@ -447,3 +447,44 @@ export const setHygiene = (patch: Partial<HygieneConfig>) =>
     headers: { 'content-type': 'application/json' },
     body: JSON.stringify(patch),
   })
+
+// Auto-update (#501): versão corrente + proposta detectada pelo tick + estado de aprovação, e a
+// config (canal observado + token de pull do GHCR). O swap em si, com aprovação humana, é a #502.
+export interface UpdateProposal {
+  version: string
+  current_version: string
+  channel: string
+  image_digest: string
+  previous: string
+  min_compatible: string
+  breaking: boolean
+  rollback_safe: boolean
+  migrations: string[]
+  html_url: string
+  at: string
+}
+export interface UpdateApproved {
+  version: string
+  image_digest: string
+  at: string
+}
+export interface UpdateState {
+  current_version: string
+  channel: string
+  pull_token_set: boolean
+  proposal: UpdateProposal | null
+  approved: UpdateApproved | null
+}
+export const getUpdate = () => api<UpdateState>('/update')
+export const setUpdateConfig = (patch: { channel?: string; ghcr_pull_token?: string }) =>
+  api<{ channel: string; pull_token_set: boolean }>('/update', {
+    method: 'PUT',
+    headers: { 'content-type': 'application/json' },
+    body: JSON.stringify(patch),
+  })
+export const approveUpdate = (version: string) =>
+  api<{ approved: UpdateApproved }>('/update/approve', {
+    method: 'POST',
+    headers: { 'content-type': 'application/json' },
+    body: JSON.stringify({ version }),
+  })

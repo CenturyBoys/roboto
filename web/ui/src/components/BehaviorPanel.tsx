@@ -10,6 +10,7 @@ import { IssueStatusMapEditor } from './IssueStatusMapEditor'
 import { MinorsToggle } from './MinorsToggle'
 import { AutoMergeToggle } from './AutoMergeToggle'
 import { HygieneControl } from './HygieneControl'
+import { UpdateControl } from './UpdateControl'
 
 // Comportamento do agente (#468): os KNOBS de config que antes moravam (misturados) no Monitor —
 // autonomia, motor, VS Code, origem da issue, forge, allowlist de segredo, repos, de→para de status,
@@ -35,6 +36,7 @@ export function BehaviorPanel() {
       <MinorsToggle />
       <AutoMergeToggle />
       <HygieneControl />
+      <UpdateControl />
     </div>
   )
 }
