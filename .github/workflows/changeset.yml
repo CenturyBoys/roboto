@@ -17,9 +17,10 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: "3.11"
-      - run: pip install pyyaml
+      # importar roboto.app.changeset puxa o __init__ do pacote (compose→…→cryptography), então
+      # instala o pacote completo — `pip install pyyaml` sozinho não basta.
+      - run: pip install -e .
       - name: changeset-gate
         env:
           PR_TITLE: ${{ github.event.pull_request.title }}
-          PYTHONPATH: src
         run: python3 scripts/changeset_gate.py "origin/${{ github.base_ref }}"
