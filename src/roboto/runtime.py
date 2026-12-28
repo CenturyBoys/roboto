@@ -925,6 +925,22 @@ async def _run_daemon(config: Config, store: Store) -> None:
                 ),
             )
 
+        async def _run_update_apply() -> None:
+            # auto-update (ADR-0002, #502): consome UPDATE_APPROVED, DRENA (espera o WIP terminar) e
+            # lança o updater-sidecar via docker.sock. Sem aprovação → no-op; sem config de deploy
+            # → status 'blocked' (não lança sidecar quebrado). O swap/rollback roda no sidecar.
+            from roboto.app.service_provision import _docker
+            from roboto.app.updater import process_update_apply_tick
+
+            await process_update_apply_tick(
+                store, tenant=config.tenant, now=_now, docker=_docker,
+                current_digest=os.environ.get("ROBOTO_IMAGE_DIGEST", ""),
+                image_repo=os.environ.get("ROBOTO_IMAGE_REPO", "ghcr.io/centuryboys/roboto"),
+                container_name=os.environ.get("ROBOTO_CONTAINER_NAME", ""),
+                compose_project=os.environ.get("ROBOTO_COMPOSE_PROJECT", ""),
+                health_url=os.environ.get("ROBOTO_HEALTH_URL", "http://localhost:8080/healthz"),
+            )
+
         async def _run_graph_doctor() -> None:
             # médico do grafo: destrava `status:blocked` obsoleto, re-ancora órfão de épico
             # fechado e limpa `status:failed` espúrio → cura a cadeia sozinho. RODA ANTES do
@@ -1075,6 +1091,7 @@ async def _run_daemon(config: Config, store: Store) -> None:
         tasks.append(run_periodic(_run_hygiene, _hygiene_s, stop))  # higiene por limiar (#472)
         _update_s = float(config.update_check_interval_s)
         tasks.append(run_periodic(_run_update_check, _update_s, stop))  # auto-update (#501): propõe
+        tasks.append(run_periodic(_run_update_apply, 60.0, stop))  # auto-update (#502): drena+swap
         tasks.append(run_periodic(_run_tree_snapshot, 30.0, stop))  # snapshot do mapa (#389)
         tasks.append(run_periodic(_run_retention, 21600.0, stop))  # poda texto de fechada (6h)
 
