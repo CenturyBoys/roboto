@@ -1,0 +1,25 @@
+name: changeset-gate
+
+# ADR-0002: todo PR precisa de um fragmento em `changes/*.yml` (ou `[skip-changelog]` no título).
+on:
+  pull_request:
+    types: [opened, synchronize, reopened, edited]
+
+jobs:
+  gate:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - name: fetch base
+        run: git fetch origin "${{ github.base_ref }}" --depth=1
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+      - run: pip install pyyaml
+      - name: changeset-gate
+        env:
+          PR_TITLE: ${{ github.event.pull_request.title }}
+          PYTHONPATH: src
+        run: python3 scripts/changeset_gate.py "origin/${{ github.base_ref }}"
