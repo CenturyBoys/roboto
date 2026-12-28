@@ -1,4 +1,0 @@
-type: feat
-bump: minor
-note: release-manifest.yml anexado ao GitHub Release — descreve versão/digest/previous/min_compatible/migrations/breaking/rollback_safe p/ o auto-updater consumir; rollback_safe derivado de breaking + detecção de SQL destrutivo (ADR-0002)
-breaking: false

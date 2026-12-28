@@ -1,4 +1,0 @@
-type: feat
-bump: minor
-note: changeset gate — todo PR exige um fragmento de changelog em `changes/*.yml`; consolidação determinística gera CHANGELOG + bump SemVer no corte da release (ADR-0002)
-breaking: false

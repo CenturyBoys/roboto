@@ -1,6 +1,6 @@
 [project]
 name = "roboto"
-version = "0.0.1"
+version = "0.1.0"
 description = "Continuous Development — fleet de agentes cobrindo o SDLC no GitHub"
 requires-python = ">=3.11"
 dependencies = [

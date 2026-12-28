@@ -1,4 +1,0 @@
-type: feat
-bump: minor
-note: pipeline de release — a tag `vX.Y.Z` builda e publica a imagem do fleet no GHCR (privada) por digest, com as tags X.Y.Z/X.Y/stable; expõe o digest p/ o manifesto (ADR-0002)
-breaking: false

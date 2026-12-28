@@ -1,4 +1,0 @@
-type: feat
-bump: minor
-note: updater-sidecar — ao aprovar, a instância drena o WIP e lança um sidecar efêmero via docker.sock que faz pull por digest, recria o container, valida o /healthz e faz rollback para o digest anterior se falhar (honra rollback_safe/expand-contract) (ADR-0002)
-breaking: false
